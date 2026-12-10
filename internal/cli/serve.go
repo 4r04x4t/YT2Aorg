@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strconv"
 
 	"github.com/spf13/cobra"
 )
@@ -35,10 +37,46 @@ func runServe(cmd *cobra.Command, deps Deps, u *ui, flags serveFlags) error {
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.serve.start"))
+	if deps.ServerStatus == nil {
+		return errNotWired
+	}
+	status, err := deps.ServerStatus(cmd.Context(), cfg, paths)
+	if err != nil {
+		return err
+	}
+	u.printServerStatus(cmd.OutOrStdout(), status)
+	if !status.Ready {
+		return errors.New(u.t("cli.serve.not_ready"))
+	}
 	err = deps.Serve(cmd.Context(), cfg, paths)
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}
 	return err
+}
+
+func (u *ui) printServerStatus(out io.Writer, status ServerStatus) {
+	_, _ = fmt.Fprintln(out, u.t("cli.serve.start"))
+	_, _ = fmt.Fprintln(out, u.t("cli.serve.version", "version", status.Version))
+	_, _ = fmt.Fprintln(out, u.t("cli.serve.storage",
+		"data", status.DataDir, "database", status.Database, "workers", strconv.Itoa(status.Workers)))
+	for _, check := range status.Checks {
+		state := u.t("cli.serve.check_failed")
+		if check.OK {
+			state = u.t("cli.serve.check_ok")
+		}
+		_, _ = fmt.Fprintf(out, "%s %s: %s\n", state, check.Name, check.Detail)
+		if check.Hint != "" && !check.OK {
+			_, _ = fmt.Fprintln(out, u.t("cli.serve.check_fix", "hint", check.Hint))
+		}
+	}
+	if status.BotEnabled {
+		_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_on", "users", strconv.Itoa(status.BotUsers)))
+		return
+	}
+	reason := status.BotReason
+	if reason != "" {
+		reason = u.t("cli.serve.bot_reason." + reason)
+	}
+	_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off", "reason", reason))
 }

@@ -13,14 +13,46 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths config.Paths) (cli.JobService, error) {
-	return w.openJobs(ctx, cfg, paths)
+	store, err := w.openJobs(ctx, cfg, paths)
+	if err != nil {
+		return nil, err
+	}
+	return &queueService{
+		Store: store,
+		newResolver: func(ctx context.Context) (ports.Resolver, error) {
+			return w.newYtDlp(ctx, cfg, paths)
+		},
+	}, nil
+}
+
+type queueService struct {
+	*sqlstore.Store
+	newResolver func(context.Context) (ports.Resolver, error)
+	once        sync.Once
+	resolver    ports.Resolver
+	resolverErr error
+}
+
+func (s *queueService) Add(
+	ctx context.Context,
+	urls []string,
+	options app.Options,
+) ([]domain.Job, error) {
+	s.once.Do(func() { s.resolver, s.resolverErr = s.newResolver(ctx) })
+	if s.resolverErr != nil {
+		return nil, fmt.Errorf("open job resolver: %w", s.resolverErr)
+	}
+	return (app.JobSubmitter{Store: s.Store, Resolver: s.resolver}).Submit(
+		ctx, urls, options, 0, 0)
 }
 
 func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
@@ -43,10 +75,18 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	status, err := w.serverStatus(ctx, cfg, paths)
+	if err != nil {
+		return err
+	}
+	if !status.Ready {
+		return errors.New("server is not ready; run `yt2aorg setup`")
+	}
 	store, err := w.openJobs(ctx, cfg, paths)
 	if err != nil {
 		return err
 	}
+
 	defer func() { err = errors.Join(err, store.Close()) }()
 
 	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store)
@@ -106,6 +146,72 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	return runErr
 }
 
+func (w *wiring) serverStatus(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+) (cli.ServerStatus, error) {
+	manager := w.tools(paths)
+	checks := []cli.CheckItem{
+		w.toolItem(ctx, manager, tools.YtDlp, "run `yt2aorg setup`"),
+		w.toolItem(ctx, manager, tools.Deno, "run `yt2aorg setup`"),
+		w.toolItem(ctx, manager, tools.FFmpeg, ffmpegHint(w.sys.GOOS)),
+		w.keysItem(),
+		workDirItem(cfg, paths),
+	}
+	if cfg.MaxWork > 0 {
+		checks = append(checks, cli.CheckItem{
+			Name: "storage cap", OK: true, Optional: true,
+			Detail: fmt.Sprintf("%s maximum work size", cfg.MaxWork),
+		})
+	}
+	if cfg.DataCap.Limit > 0 {
+		checks = append(checks, dataCapItem(ctx, cfg, paths))
+	}
+	database, err := jobDatabasePath(cfg.Server.Database, paths.Data)
+	if err != nil {
+		return cli.ServerStatus{}, err
+	}
+	status := cli.ServerStatus{
+		Version:   w.info.Version,
+		DataDir:   paths.Data,
+		Database:  database,
+		Workers:   cfg.Threads.Downloads,
+		Checks:    checks,
+		BotUsers:  len(cfg.Telegram.Users),
+		BotReason: "no_users",
+	}
+	status.Ready = checkNamed(checks, "yt-dlp") && checkNamed(checks, "Internet Archive keys") &&
+		checkNamed(checks, "work directory")
+	if len(cfg.Telegram.Users) > 0 {
+		tokenPath, err := telegramTokenPath(cfg.Telegram.TokenFile, paths.Config)
+		switch {
+		case err != nil:
+			status.BotReason = "invalid_config"
+		case tokenMissing(w.sys.Getenv, tokenPath):
+			status.BotReason = "missing_token"
+		default:
+			status.BotEnabled = true
+			status.BotReason = ""
+		}
+	}
+	return status, nil
+}
+
+func tokenMissing(getenv func(string) string, path string) bool {
+	_, err := telegramadapter.LoadToken(getenv, path)
+	return err != nil
+}
+
+func checkNamed(checks []cli.CheckItem, name string) bool {
+	for _, check := range checks {
+		if check.Name == name {
+			return check.OK
+		}
+	}
+	return false
+}
+
 func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
 	var (
 		once   sync.Once
@@ -135,8 +241,7 @@ func (w *wiring) telegram(
 	}
 	token, err := telegramadapter.LoadToken(w.sys.Getenv, tokenPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"load Telegram bot token (set YT2AORG_TELEGRAM_TOKEN or a private token file): %w", err)
+		return nil, nil, nil
 	}
 	transport, err := telegramadapter.New(token, w.sys.TelegramOptions...)
 	if err != nil {

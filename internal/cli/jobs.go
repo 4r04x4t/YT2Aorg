@@ -33,11 +33,57 @@ func newJobsCmd(deps Deps, u *ui) *cobra.Command {
 	}
 	cmd.PersistentFlags().StringVar(&flags.configPath, "config", "", "configuration file (default: <config dir>/config.yaml)")
 	cmd.AddCommand(
+		newJobsAddCmd(deps, u, &flags),
 		newJobsListCmd(deps, u, &flags),
 		newJobsShowCmd(deps, u, &flags),
 		newJobsRetryCmd(deps, u, &flags),
 		newJobsCancelCmd(deps, u, &flags),
 	)
+	return cmd
+}
+
+func newJobsAddCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
+	var flags archiveFlags
+	cmd := &cobra.Command{
+		Use:   "add <url>...",
+		Short: "Resolve and enqueue videos without Telegram",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inputs, err := collectURLs(args, flags.batchFile)
+			if err != nil {
+				return err
+			}
+			sections, err := parseSections(flags.sections)
+			if err != nil {
+				return err
+			}
+			urls, err := expandLinks(inputs, sections)
+			if err != nil {
+				return err
+			}
+			flags.configPath = parent.configPath
+			_, options, err := resolveSettings(cmd, deps, flags)
+			if err != nil {
+				return err
+			}
+			return runJobs(cmd, deps, parent.configPath, func(service JobService) error {
+				jobs, err := service.Add(cmd.Context(), urls, options)
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(),
+					u.t("cli.jobs.added", "count", strconv.Itoa(len(jobs))))
+				return err
+			})
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&flags.collection, "collection", "", "Internet Archive collection")
+	fl.StringVar(&flags.cookies, "cookies", "", "Netscape cookies.txt of your own logged-in session")
+	fl.StringVar(&flags.proxy, "proxy", "", "proxy URL")
+	fl.StringVar(&flags.streams, "streams", "", "mux or separate")
+	fl.StringVar(&flags.batchFile, "batch-file", "", "file with one URL per line")
+	fl.StringArrayVar(&flags.meta, "meta", nil, "custom metadata key=value (repeatable)")
+	fl.StringVar(&flags.sections, "sections", "", "channel sections: "+sectionNames()+" or all")
 	return cmd
 }
 

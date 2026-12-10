@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shutdown by finishing or releasing its active leases. `yt2aorg jobs list|show|retry|cancel`
   inspects and controls queued work. Server lease, heartbeat, polling, backoff and attempt limits
   are configurable under `server` in `config.yaml`.
+- `yt2aorg jobs add <url>...` resolves playlists and channel sections before enqueueing one job per
+  video. `serve` prints a startup readiness report and refuses to run without yt-dlp or Internet
+  Archive upload credentials.
 - A Go Telegram bot with an allowlist, English and Hungarian messages, long polling or a verified
   webhook, link and `.txt` previews, quality and collection callbacks, editable job progress, and
   queue/history/stats/check/user commands.

@@ -34,8 +34,24 @@ type Deps struct {
 	// Serve runs the self-hosted dispatcher and attached interfaces until ctx
 	// is cancelled or a fatal service error occurs.
 	Serve func(ctx context.Context, cfg config.Config, paths config.Paths) error
+	// ServerStatus performs the same readiness checks as serve and builds the
+	// localized startup report without starting long-running components.
+	ServerStatus func(ctx context.Context, cfg config.Config, paths config.Paths) (ServerStatus, error)
 	// Lang forces the message language ("en", "hu"); "" detects it.
 	Lang string
+}
+
+// ServerStatus is the structured startup/readiness report for yt2aorg serve.
+type ServerStatus struct {
+	Ready      bool
+	Version    string
+	DataDir    string
+	Database   string
+	Workers    int
+	Checks     []CheckItem
+	BotEnabled bool
+	BotReason  string
+	BotUsers   int
 }
 
 // errNotWired reports a command whose dependency main did not provide.
@@ -81,6 +97,8 @@ type Prompt interface {
 
 // JobService is the queue subset used by the jobs command.
 type JobService interface {
+	// Add resolves one-video jobs and returns the persisted queue entries.
+	Add(ctx context.Context, urls []string, options app.Options) ([]domain.Job, error)
 	// Get returns one persisted job.
 	Get(ctx context.Context, id string) (domain.Job, error)
 	// List returns one filtered page of jobs.

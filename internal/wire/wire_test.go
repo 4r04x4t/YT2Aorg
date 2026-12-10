@@ -287,6 +287,10 @@ func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.Server.Poll = config.Duration(10 * time.Millisecond)
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if err := w.serve(ctx, cfg, paths); err != nil {
@@ -294,6 +298,43 @@ func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(paths.Data, "jobs.sqlite")); err != nil {
 		t.Fatalf("default database: %v", err)
+	}
+}
+
+func TestServeStatusRefusesMissingRuntime(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := w.serverStatus(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Ready {
+		t.Fatalf("missing runtime status = %+v", status)
+	}
+	if err := w.serve(t.Context(), config.Default(), paths); err == nil {
+		t.Fatal("serve started without yt-dlp and keys")
+	}
+}
+
+func TestServerStatusReportsBotDisabled(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: "admin"}}
+	status, err := w.serverStatus(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.BotEnabled || status.BotReason != "missing_token" || status.BotUsers != 1 {
+		t.Fatalf("bot status = %+v", status)
 	}
 }
 
@@ -422,8 +463,10 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, _, err := w.telegram(t.Context(), cfg, paths, store); err == nil {
-		t.Fatal("configured Telegram bot started without a token")
+	service, transport, err := w.telegram(t.Context(), cfg, paths, store)
+	if err != nil || service != nil || transport != nil {
+		t.Fatalf("disabled Telegram bot = service %v transport %v err %v",
+			service != nil, transport != nil, err)
 	}
 }
 

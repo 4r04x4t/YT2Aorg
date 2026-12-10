@@ -23,6 +23,9 @@ func TestServeLoadsConfigAndStartsServer(t *testing.T) {
 	called := false
 	deps := Deps{
 		Lang: "en",
+		ServerStatus: func(context.Context, config.Config, config.Paths) (ServerStatus, error) {
+			return ServerStatus{Ready: true, BotEnabled: true, BotUsers: 2, Workers: 1}, nil
+		},
 		Serve: func(_ context.Context, cfg config.Config, _ config.Paths) error {
 			called = true
 			got = cfg
@@ -47,10 +50,37 @@ func TestServeSurfacesMissingAndFailedDependency(t *testing.T) {
 	}
 	serveErr := errors.New("queue unavailable")
 	code, _, errOut = runWith(t, Deps{
-		Lang:  "en",
+		Lang: "en",
+		ServerStatus: func(context.Context, config.Config, config.Paths) (ServerStatus, error) {
+			return ServerStatus{Ready: true}, nil
+		},
 		Serve: func(context.Context, config.Config, config.Paths) error { return serveErr },
 	}, "serve")
 	if code != ExitError || !strings.Contains(errOut, serveErr.Error()) {
 		t.Fatalf("failed: code=%d stderr=%q", code, errOut)
+	}
+}
+
+func TestServeRefusesUnreadyRuntimeAndReportsIt(t *testing.T) {
+	t.Parallel()
+
+	called := false
+	deps := Deps{
+		Lang: "en",
+		ServerStatus: func(context.Context, config.Config, config.Paths) (ServerStatus, error) {
+			return ServerStatus{
+				Ready:  false,
+				Checks: []CheckItem{{Name: "yt-dlp", Detail: "not found", Hint: "run setup"}},
+			}, nil
+		},
+		Serve: func(context.Context, config.Config, config.Paths) error {
+			called = true
+			return nil
+		},
+	}
+	code, out, errOut := runWith(t, deps, "serve")
+	if code != ExitError || called || !strings.Contains(out, "yt-dlp") ||
+		!strings.Contains(errOut, "setup") {
+		t.Fatalf("code=%d called=%t out=%q stderr=%q", code, called, out, errOut)
 	}
 }

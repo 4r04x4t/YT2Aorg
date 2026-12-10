@@ -12,7 +12,6 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
-	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/terminal"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
@@ -56,13 +55,14 @@ func OS() System {
 func Deps(sys System, info buildinfo.Info) cli.Deps {
 	w := &wiring{sys: sys, info: info}
 	return cli.Deps{
-		Paths:     w.paths,
-		NewRunner: w.newRunner,
-		Checker:   w,
-		Setup:     w,
-		Prompt:    terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
-		NewJobs:   w.newJobService,
-		Serve:     w.serve,
+		Paths:        w.paths,
+		NewRunner:    w.newRunner,
+		Checker:      w,
+		Setup:        w,
+		Prompt:       terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+		NewJobs:      w.newJobService,
+		Serve:        w.serve,
+		ServerStatus: w.serverStatus,
 	}
 }
 
@@ -167,7 +167,7 @@ func (w *wiring) newYtDlp(ctx context.Context, cfg config.Config, paths config.P
 var (
 	_ cli.Checker      = (*wiring)(nil)
 	_ cli.Setup        = (*wiring)(nil)
-	_ cli.JobService   = (*sqlstore.Store)(nil)
+	_ cli.JobService   = (*queueService)(nil)
 	_ ports.DiskSpace  = disk.Space{}
 	_ ports.DataBudget = (*budget.File)(nil)
 )

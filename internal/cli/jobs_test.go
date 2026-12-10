@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
@@ -27,6 +28,18 @@ type fakeJobService struct {
 	errRetry  error
 	errCancel error
 	errClose  error
+	added     []domain.Job
+	addURLs   []string
+	addOpts   app.Options
+}
+
+func (f *fakeJobService) Add(_ context.Context, urls []string, options app.Options) ([]domain.Job, error) {
+	f.addURLs = append([]string(nil), urls...)
+	f.addOpts = options
+	if f.added != nil {
+		return append([]domain.Job(nil), f.added...), nil
+	}
+	return []domain.Job{{ID: "job-added", URL: urls[0]}}, nil
 }
 
 func (f *fakeJobService) List(_ context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error) {
@@ -95,6 +108,37 @@ func TestJobsListFiltersAndSanitizesOutput(t *testing.T) {
 	}
 	if !service.closed {
 		t.Fatal("job service was not closed")
+	}
+}
+
+func TestJobsAddUsesArchiveLinkRules(t *testing.T) {
+	t.Parallel()
+
+	service := &fakeJobService{}
+	deps := Deps{
+		Lang: "en",
+		NewJobs: func(context.Context, config.Config, config.Paths) (JobService, error) {
+			return service, nil
+		},
+	}
+	channel := "https://www.youtube.com/@invented"
+	code, out, errOut := runWith(t, deps,
+		"jobs", "add", channel,
+		"--collection", "preservation",
+		"--sections", "videos,streams",
+		"--proxy", "socks5://203.0.113.2:1080",
+	)
+	if code != ExitOK || errOut != "" || !strings.Contains(out, "1") {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
+	}
+	if len(service.addURLs) != 2 ||
+		service.addURLs[0] != "https://www.youtube.com/@invented/videos" ||
+		service.addURLs[1] != "https://www.youtube.com/@invented/streams" {
+		t.Fatalf("URLs = %v", service.addURLs)
+	}
+	if service.addOpts.Collection != "preservation" ||
+		service.addOpts.Fetch.Proxy != "socks5://203.0.113.2:1080" {
+		t.Fatalf("options = %+v", service.addOpts)
 	}
 }
 

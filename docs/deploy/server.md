@@ -44,6 +44,10 @@ The service profiles use:
 | macOS launchd | `org.yt2aorg.server` | `~/Library/Application Support/yt2aorg` |
 | Windows SCM | `YT2Aorg` | `C:\ProgramData\YT2Aorg` |
 
+At startup the command verifies yt-dlp, the Internet Archive credentials and the work directory. It
+refuses to run when yt-dlp or upload keys are missing, prints every readiness check, and reports
+why Telegram is off when no token or allowlist is available.
+
 The Unix service account has no login shell. Directories are owner-only and the unit limits
 filesystem writes, privileges, namespaces, devices, realtime scheduling and executable memory.
 The Windows service runs as LocalService with ACLs on only its service home.
@@ -76,6 +80,14 @@ yt2aorg jobs show <id>
 yt2aorg jobs retry <id>
 yt2aorg jobs cancel <id>
 ```
+
+Telegram is optional. Jobs can be enqueued directly with the same link normalization as `archive`:
+
+```bash
+yt2aorg jobs add --collection my_collection <url>...
+```
+
+Channels and playlists are expanded before enqueueing so every durable job represents one video.
 
 The jobs command must use the same `config.yaml` and `YT2AORG_HOME` as the service. A stop request
 is graceful: the dispatcher cancels the active process, releases its lease and leaves the persisted
