@@ -170,6 +170,90 @@ func TestDispatcherRunsOneJobAndRenewsLease(t *testing.T) {
 	requireJobStates(t, terminal, []domain.JobState{domain.JobDone})
 }
 
+//nolint:gocyclo // Table-driving 1 and 3 real dispatchers keeps the lease invariant in one test.
+func TestDispatcherConcurrentWorkersUseDurableLeases(t *testing.T) {
+	for _, workers := range []int{1, 3} {
+		t.Run(fmt.Sprintf("%d workers", workers), func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			const jobs = 6
+			for i := range jobs {
+				mustDispatchEnqueue(t, store, domain.Job{
+					URL: fmt.Sprintf("https://example.test/concurrent/%d", i),
+				})
+			}
+			started := make(chan string, workers)
+			release := make(chan struct{})
+			claimed := make(map[string]int)
+			var mu sync.Mutex
+			results := make(chan error, workers)
+			for worker := range workers {
+				dispatcher := Dispatcher{
+					Store:    store,
+					Owner:    fmt.Sprintf("worker-%d", worker),
+					LeaseTTL: time.Minute,
+					RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+						return dispatchRunnerFunc(func(
+							_ context.Context,
+							urls []string,
+							_ Options,
+						) (Report, error) {
+							url := urls[0]
+							mu.Lock()
+							claimed[url]++
+							count := claimed[url]
+							mu.Unlock()
+							if count != 1 {
+								return Report{}, fmt.Errorf("job %s claimed %d times", url, count)
+							}
+							select {
+							case started <- url:
+							default:
+							}
+							<-release
+							return Report{Results: []Result{{URL: url, Status: StatusDone}}}, nil
+						}), nil
+					},
+				}
+				go func() {
+					for {
+						handled, err := dispatcher.DispatchNext(t.Context())
+						if err != nil {
+							results <- err
+							return
+						}
+						if !handled {
+							results <- nil
+							return
+						}
+					}
+				}()
+			}
+			for range workers {
+				select {
+				case <-started:
+				case <-time.After(time.Second):
+					t.Fatal("not all workers reached the lease barrier")
+				}
+			}
+			close(release)
+			for range workers {
+				if err := <-results; err != nil {
+					t.Fatal(err)
+				}
+			}
+			completed, err := store.List(t.Context(), domain.JobFilter{
+				States: []domain.JobState{domain.JobDone},
+			}, domain.JobPage{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(completed) != jobs || len(claimed) != jobs {
+				t.Fatalf("completed=%d claimed=%d, want %d", len(completed), len(claimed), jobs)
+			}
+		})
+	}
+}
+
 func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 	t.Parallel()
 
