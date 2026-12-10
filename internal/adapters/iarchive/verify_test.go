@@ -1,0 +1,144 @@
+package iarchive
+
+import (
+	"context"
+	"crypto/md5" // #nosec G501 -- test checksums
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+func md5hex(s string) string {
+	sum := md5.Sum([]byte(s)) // #nosec G401 -- test checksums
+	return hex.EncodeToString(sum[:])
+}
+
+// filesDoc renders a Metadata API document listing name → content.
+func filesDoc(entries ...[3]string) string {
+	var parts []string
+	for _, e := range entries {
+		parts = append(parts, fmt.Sprintf(`{"name":%q,"size":%q,"md5":%q,"source":"original"}`, e[0], e[1], e[2]))
+	}
+	return `{"metadata":{"identifier":"youtube-jNQXAC9IVRw"},"files":[` + strings.Join(parts, ",") + `,{"name":"youtube-jNQXAC9IVRw_files.xml","format":"Metadata"}]}`
+}
+
+// stopAfter returns a sleep function that fails with DeadlineExceeded on
+// call n+1, emulating the verify timeout without waiting.
+func stopAfter(n int, calls *[]time.Duration) func(context.Context, time.Duration) error {
+	return func(ctx context.Context, d time.Duration) error {
+		*calls = append(*calls, d)
+		if len(*calls) > n {
+			return context.DeadlineExceeded
+		}
+		return ctx.Err()
+	}
+}
+
+func TestVerify(t *testing.T) {
+	video, info := strings.Repeat("v", 100), `{"id":"x"}`
+	item := testItem(t, map[string]string{"a.webm": video, "a.info.json": info}, "a.webm", "a.info.json")
+	complete := filesDoc(
+		[3]string{"a.webm", "100", md5hex(video)},
+		[3]string{"a.info.json", fmt.Sprint(len(info)), md5hex(info)},
+	)
+	tests := []struct {
+		name      string
+		docs      []string // returned by successive polls; the last repeats
+		wantErr   bool
+		wantSleep int
+		wantInErr string
+	}{
+		{name: "complete at once", docs: []string{complete}},
+		{name: "item appears after two polls", docs: []string{"{}", filesDoc([3]string{"a.webm", "100", md5hex(video)}), complete}, wantSleep: 2},
+		{name: "md5 not yet computed is accepted", docs: []string{filesDoc(
+			[3]string{"a.webm", "100", ""},
+			[3]string{"a.info.json", fmt.Sprint(len(info)), ""},
+		)}},
+		{name: "file never listed", docs: []string{filesDoc([3]string{"a.webm", "100", md5hex(video)})}, wantErr: true, wantSleep: 3, wantInErr: "a.info.json"},
+		{name: "size mismatch", docs: []string{filesDoc(
+			[3]string{"a.webm", "99", ""},
+			[3]string{"a.info.json", fmt.Sprint(len(info)), ""},
+		)}, wantErr: true, wantSleep: 3, wantInErr: "a.webm"},
+		{name: "md5 mismatch", docs: []string{filesDoc(
+			[3]string{"a.webm", "100", md5hex("other")},
+			[3]string{"a.info.json", fmt.Sprint(len(info)), md5hex(info)},
+		)}, wantErr: true, wantSleep: 3, wantInErr: "md5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.metadataHook = func(w http.ResponseWriter, _ string, call int) bool {
+				fmt.Fprint(w, tt.docs[min(call, len(tt.docs))-1])
+				return true
+			}
+			var sleeps []time.Duration
+			c, _ := newTestClient(t, fake, WithVerifyPolling(5*time.Second, time.Hour), WithSleep(stopAfter(2, &sleeps)))
+			err := c.Verify(context.Background(), item)
+			if tt.wantErr {
+				if !errors.Is(err, ErrNotVerified) || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("err = %v, want ErrNotVerified and DeadlineExceeded", err)
+				}
+				if !strings.Contains(err.Error(), tt.wantInErr) {
+					t.Errorf("error %q does not mention %q", err, tt.wantInErr)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if len(sleeps) != tt.wantSleep {
+				t.Errorf("sleeps = %v, want %d", sleeps, tt.wantSleep)
+			}
+			for _, d := range sleeps {
+				if d != 5*time.Second {
+					t.Errorf("poll interval = %v", d)
+				}
+			}
+		})
+	}
+}
+
+func TestVerifyWithoutLocalFile(t *testing.T) {
+	item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a.webm", Path: filepath.Join(t.TempDir(), "deleted"), Size: 5}}}
+	fake := newFakeIA(t)
+	fake.setItem("id", filesDoc([3]string{"a.webm", "5", md5hex("anything")}))
+	c, _ := newTestClient(t, fake)
+	if err := c.Verify(context.Background(), item); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyErrors(t *testing.T) {
+	t.Run("no identifier", func(t *testing.T) {
+		c, _ := newTestClient(t, newFakeIA(t))
+		if err := c.Verify(context.Background(), domain.Item{}); err == nil {
+			t.Error("want error")
+		}
+	})
+	t.Run("metadata API error", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		c, _ := newTestClient(t, fake)
+		item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a", Size: 1}}}
+		if err := c.Verify(context.Background(), item); err == nil || errors.Is(err, ErrNotVerified) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("timeout during request", func(t *testing.T) {
+		fake := newFakeIA(t)
+		c, _ := newTestClient(t, fake, WithVerifyPolling(time.Hour, time.Nanosecond))
+		item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a", Size: 1}}}
+		err := c.Verify(context.Background(), item)
+		if !errors.Is(err, ErrNotVerified) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v", err)
+		}
+	})
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // Default endpoints of the Internet Archive.
@@ -71,6 +72,9 @@ type Client struct {
 	pollInterval  time.Duration
 	verifyTimeout time.Duration
 }
+
+// Client implements the Archive port.
+var _ ports.Archive = (*Client)(nil)
 
 // Option configures a Client.
 type Option func(*Client)
