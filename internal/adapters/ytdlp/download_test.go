@@ -50,7 +50,7 @@ func TestDownloadArguments(t *testing.T) {
 	}{
 		{"mux default", domain.FetchOptions{}, append(slices.Clone(mux), "--", videoURL)},
 		{"mux explicit with session", domain.FetchOptions{Streams: domain.StreamsMux, CookiesFile: "c.txt", Proxy: "http://p:8080"},
-			append(slices.Clone(mux), "--cookies", "c.txt", "--proxy", "http://p:8080", "--", videoURL)},
+			append(slices.Clone(mux), "--cookies", "c.txt", "--config-locations", "<cfg>", "--", videoURL)},
 		{"separate", domain.FetchOptions{Streams: domain.StreamsSeparate}, append(slices.Clone(separate), "--", videoURL)},
 	}
 	for _, tt := range tests {
@@ -60,7 +60,7 @@ func TestDownloadArguments(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls := f.calls()
-			if len(calls) != 1 || !reflect.DeepEqual(calls[0], tt.want) {
+			if len(calls) != 1 || !reflect.DeepEqual(withCfgPlaceholder(calls[0]), tt.want) {
 				t.Fatalf("args = %q\nwant   %q", calls, tt.want)
 			}
 			for _, banned := range []string{"--recode-video", "--remux-video", "--convert-thumbnails", "--embed-thumbnail",

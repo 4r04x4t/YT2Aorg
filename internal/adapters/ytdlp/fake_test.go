@@ -65,6 +65,10 @@ func fakeMain(cfgPath string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
 	}
+	if err := fakeLogConfig(cfg.Log, argValue(args, "--config-locations")); err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
 	resp, ok := cfg.ByURL[args[len(args)-1]]
 	if !ok {
 		resp = cfg.Default
@@ -93,6 +97,31 @@ func fakeLog(path string, args []string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// fakeConfigFile is a yt-dlp config file the fake was given, as it was while
+// the fake ran.
+type fakeConfigFile struct {
+	Path    string
+	Content string
+	Mode    os.FileMode
+}
+
+// fakeLogConfig records the config file named by --config-locations, which
+// the Runner deletes once the call ends.
+func fakeLogConfig(log, path string) error {
+	if log == "" || path == "" {
+		return nil
+	}
+	content, err := os.ReadFile(path) //nolint:gosec // test helper reads the file it was given
+	if err != nil {
+		return err
+	}
+	st, err := os.Stat(path) //nolint:gosec // test helper stats the file it was given
+	if err != nil {
+		return err
+	}
+	return fakeLog(log+".config", []string{path, string(content), fmt.Sprint(uint32(st.Mode().Perm()))})
 }
 
 func fakeAct(resp fakeResponse, dir string) error {
@@ -166,10 +195,30 @@ func newFake(t *testing.T, cfg fakeConfig, opts Options) (*Runner, *fake) {
 	return New(opts), &fake{t: t, log: cfg.Log}
 }
 
+// configs returns the config files given to the calls made so far.
+func (f *fake) configs() []fakeConfigFile {
+	f.t.Helper()
+	var out []fakeConfigFile
+	for _, rec := range f.readLog(f.log + ".config") {
+		var mode uint32
+		if _, err := fmt.Sscan(rec[2], &mode); err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, fakeConfigFile{Path: rec[0], Content: rec[1], Mode: os.FileMode(mode)})
+	}
+	return out
+}
+
 // calls returns the arguments of every call made so far.
 func (f *fake) calls() [][]string {
 	f.t.Helper()
-	data, err := os.ReadFile(f.log)
+	return f.readLog(f.log)
+}
+
+// readLog reads one JSON string array per line from path.
+func (f *fake) readLog(path string) [][]string {
+	f.t.Helper()
+	data, err := os.ReadFile(path) //nolint:gosec // test helper reads its own log
 	if os.IsNotExist(err) {
 		return nil
 	}

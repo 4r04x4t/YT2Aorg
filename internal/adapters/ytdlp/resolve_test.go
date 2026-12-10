@@ -37,7 +37,7 @@ func TestEntriesArguments(t *testing.T) {
 			opts:  domain.FetchOptions{CookiesFile: "/c/cookies.txt", Proxy: "socks5://u:p@h:1"},
 			extra: []string{"--js-runtimes", "deno"},
 			want: []string{"--ignore-config", "--no-colors", "--flat-playlist", "-J", "--no-warnings",
-				"--cookies", "/c/cookies.txt", "--proxy", "socks5://u:p@h:1", "--js-runtimes", "deno",
+				"--cookies", "/c/cookies.txt", "--config-locations", "<cfg>", "--js-runtimes", "deno",
 				"--", "https://www.youtube.com/@jawed"},
 		},
 	}
@@ -48,7 +48,7 @@ func TestEntriesArguments(t *testing.T) {
 			if _, err := r.Entries(context.Background(), "https://www.youtube.com/@jawed", tt.opts); err != nil {
 				t.Fatal(err)
 			}
-			if got := f.calls(); len(got) != 1 || !reflect.DeepEqual(got[0], tt.want) {
+			if got := f.calls(); len(got) != 1 || !reflect.DeepEqual(withCfgPlaceholder(got[0]), tt.want) {
 				t.Errorf("args = %q\nwant   %q", got, tt.want)
 			}
 		})
