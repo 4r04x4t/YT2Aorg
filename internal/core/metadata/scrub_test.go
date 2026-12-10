@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -46,6 +47,27 @@ func TestScrubStrings(t *testing.T) {
 		{"cpp scope kept", "std::map and a::b", "std::map and a::b"},
 		{"time kept", "10:20:30 and 1:2", "10:20:30 and 1:2"},
 		{"mac address kept", "aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"},
+		{"ipv6 after word and colon", "ip:2001:db8::7", "ip:::"},
+		{"ipv6 after IPv6 label", "IPv6:2001:db8::7 x", "IPv6::: x"},
+		{"ipv6 after key with underscore", "client_ip:2001:db8::7", "client_ip:::"},
+		{"ipv6 after long hex word", "deadbeef:2001:db8::7", "deadbeef:::"},
+		{"ipv6 with trailing colon", "addr 2001:db8::7: refused", "addr ::: refused"},
+		{"ipv6 param with trailing colon", "ip=2001:db8::7:", "ip=:::"},
+		{"hex-letter prefix is itself an ipv6 address", "a:2001:db8::7 b", ":: b"},
+		{"ipv4 after non-product word", "via proxy/203.0.113.9", "via proxy/0.0.0.0"},
+		{"ipv4 after word slash at start", "Server/203.0.113.9", "Server/0.0.0.0"},
+		{"ipv4 after underscore", "Server_203.0.113.9", "Server_0.0.0.0"},
+		{"ipv4 before underscore", "203.0.113.9_x", "0.0.0.0_x"},
+		{"ip path segment at start", "ip/203.0.113.9/x", "ip/0.0.0.0/x"},
+		{"ip path segment after space", "x ip/203.0.113.9", "x ip/0.0.0.0"},
+		{"zero-padded ip param", "ip=203.0.113.009&x", "ip=0.0.0.0&x"},
+		{"zero-padded ip path segment", "/ip/010.000.113.009/", "/ip/0.0.0.0/"},
+		{"zero-padded ip param bad octet kept", "ip=203.0.113.256", "ip=203.0.113.256"},
+		{"product version x.y.0.0 kept", "Edg/120.4.0.0 x", "Edg/120.4.0.0 x"},
+		{"ipv6 trailing colon at end", "2001:db8::7:", ":::"},
+		{"two ipv6 after colons", "a:2001:db8::1 ip:2001:db8::2:", ":: ip:" + ":::"},
+		{"nine-group run scrubs the longest address", "1:2:3:4:5:6:7:8:9", ":::9"},
+		{"encoded colon before ipv6", "x%3A2001%3Adb8%3A%3A7", "x%3A%3A%3A"},
 		{"no ip", "plain text", "plain text"},
 	}
 	for _, tt := range tests {
@@ -54,6 +76,18 @@ func TestScrubStrings(t *testing.T) {
 				t.Errorf("scrubString(%q)\n got %q\nwant %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestScrubLongColonRunIsLinear(t *testing.T) {
+	in := strings.Repeat("1:", 20_000) + strings.Repeat(":", 20_000)
+	begin := time.Now()
+	out := scrubString(in)
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Fatalf("scrubString took %v on a %d-byte run", d, len(in))
+	}
+	if len(out) >= len(in) {
+		t.Errorf("no address scrubbed in the run")
 	}
 }
 
@@ -160,11 +194,26 @@ func assertNoIP(t *testing.T, doc []byte) {
 		}
 	}
 	for _, m := range ipParamRE.FindAllSubmatch(doc, -1) {
-		if v := string(m[1]); v != "0.0.0.0" && v != "" {
+		if v := string(m[1]); v != "0.0.0.0" && v != "::" && v != "" {
 			t.Errorf("ip parameter value %q left", v)
 		}
 	}
+	decoded := strings.NewReplacer("%253D", "=", "%3D", "=", "%253A", ":", "%3A", ":").Replace(string(doc))
+	for _, run := range v6RunRE.FindAllString(decoded, -1) {
+		parts := strings.Split(run, ":")
+		for i := range parts {
+			for j := i + 1; j <= len(parts); j++ {
+				cand := strings.Join(parts[i:j], ":")
+				if addr, err := netip.ParseAddr(cand); err == nil && addr.Is6() && cand != "::" {
+					t.Errorf("scrubbed document still contains IPv6 %q", cand)
+				}
+			}
+		}
+	}
 }
+
+// v6RunRE finds runs of hex digits, dots and colons with at least two colons.
+var v6RunRE = regexp.MustCompile(`(?i)[0-9a-f.:]*:[0-9a-f.:]*:[0-9a-f.:]*`)
 
 func TestScrubRealInfoJSON(t *testing.T) {
 	path := filepath.Join("testdata", "youtube-jNQXAC9IVRw.info.json")
@@ -180,6 +229,16 @@ func TestScrubRealInfoJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoIP(t, out)
+
+	// The same document fetched over IPv6 is scrubbed as well.
+	out6, err := Scrub(bytes.ReplaceAll(raw, []byte("203.0.113.7"), []byte("2001:db8::7")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoIP(t, out6)
+	if bytes.Contains(out6, []byte("2001:db8")) {
+		t.Error("IPv6 address left in the scrubbed document")
+	}
 
 	// Apart from the address, the document is unchanged.
 	expected := bytes.ReplaceAll(raw, []byte("203.0.113.7"), []byte("0.0.0.0"))
