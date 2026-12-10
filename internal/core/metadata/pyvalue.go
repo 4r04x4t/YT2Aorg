@@ -3,8 +3,11 @@ package metadata
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The functions in this file reproduce how tubeup's Python code treats JSON
@@ -22,8 +25,9 @@ func decodeObject(raw []byte) (m map[string]any, ok bool) {
 	return m, true
 }
 
-// pyStr returns Python's str(v) for scalar JSON values. Lists and objects,
-// which tubeup never formats in practice, are rendered as JSON.
+// pyStr returns Python's str(v), which is what '%s' % v gives, for a JSON
+// value. One deviation: Python prints an object's keys in document order,
+// but a Go map has lost it, so keys are printed sorted.
 func pyStr(v any) string {
 	switch v := v.(type) {
 	case string:
@@ -37,13 +41,81 @@ func pyStr(v any) string {
 		return "False"
 	case json.Number:
 		return pyNumber(v)
+	case []any, map[string]any:
+		var b strings.Builder
+		writePyRepr(&b, v)
+		return b.String()
 	default:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return ""
-		}
-		return string(b)
+		return fmt.Sprint(v)
 	}
+}
+
+// writePyRepr writes Python's repr(v) of a JSON value to b.
+func writePyRepr(b *strings.Builder, v any) {
+	switch v := v.(type) {
+	case string:
+		writePyStrRepr(b, v)
+	case []any:
+		b.WriteByte('[')
+		for i, x := range v {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			writePyRepr(b, x)
+		}
+		b.WriteByte(']')
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			writePyStrRepr(b, k)
+			b.WriteString(": ")
+			writePyRepr(b, v[k])
+		}
+		b.WriteByte('}')
+	default:
+		b.WriteString(pyStr(v))
+	}
+}
+
+// pyShortEscapes are the escapes repr uses instead of \xNN.
+var pyShortEscapes = map[rune]string{'\\': `\\`, '\t': `\t`, '\n': `\n`, '\r': `\r`}
+
+// writePyStrRepr writes Python 3's repr(s): single quotes unless s holds a
+// single quote and no double quote, and escapes for backslashes, the quote,
+// \t \n \r and every character Python's str.isprintable rejects.
+func writePyStrRepr(b *strings.Builder, s string) {
+	quote := byte('\'')
+	if strings.IndexByte(s, '\'') >= 0 && strings.IndexByte(s, '"') < 0 {
+		quote = '"'
+	}
+	b.WriteByte(quote)
+	for _, r := range s {
+		esc, short := pyShortEscapes[r]
+		switch {
+		case r == rune(quote):
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case short:
+			b.WriteString(esc)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r <= 0xff:
+			fmt.Fprintf(b, `\x%02x`, r)
+		case r <= 0xffff:
+			fmt.Fprintf(b, `\u%04x`, r)
+		default:
+			fmt.Fprintf(b, `\U%08x`, r)
+		}
+	}
+	b.WriteByte(quote)
 }
 
 // pyNumber formats a JSON number like Python's json module would load and
