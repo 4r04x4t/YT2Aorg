@@ -114,6 +114,11 @@ func WithLookPath(f func(string) (string, error)) Option {
 	return func(m *Manager) { m.lookPath = f }
 }
 
+// WithRunner replaces process execution, primarily for isolated tool tests.
+func WithRunner(run Runner) Option {
+	return func(m *Manager) { m.run = run }
+}
+
 // WithMusl overrides the detection of a musl-based Linux (Alpine), which
 // needs yt-dlp's musllinux build and has no official Deno build.
 func WithMusl(musl bool) Option {

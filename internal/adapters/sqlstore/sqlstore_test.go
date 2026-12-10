@@ -516,6 +516,15 @@ func TestPreparePathPreservesExistingDirectoryMode(t *testing.T) {
 	}
 }
 
+func TestSQLiteURLPathHandlesWindowsDriveLetters(t *testing.T) {
+	if got := sqliteURLPath(`C:\Users\runner\jobs.sqlite`); got != "/C:/Users/runner/jobs.sqlite" {
+		t.Fatalf("Windows file URL path = %q", got)
+	}
+	if got := sqliteURLPath("/tmp/jobs.sqlite"); got != "/tmp/jobs.sqlite" {
+		t.Fatalf("Unix file URL path = %q", got)
+	}
+}
+
 func TestPreparePathRejectsFileParent(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(parent, nil, 0o600); err != nil {

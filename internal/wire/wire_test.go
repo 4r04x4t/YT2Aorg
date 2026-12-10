@@ -18,6 +18,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
@@ -75,12 +76,11 @@ func TestServeReportsInjectedBuildFailure(t *testing.T) {
 	}
 	buildErr := errors.New("build failed")
 	closeErr := errors.New("cleanup failed")
-	sys.BuildServer = func(
+	w.sys.BuildServer = func(
 		context.Context, config.Config, config.Paths, *slog.Logger,
 	) ([]ServerComponent, io.Closer, error) {
 		return nil, closerFunc(func() error { return closeErr }), buildErr
 	}
-	w.sys = sys
 	err = w.serve(t.Context(), config.Default(), paths)
 	if !errors.Is(err, buildErr) {
 		t.Fatalf("build error = %v", err)
@@ -600,12 +600,12 @@ func TestServeRunsEveryInjectedComponentAndClosesIt(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sys, _ := testSystem(t)
-			paths, err := (&wiring{sys: sys}).paths()
+			w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+			paths, err := w.paths()
 			if err != nil {
 				t.Fatal(err)
 			}
-			fakeYtDlp(t, &wiring{sys: sys}, paths)
-			w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+			fakeYtDlp(t, w, paths)
 			if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
 				t.Fatal(err)
 			}
@@ -626,7 +626,7 @@ func TestServeRunsEveryInjectedComponentAndClosesIt(t *testing.T) {
 					return nil
 				})
 			}
-			sys.BuildServer = func(
+			w.sys.BuildServer = func(
 				context.Context, config.Config, config.Paths, *slog.Logger,
 			) ([]ServerComponent, io.Closer, error) {
 				return components, closerFunc(func() error {
@@ -634,7 +634,6 @@ func TestServeRunsEveryInjectedComponentAndClosesIt(t *testing.T) {
 					return nil
 				}), nil
 			}
-			w.sys = sys
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- w.serve(ctx, cfg, paths) }()
@@ -673,7 +672,7 @@ func TestServeCancelsInjectedComponentsOnFailure(t *testing.T) {
 	closeErr := errors.New("close failed")
 	cancelled := make(chan struct{}, 2)
 	closed := false
-	sys.BuildServer = func(
+	w.sys.BuildServer = func(
 		context.Context, config.Config, config.Paths, *slog.Logger,
 	) ([]ServerComponent, io.Closer, error) {
 		wait := func(ctx context.Context) error {
@@ -690,7 +689,6 @@ func TestServeCancelsInjectedComponentsOnFailure(t *testing.T) {
 			return closeErr
 		}), nil
 	}
-	w.sys = sys
 	err = w.serve(t.Context(), config.Default(), paths)
 	if !errors.Is(err, componentErr) {
 		t.Fatalf("serve error = %v", err)
@@ -1016,13 +1014,22 @@ func TestServeRejectsEscapingRelativeDatabase(t *testing.T) {
 
 func fakeYtDlp(t *testing.T, w *wiring, paths config.Paths) {
 	t.Helper()
-	fake := filepath.Join(w.tools(paths).BinDir(), "yt-dlp")
+	name := "yt-dlp"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	fake := filepath.Join(w.tools(paths).BinDir(), name)
 	if err := ensureDirs(filepath.Dir(fake)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 2026.12.06\n"), 0o700); err != nil { //nolint:gosec // test executable
 		t.Fatal(err)
 	}
+	w.sys.ToolOptions = append(w.sys.ToolOptions, tools.WithRunner(
+		func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("2026.12.06\n"), nil
+		},
+	))
 }
 
 func TestNewRunnerUploadNeedsKeysAndUsesAbsoluteDirs(t *testing.T) {

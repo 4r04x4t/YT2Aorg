@@ -75,15 +75,34 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, errors.New("job store clock is nil")
 	}
-	if err := db.PingContext(ctx); err != nil {
+	if err := retrySQLiteBusy(ctx, func() error { return db.PingContext(ctx) }); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("connect to job database: %w", err)
 	}
-	if err := store.migrate(ctx); err != nil {
+	if err := retrySQLiteBusy(ctx, func() error { return store.migrate(ctx) }); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return store, nil
+}
+
+func retrySQLiteBusy(ctx context.Context, operation func() error) error {
+	deadline := time.Now().Add(10 * time.Second)
+	var err error
+	for {
+		err = operation()
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "database is locked") {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // Close closes the underlying database.
@@ -549,7 +568,7 @@ func preparePath(path string) error {
 
 func sqliteDSN(path string) string {
 	abs, _ := filepath.Abs(path)
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+	u := url.URL{Scheme: "file", Path: sqliteURLPath(abs)}
 	q := u.Query()
 	q.Set("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
@@ -557,6 +576,14 @@ func sqliteDSN(path string) string {
 	q.Set("_txlock", "immediate")
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+func sqliteURLPath(path string) string {
+	slashed := strings.ReplaceAll(path, `\`, "/")
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		return "/" + slashed
+	}
+	return slashed
 }
 
 func findUnfinished(ctx context.Context, tx *sql.Tx, url string) (domain.Job, bool, error) {
