@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 const (
@@ -32,12 +34,21 @@ type Options struct {
 	// Env holds extra "KEY=value" entries added to the inherited environment,
 	// e.g. a PATH that contains Deno and ffmpeg.
 	Env []string
+	// OnProgress, when set, receives download progress. It is called from
+	// the goroutine that reads yt-dlp's output and must not block for long.
+	OnProgress func(Progress)
 }
 
-// Runner runs yt-dlp. It is safe for concurrent use.
+// Runner runs yt-dlp. It implements ports.Resolver and ports.Downloader and
+// is safe for concurrent use.
 type Runner struct {
 	opts Options
 }
+
+var (
+	_ ports.Resolver   = (*Runner)(nil)
+	_ ports.Downloader = (*Runner)(nil)
+)
 
 // New returns a Runner for opts.
 func New(opts Options) *Runner {

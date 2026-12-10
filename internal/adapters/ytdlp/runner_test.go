@@ -88,6 +88,15 @@ func TestRunUnclassifiedFailure(t *testing.T) {
 	}
 }
 
+func TestRunFailureWithoutStderr(t *testing.T) {
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Exit: 3}}, Options{})
+	_, err := r.run(context.Background(), runCall{args: []string{"--", "u"}})
+	var ytErr *Error
+	if !errors.As(err, &ytErr) || ytErr.ExitCode != 3 || !strings.Contains(ytErr.Message, "exit status 3") {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
 func TestRunStreamsLines(t *testing.T) {
 	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: "a\nb\r\nlast"}}, Options{})
 	var lines []string

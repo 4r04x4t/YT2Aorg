@@ -137,9 +137,14 @@ func TestEntriesSingleVideo(t *testing.T) {
 func TestEntriesOtherSiteFallbacks(t *testing.T) {
 	listing := `{"_type":"playlist","extractor":"twitch:videos","entries":[
 		{"_type":"url_transparent","ie_key":"TwitchVod","id":"v1","original_url":"https://www.twitch.tv/videos/1"},
-		{"_type":"url","id":"x9","url":"https://vimeo.com/9","extractor":"vimeo"}
+		{"_type":"url","id":"x9","url":"https://vimeo.com/9","extractor":"vimeo"},
+		{"_type":"video","id":"v3","url":"https://www.twitch.tv/videos/3","extractor":"twitch:vod"},
+		{"_type":"playlist","id":"sub","url":"https://www.twitch.tv/x/collections"}
 	]}`
-	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: listing}}, Options{})
+	cfg := fakeConfig{Default: fakeResponse{Stdout: listing}, ByURL: map[string]fakeResponse{
+		"https://www.twitch.tv/x/collections": {Stdout: `{"_type":"playlist","entries":[{"_type":"url","id":"v1","ie_key":"TwitchVod","url":"https://www.twitch.tv/videos/1"}]}`},
+	}}
+	r, _ := newFake(t, cfg, Options{})
 	got, err := r.Entries(context.Background(), "https://www.twitch.tv/x/videos", domain.FetchOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +152,7 @@ func TestEntriesOtherSiteFallbacks(t *testing.T) {
 	want := []ports.Entry{
 		{ID: "v1", Extractor: "twitchvod", URL: "https://www.twitch.tv/videos/1"},
 		{ID: "x9", Extractor: "vimeo", URL: "https://vimeo.com/9"},
+		{ID: "v3", Extractor: "twitch:vod", URL: "https://www.twitch.tv/videos/3"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Entries = %+v, want %+v", got, want)
