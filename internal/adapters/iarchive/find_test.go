@@ -210,6 +210,24 @@ func TestFindErrors(t *testing.T) {
 			t.Error("want error")
 		}
 	})
+	for name, body := range map[string]string{
+		"search backend error":    `{"error":"[BACKEND_ERROR] Invalid or no response from Elasticsearch"}`,
+		"search query error":      `{"error":"a token is at an unexpected position"}`,
+		"search without response": `{"responseHeader":{"status":0}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.searchBody = body
+			c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+			_, found, err := c.Find(context.Background(), meInfo)
+			if err == nil || found {
+				t.Fatalf("found=%v err=%v, want error", found, err)
+			}
+			if !errors.Is(err, ErrSearch) {
+				t.Errorf("err = %v, want ErrSearch", err)
+			}
+		})
+	}
 	t.Run("metadata of search hit fails", func(t *testing.T) {
 		fake := newFakeIA(t)
 		fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": meInfo.WebpageURL}}

@@ -18,6 +18,10 @@ import (
 // ErrNoIdentifier reports a Client built without WithIdentifier.
 var ErrNoIdentifier = errors.New("iarchive: no identifier function configured")
 
+// ErrSearch reports that archive.org's advanced search answered with an
+// error document or an unexpected body, so absence cannot be confirmed.
+var ErrSearch = errors.New("internet archive search failed")
+
 // searchRows is how many search hits Find inspects.
 const searchRows = 50
 
@@ -162,8 +166,12 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// archive.org reports search failures (Elasticsearch outages, query
+	// syntax errors) with HTTP 200 and {"error": "..."} instead of a
+	// response; treating that as "no hits" would hide the failure.
 	var res struct {
-		Response struct {
+		Error    string `json:"error"`
+		Response *struct {
 			Docs []struct {
 				Identifier  string          `json:"identifier"`
 				OriginalURL json.RawMessage `json:"originalurl"`
@@ -171,7 +179,13 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 		} `json:"response"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
-		return "", fmt.Errorf("search archive.org: %w", err)
+		return "", fmt.Errorf("%w: %w", ErrSearch, err)
+	}
+	if res.Error != "" {
+		return "", fmt.Errorf("%w: %s", ErrSearch, c.redact(res.Error))
+	}
+	if res.Response == nil {
+		return "", fmt.Errorf("%w: answer has no response", ErrSearch)
 	}
 	for _, d := range res.Response.Docs {
 		for _, u := range stringOrList(d.OriginalURL) {

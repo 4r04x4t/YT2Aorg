@@ -24,6 +24,8 @@ type fakeIA struct {
 	searchDocs []map[string]any
 	queries    []string
 	searchCode int
+	// searchBody, when set, is served with HTTP 200 instead of searchDocs.
+	searchBody string
 
 	// puts records every successful IA-S3 PUT in order.
 	puts []put
@@ -83,7 +85,7 @@ func (f *fakeIA) serveSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f.mu.Lock()
 	f.queries = append(f.queries, q.Get("q"))
-	code, docs := f.searchCode, f.searchDocs
+	code, docs, body := f.searchCode, f.searchDocs, f.searchBody
 	f.mu.Unlock()
 	if q.Get("output") != "json" || len(q["fl[]"]) == 0 {
 		http.Error(w, "bad search parameters", http.StatusBadRequest)
@@ -92,6 +94,10 @@ func (f *fakeIA) serveSearch(w http.ResponseWriter, r *http.Request) {
 	if code != 0 {
 		w.WriteHeader(code)
 		fmt.Fprint(w, "not json")
+		return
+	}
+	if body != "" {
+		fmt.Fprint(w, body)
 		return
 	}
 	if docs == nil {
