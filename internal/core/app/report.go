@@ -103,3 +103,10 @@ type Event struct {
 	Identifier string
 	Title      string
 }
+
+// ResultFor returns the result for a link that failed as a whole (for
+// example it could not be resolved), classified like a single video.
+func ResultFor(url string, err error) Result {
+	r := Result{URL: url}
+	return r.fail(err)
+}

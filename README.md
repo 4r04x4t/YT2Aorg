@@ -8,7 +8,8 @@ format as [tubeup](https://github.com/bibanon/tubeup). It is a modern replacemen
 tubeup + docker-tubeup workflow: one Go binary, a Telegram bot, a web dashboard, channel watching,
 live-stream recording, and deployment on any 24/7 computer or fully serverless.
 
-> **Status: pre-alpha.** Only the project skeleton and the `version` command exist.
+> **Status: pre-alpha.** The command line (`archive`, `check`, `setup`) works; the Telegram bot,
+> dashboard and channel watcher are next.
 > See the [plan](PLAN.md) for what is being built and in which order.
 
 ## Build and run

@@ -462,3 +462,12 @@ func TestArchiveCustomMetadata(t *testing.T) {
 		t.Errorf("subject = %q", got)
 	}
 }
+
+func TestResultFor(t *testing.T) {
+	if r := ResultFor("u", domain.ErrBotCheck); r.Status != StatusBlocked || r.URL != "u" {
+		t.Errorf("r = %+v", r)
+	}
+	if r := ResultFor("u", domain.ErrUnavailable); r.Status != StatusFailed {
+		t.Errorf("r = %+v", r)
+	}
+}

@@ -1,0 +1,146 @@
+package wire
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/terminal"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/ytdlp"
+	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
+	"github.com/4r04x4t/YT2Aorg/internal/cli"
+	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+// System holds what the wiring reads from the operating system, so tests can
+// replace it.
+type System struct {
+	GOOS, GOARCH string
+	Getenv       func(string) string
+	Home         func() (string, error)
+	Now          func() time.Time
+	Exists       func(string) bool
+	// ToolOptions are passed to the tool manager (tests point it at fakes).
+	ToolOptions []tools.Option
+	// ArchiveOptions are passed to the Internet Archive client.
+	ArchiveOptions []iarchive.Option
+}
+
+// OS returns the real operating system.
+func OS() System {
+	return System{
+		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		Getenv: os.Getenv,
+		Home:   os.UserHomeDir,
+		Now:    time.Now,
+		Exists: func(p string) bool { _, err := os.Stat(p); return err == nil },
+	}
+}
+
+// Deps returns the command-line dependencies wired to the real adapters.
+func Deps(sys System, info buildinfo.Info) cli.Deps {
+	w := &wiring{sys: sys, info: info}
+	return cli.Deps{
+		Paths:     w.paths,
+		NewRunner: w.newRunner,
+		Checker:   w,
+		Setup:     w,
+		Prompt:    terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+	}
+}
+
+// wiring builds adapters from the system and the configuration.
+type wiring struct {
+	sys  System
+	info buildinfo.Info
+}
+
+// paths returns the platform directories.
+func (w *wiring) paths() (config.Paths, error) {
+	home, err := w.sys.Home()
+	if err != nil {
+		return config.Paths{}, fmt.Errorf("find home directory: %w", err)
+	}
+	return config.DefaultPaths(w.sys.GOOS, w.sys.Getenv, home), nil
+}
+
+// tools returns the tool manager for paths.
+func (w *wiring) tools(paths config.Paths) *tools.Manager {
+	return tools.New(paths.Data, w.sys.ToolOptions...)
+}
+
+// credentials loads the Internet Archive keys.
+func (w *wiring) credentials() (iarchive.Credentials, error) {
+	home, _ := w.sys.Home()
+	return iarchive.LoadCredentials(w.sys.Getenv, iarchive.DefaultConfigPaths(w.sys.Getenv, home))
+}
+
+// newRunner builds the archiving engine for cfg.
+func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.Paths, onEvent func(app.Event)) (cli.Runner, error) {
+	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
+	}
+	creds, err := w.credentials()
+	if err != nil && !errors.Is(err, iarchive.ErrNoCredentials) {
+		return nil, err
+	}
+	opts := append([]iarchive.Option{
+		iarchive.WithIdentifier(items{}.Identifier),
+		iarchive.WithUserAgent("YT2Aorg/" + w.info.Version),
+	}, w.sys.ArchiveOptions...)
+	store, err := iarchive.New(creds, opts...)
+	if err != nil {
+		return nil, err
+	}
+	workDir := cfg.WorkDir
+	if workDir == "" {
+		workDir = paths.Work
+	}
+	ramDir := config.ResolveRAMDisk(cfg.RAMDisk, w.sys.GOOS, w.sys.Exists)
+	if err := ensureDirs(workDir, ramDir, paths.Data); err != nil {
+		return nil, err
+	}
+	yt := ytdlp.New(ytdlp.Options{
+		Binary:    ytdlpTool.Path,
+		ExtraArgs: ytdlpArgs(cfg),
+		Env:       toolEnv(w.tools(paths).BinDir()),
+	})
+	a := &app.Archiver{
+		Resolver:     yt,
+		Downloader:   yt,
+		Store:        store,
+		Disk:         disk.Space{},
+		Items:        items{scanner: "YT2Aorg " + w.info.Version, now: w.sys.Now},
+		WorkDir:      workDir,
+		RAMDir:       ramDir,
+		ReserveBytes: uint64(cfg.Reserve),
+		MaxWorkBytes: uint64(cfg.MaxWork),
+		Workers:      cfg.Threads.Downloads,
+		OnEvent:      onEvent,
+		Pause:        app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
+	}
+	if cfg.DataCap.Limit > 0 {
+		a.Budget = budget.New(filepath.Join(paths.Data, "usage.json"),
+			int64(min(uint64(cfg.DataCap.Limit), 1<<62)), budget.Period(cfg.DataCap.Period))
+	}
+	return a, nil
+}
+
+// compile-time checks
+var (
+	_ cli.Checker      = (*wiring)(nil)
+	_ cli.Setup        = (*wiring)(nil)
+	_ ports.DiskSpace  = disk.Space{}
+	_ ports.DataBudget = (*budget.File)(nil)
+)

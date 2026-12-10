@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -85,16 +86,27 @@ func runArchive(cmd *cobra.Command, deps Deps, f archiveFlags, args []string) er
 	for _, url := range urls {
 		rep, err := runner.Archive(cmd.Context(), url, opts)
 		total.Results = append(total.Results, rep.Results...)
-		if err != nil {
+		if err == nil {
+			continue
+		}
+		if fatal(err) {
 			printSummary(out, total)
 			return err
 		}
+		// One bad link (unavailable, unsupported) must not stop a bulk list.
+		total.Results = append(total.Results, app.ResultFor(url, err))
 	}
 	printSummary(out, total)
 	if total.HasFailures() {
 		return errIncomplete
 	}
 	return nil
+}
+
+// fatal reports errors that stop the whole run rather than one link.
+func fatal(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, app.ErrCollectionRequired)
 }
 
 // resolveSettings merges the config file with the command-line flags; flags

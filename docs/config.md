@@ -49,5 +49,4 @@ Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
 
-> The settings take effect with the `archive` command (first release). Per-site and per-channel
-> overrides arrive with `yt2aorg serve`.
+> Command-line flags override the file. Per-site and per-channel overrides arrive with `yt2aorg serve`.

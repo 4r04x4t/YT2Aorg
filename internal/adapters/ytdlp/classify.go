@@ -53,7 +53,7 @@ func rules() []rule {
 			"subscriber_only", "premium", "requires payment",
 		}},
 		{domain.ErrUnavailable, []string{
-			"video unavailable", "private video", "has been removed", "available in your country",
+			"video unavailable", "video is unavailable", "this video is private", "account associated with this video has been terminated", "private video", "has been removed", "available in your country",
 			"not available from your location", "this live event will begin", "premieres in",
 			"no longer available", "this video is not available",
 		}},

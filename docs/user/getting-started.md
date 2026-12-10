@@ -1,29 +1,89 @@
 # Getting started
 
-YT2Aorg is in pre-alpha. Today you can build the binary and print its version.
+## 1. Install
 
-## Build from source
-
-You need [Go](https://go.dev/dl/) 1.27 or newer and `make`.
+Linux, macOS, FreeBSD:
 
 ```bash
-make build
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/install.sh -o install.sh
 ```
 
 ```bash
-./bin/yt2aorg version
+sh install.sh
 ```
 
-Example output for a local build:
+Windows: see [the install script page](../deploy/install-script.md). Or build from source with Go
+1.27+: `make build` (the binary is `bin/yt2aorg`).
 
+## 2. Set up
+
+```bash
+yt2aorg setup
 ```
-yt2aorg dev (commit none, built unknown)
+
+This installs yt-dlp and Deno (checksum-verified) into YT2Aorg's own `bin` directory, asks for
+your Internet Archive S3 keys from <https://archive.org/account/s3.php> (the secret is not shown
+while you type) and stores them in `~/.config/internetarchive/ia.ini`, readable only by you.
+ffmpeg comes from your system's package manager; `setup` tells you the command.
+
+For scripts and containers:
+
+```bash
+IA_ACCESS_KEY_ID=… IA_SECRET_ACCESS_KEY=… yt2aorg setup --non-interactive --save-keys
 ```
 
-Release builds print the release version, the git commit and the commit date.
+Check everything at any time:
 
-## What comes next
+```bash
+yt2aorg check
+```
 
-The first usable release (v0.1) adds `yt2aorg setup`, `yt2aorg check` and `yt2aorg archive <url>`,
-plus a self-hosted Telegram bot. Follow the [changelog](../../CHANGELOG.md) and the
-[plan](../../PLAN.md).
+## 3. Archive
+
+Try a dry run first; it shows the item and metadata that would be uploaded:
+
+```bash
+yt2aorg archive --dry-run https://www.youtube.com/watch?v=WhWc3b3KhnY
+```
+
+Then archive for real:
+
+```bash
+yt2aorg archive https://www.youtube.com/watch?v=WhWc3b3KhnY
+```
+
+A playlist, a channel or several links need a collection of your own:
+
+```bash
+yt2aorg archive --collection my_collection https://www.youtube.com/@example/videos
+```
+
+A list of links, one per line (`#` starts a comment):
+
+```bash
+yt2aorg archive --collection my_collection --batch-file links.txt
+```
+
+### What happens
+
+- Videos already on archive.org are **skipped** (nothing is downloaded).
+- Each video is downloaded at the **best quality, without conversion**, uploaded right away,
+  verified and **deleted before the next one starts**, so the disk only ever holds one video.
+- The item uses tubeup's format: identifier `youtube-<id>`, the video, `info.json` (with your IP
+  address removed), description, thumbnail and subtitles.
+- Members-only videos are skipped; age-restricted videos need `--cookies` from an age-verified
+  account; if the site asks to confirm you are not a bot, the run stops politely and tells you
+  what to do.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | every video was archived or skipped on purpose |
+| 1 | the command could not run (bad option, configuration, missing yt-dlp) |
+| 3 | at least one video failed or is blocked |
+
+## Options
+
+See `yt2aorg archive --help` and [Configuration](../config.md) for `config.yaml` (caps, threads,
+rate limits, proxy, RAM disk).
