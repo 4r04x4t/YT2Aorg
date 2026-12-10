@@ -1,0 +1,131 @@
+package links
+
+import (
+	"net/url"
+	"strings"
+)
+
+// route parses a YouTube URL whose first path segment selected it. segs holds
+// the non-empty path segments, including the first.
+type route func(u *url.URL, segs []string) (Target, error)
+
+// parseYouTube parses a link on youtube.com or youtube-nocookie.com.
+// followAttribution allows one level of attribution_link redirection.
+func parseYouTube(u *url.URL, followAttribution bool) (Target, error) {
+	segs := pathSegments(u.Path)
+	if len(segs) == 0 {
+		return fail("YouTube link names no video, playlist or channel")
+	}
+	r := routeFor(segs[0], followAttribution)
+	if r == nil {
+		return fail("unrecognised YouTube link")
+	}
+	return r(u, segs)
+}
+
+// routeFor selects the parser for the first path segment.
+func routeFor(first string, followAttribution bool) route {
+	switch strings.ToLower(first) {
+	case "watch":
+		return parseWatch
+	case "shorts", "live", "embed", "v", "e":
+		return parsePathVideo
+	case "attribution_link":
+		if followAttribution {
+			return parseAttribution
+		}
+	}
+	return nil
+}
+
+// parseShortLink parses youtu.be/<id>.
+func parseShortLink(u *url.URL) (Target, error) {
+	segs := pathSegments(u.Path)
+	if len(segs) != 1 || !isVideoID(segs[0]) {
+		return fail("youtu.be link has no valid video ID")
+	}
+	return videoFromURL(u, segs[0]), nil
+}
+
+// parseWatch parses /watch?v=<id>.
+func parseWatch(u *url.URL, segs []string) (Target, error) {
+	id := u.Query().Get("v")
+	if len(segs) != 1 || !isVideoID(id) {
+		return fail("watch link has no valid video ID")
+	}
+	return videoFromURL(u, id), nil
+}
+
+// parsePathVideo parses /shorts/<id>, /live/<id>, /embed/<id>, /v/<id> and
+// /e/<id>.
+func parsePathVideo(u *url.URL, segs []string) (Target, error) {
+	if len(segs) != 2 || !isVideoID(segs[1]) {
+		return fail("link has no valid video ID")
+	}
+	return videoFromURL(u, segs[1]), nil
+}
+
+// parseAttribution follows /attribution_link?u=<relative YouTube URL> once.
+func parseAttribution(u *url.URL, _ []string) (Target, error) {
+	ref, err := url.Parse(u.Query().Get("u"))
+	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.Path == "" {
+		return fail("attribution link has no relative YouTube target")
+	}
+	base := &url.URL{Scheme: "https", Host: "youtube.com", Path: "/"}
+	return parseYouTube(base.ResolveReference(ref), false)
+}
+
+// videoTarget is the Target of a video ID.
+func videoTarget(id string) Target {
+	return Target{Kind: KindVideo, VideoID: id, Canonical: youtubeBase + "/watch?v=" + id}
+}
+
+// videoFromURL builds a video Target and keeps the playlist ID and start time
+// the link carries.
+func videoFromURL(u *url.URL, id string) Target {
+	t := videoTarget(id)
+	q := u.Query()
+	if list := q.Get("list"); isListID(list) {
+		t.PlaylistID = list
+	}
+	t.StartSeconds = startSeconds(q, u.Fragment)
+	return t
+}
+
+// startSeconds reads the start time from t=, start= or a #t= fragment.
+func startSeconds(q url.Values, fragment string) int {
+	for _, key := range []string{"t", "start"} {
+		if v := q.Get(key); v != "" {
+			return parseTimestamp(v)
+		}
+	}
+	frag, _ := url.ParseQuery(fragment)
+	return parseTimestamp(frag.Get("t"))
+}
+
+// pathSegments splits a decoded path into its non-empty segments.
+func pathSegments(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+}
+
+// isVideoID reports whether s is exactly 11 characters of [A-Za-z0-9_-].
+func isVideoID(s string) bool {
+	return len(s) == 11 && isIDChars(s)
+}
+
+// isListID reports whether s looks like a playlist ID (PL…, UU…, OLAK5uy_…,
+// RD… mixes and the like).
+func isListID(s string) bool {
+	return len(s) >= 2 && len(s) <= 128 && isIDChars(s)
+}
+
+// isIDChars reports whether s consists only of [A-Za-z0-9_-].
+func isIDChars(s string) bool {
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
