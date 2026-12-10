@@ -1,0 +1,95 @@
+package domain
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestParseInfo(t *testing.T) {
+	tests := []struct {
+		name    string
+		json    string
+		wantErr bool
+	}{
+		{name: "minimal valid", json: `{"id":"a","extractor":"youtube","webpage_url":"https://www.youtube.com/watch?v=a"}`},
+		{name: "missing id", json: `{"extractor":"youtube","webpage_url":"u"}`, wantErr: true},
+		{name: "missing extractor", json: `{"id":"a","webpage_url":"u"}`, wantErr: true},
+		{name: "missing webpage_url", json: `{"id":"a","extractor":"youtube"}`, wantErr: true},
+		{name: "not json", json: `{`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info, err := ParseInfo([]byte(tt.json))
+			if tt.wantErr {
+				if !errors.Is(err, ErrInvalidInfo) {
+					t.Fatalf("err = %v, want ErrInvalidInfo", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if string(info.Raw) != tt.json {
+				t.Errorf("Raw = %q, want original document", info.Raw)
+			}
+		})
+	}
+}
+
+func TestParseInfoNullDescription(t *testing.T) {
+	info, err := ParseInfo([]byte(`{"id":"a","extractor":"x","webpage_url":"u","description":null}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Description != nil {
+		t.Errorf("Description = %v, want nil", *info.Description)
+	}
+}
+
+func TestEstimatedSize(t *testing.T) {
+	tests := []struct {
+		info Info
+		want int64
+	}{
+		{Info{Filesize: 10, FilesizeApprox: 20}, 10},
+		{Info{FilesizeApprox: 20}, 20},
+		{Info{}, 0},
+	}
+	for _, tt := range tests {
+		if got := tt.info.EstimatedSize(); got != tt.want {
+			t.Errorf("EstimatedSize(%+v) = %d, want %d", tt.info, got, tt.want)
+		}
+	}
+}
+
+func TestMetadataSetGet(t *testing.T) {
+	m := Metadata{}
+	m.Set("title", "A")
+	m.Set("collection", "one", "", "two")
+	m.Set("empty", "")
+	if got := m.Get("title"); got != "A" {
+		t.Errorf("Get(title) = %q", got)
+	}
+	if got := m["collection"]; len(got) != 2 || got[1] != "two" {
+		t.Errorf("collection = %v", got)
+	}
+	if _, ok := m["empty"]; ok {
+		t.Error("empty key should be removed")
+	}
+	if got := m.Get("missing"); got != "" {
+		t.Errorf("Get(missing) = %q", got)
+	}
+	m.Set("title")
+	if _, ok := m["title"]; ok {
+		t.Error("Set with no values should delete the key")
+	}
+}
+
+func TestFetchOptionsMode(t *testing.T) {
+	if got := (FetchOptions{}).Mode(); got != StreamsMux {
+		t.Errorf("default mode = %q", got)
+	}
+	if got := (FetchOptions{Streams: StreamsSeparate}).Mode(); got != StreamsSeparate {
+		t.Errorf("mode = %q", got)
+	}
+}

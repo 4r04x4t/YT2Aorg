@@ -1,0 +1,60 @@
+// Package ports declares the interfaces the core needs from the outside world.
+// Adapters in internal/adapters implement them; use cases depend only on these
+// interfaces, so they can be tested with in-memory fakes.
+package ports
+
+import (
+	"context"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+// Entry is one video found when resolving a link.
+type Entry struct {
+	// ID is the site's video ID.
+	ID string
+	// Extractor is yt-dlp's extractor name, e.g. "youtube".
+	Extractor string
+	// URL is the video's page URL.
+	URL string
+	// Title is the title if the listing provided it.
+	Title string
+}
+
+// Resolver turns a link (video, playlist, channel section) into videos.
+type Resolver interface {
+	// Entries lists the videos behind url without downloading them.
+	Entries(ctx context.Context, url string, opts domain.FetchOptions) ([]Entry, error)
+	// Probe returns the full metadata of one video without downloading it.
+	Probe(ctx context.Context, url string, opts domain.FetchOptions) (domain.Info, error)
+}
+
+// Download is the result of downloading one video.
+type Download struct {
+	// Info is the parsed info.json written by the download.
+	Info domain.Info
+	// Files are all files written for the video: media, info.json,
+	// description, thumbnail, subtitles. All live in the same directory.
+	Files []domain.File
+}
+
+// Downloader downloads one video at best quality without transcoding.
+type Downloader interface {
+	Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (Download, error)
+}
+
+// Archive is the Internet Archive.
+type Archive interface {
+	// Find reports whether the video is already archived, by tubeup
+	// identifier and by original URL. found is false when nothing matches.
+	Find(ctx context.Context, info domain.Info) (item domain.ExistingItem, found bool, err error)
+	// Upload creates the item and uploads every file with its metadata.
+	Upload(ctx context.Context, item domain.Item) error
+	// Verify checks that every file of item is present in the archive.
+	Verify(ctx context.Context, item domain.Item) error
+}
+
+// DiskSpace reports free space for a directory.
+type DiskSpace interface {
+	Free(dir string) (bytes uint64, err error)
+}
