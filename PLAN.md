@@ -1,6 +1,6 @@
 # YT2Aorg — implementation plan
 
-Status: **approved; M0 and M1 done** (M1's real upload test waits for Internet Archive keys); **next: tasks M1–M8**, see [docs/dev/next-tasks-prompt.md](docs/dev/next-tasks-prompt.md) · updated 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
+Status: **approved; M0 and M1 done** (M1's real upload test waits for Internet Archive keys); **next: tasks M1–M8**, see [docs/dev/next-tasks-prompt.md](docs/dev/next-tasks-prompt.md); after that M9–M16 (§12) · updated 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
 Research: [2023-article-and-old-repos.md](docs/research/2023-article-and-old-repos.md) · [serverless-hosting.md](docs/research/serverless-hosting.md) ·
 [telegram-serverless-and-spikes.md](docs/research/telegram-serverless-and-spikes.md) ·
 [tubeup-analysis.md](docs/research/tubeup-analysis.md)
@@ -198,3 +198,32 @@ Colab notebook and Hungarian messages were added on request.
 | 13 | `yt2aorg check` (tools, keys, disk) | `internal/cli` |
 | 14 | `yt2aorg setup` (install/update yt-dlp, Deno; guided config) | `internal/cli`, `internal/adapters/tools` |
 | 15 | Docs, changelog, real-video test on this machine (needs your IA keys) | `docs/` |
+
+## 12. After M8: tasks M9–M16 (proposed)
+
+Brief for a coding agent: [docs/dev/tasks-m9-plus-prompt.md](docs/dev/tasks-m9-plus-prompt.md).
+These tasks take the project to 1.0.0. The decisions they introduce are **proposed**; mark each
+"accepted" here when you agree, and the agent keeps anything not accepted behind an option that is
+off by default.
+
+| Task | Name | Ends with |
+|---|---|---|
+| M9 | Faster and resumable uploads (spike S1) | |
+| M10 | Audit, repair and import (`yt2aorg audit`) | |
+| M11 | Comments, community posts, playlist items, page captures | v0.5.0 |
+| M12 | More sites as first-class citizens (Twitch, Kick, Vimeo, Niconico, Bilibili, SoundCloud, Bandcamp) | |
+| M13 | Logs, metrics, health, more notifiers, backup and restore | v0.6.0 |
+| M14 | Roles, per-user quotas, audit log, stable API v1 | |
+| M15 | Packages, signed releases, self-update, man pages | v0.9.0 |
+| M16 | Documentation site, updated guide, fuzzing, soak tests, 1.0.0 | v1.0.0 |
+
+| # | Proposed decision | Status |
+|---|---|---|
+| P1 | Resume uploads file by file; streaming upload only where the size is known in advance | proposed |
+| P2 | `audit --repair` only touches items the configured account owns | proposed |
+| P3 | Comments and community posts are opt-in per channel and bounded in size | proposed |
+| P4 | Page captures through the Wayback Machine's Save Page Now, opt-in | proposed |
+| P5 | Every supported site has fixtures, a link resolver and its own rate limits | proposed |
+| P6 | Metrics and health endpoints are off by default and loopback-only unless authenticated | proposed |
+| P7 | Per-user quotas, an audit log, and API tokens stored hashed | proposed |
+| P8 | Release artifacts are signed; installers and self-update verify signatures | proposed |
