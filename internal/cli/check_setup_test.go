@@ -68,6 +68,9 @@ func runWith(t *testing.T, deps Deps, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	dir := t.TempDir()
+	if deps.Lang == "" {
+		deps.Lang = "en"
+	}
 	if deps.Paths == nil {
 		deps.Paths = func() (config.Paths, error) { return config.Paths{Config: dir, Data: dir, Work: dir, Bin: dir}, nil }
 	}
@@ -192,5 +195,16 @@ func TestSetupFinalCheckIncomplete(t *testing.T) {
 	code, out, _ := runWith(t, deps, "setup", "--skip-tools")
 	if code != ExitIncomplete || !strings.Contains(out, "brew install ffmpeg") {
 		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestSetupAcceptsLocalizedYes(t *testing.T) {
+	s := &fakeSetup{hasKeys: true}
+	p := &fakePrompt{lines: []string{"i", "UJ"}, secrets: []string{"TITOK"}}
+	if code, _, _ := runWith(t, Deps{Lang: "hu", Setup: s, Prompt: p, Checker: fakeChecker{}}, "setup", "--skip-tools"); code != ExitOK {
+		t.Fatalf("code = %d", code)
+	}
+	if s.savedKeys[0] != "UJ" {
+		t.Errorf("saved = %v", s.savedKeys)
 	}
 }

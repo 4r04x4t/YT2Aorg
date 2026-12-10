@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
+	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 )
 
 // Exit codes returned by Execute.
@@ -31,7 +32,12 @@ var errIncomplete = errors.New("some videos were not archived")
 // deps supplies the archiving engine and directories; commands that need a
 // missing dependency fail with ExitError.
 func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, info buildinfo.Info, deps Deps) int {
-	root := newRootCmd(info, deps)
+	bundle, err := i18n.Load()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
+		return ExitError
+	}
+	root := newRootCmd(info, deps, &ui{bundle: bundle, lang: i18n.Fallback})
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -47,7 +53,8 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, info 
 }
 
 // newRootCmd returns the root command with every subcommand attached.
-func newRootCmd(info buildinfo.Info, deps Deps) *cobra.Command {
+func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
+	var lang string
 	root := &cobra.Command{
 		Use:           "yt2aorg",
 		Short:         "Archive online videos to the Internet Archive",
@@ -57,6 +64,8 @@ func newRootCmd(info buildinfo.Info, deps Deps) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetVersionTemplate("{{.Version}}\n")
-	root.AddCommand(newVersionCmd(info), newArchiveCmd(deps), newCheckCmd(deps), newSetupCmd(deps))
+	root.PersistentFlags().StringVar(&lang, "lang", "", "language of messages: en or hu (default: from YT2AORG_LANG or LANG)")
+	root.PersistentPreRun = func(*cobra.Command, []string) { u.lang = detectLanguage(lang, deps.Lang) }
+	root.AddCommand(newVersionCmd(info), newArchiveCmd(deps, u), newCheckCmd(deps, u), newSetupCmd(deps, u))
 	return root
 }

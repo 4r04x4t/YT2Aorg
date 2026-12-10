@@ -36,6 +36,7 @@ func (f *fakeRunner) Archive(_ context.Context, url string, opts app.Options) (a
 }
 
 type harness struct {
+	lang    string
 	runner  *fakeRunner
 	gotCfg  config.Config
 	paths   config.Paths
@@ -48,6 +49,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	dir := t.TempDir()
 	return &harness{
+		lang:   "en",
 		runner: &fakeRunner{reports: map[string]app.Report{}},
 		paths:  config.Paths{Config: dir, Data: dir, Work: filepath.Join(dir, "work"), Bin: filepath.Join(dir, "bin")},
 	}
@@ -55,6 +57,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) run(args ...string) int {
 	deps := Deps{
+		Lang:  h.lang,
 		Paths: func() (config.Paths, error) { return h.paths, nil },
 		NewRunner: func(_ context.Context, cfg config.Config, _ config.Paths, onEvent func(app.Event)) (Runner, error) {
 			h.gotCfg = cfg
@@ -223,5 +226,52 @@ func TestArchiveCommandPathsError(t *testing.T) {
 	deps := Deps{Paths: func() (config.Paths, error) { return config.Paths{}, errors.New("no home") }}
 	if code := Execute(context.Background(), []string{"archive", vURL}, &out, &errOut, testInfo, deps); code != 1 {
 		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestArchiveCommandHungarian(t *testing.T) {
+	h := newHarness(t)
+	h.lang = "hu"
+	h.runner.reports[vURL] = app.Report{Results: []app.Result{{URL: vURL, Identifier: "youtube-aaaaaaaaaaa", Status: app.StatusSkipped, Err: domain.ErrAlreadyArchived}}}
+	if code := h.run("archive", vURL); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"letöltés", "kihagyva", "már archiválva", "0 kész"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestLangFlagWins(t *testing.T) {
+	h := newHarness(t)
+	h.runner.reports[vURL] = app.Report{Results: []app.Result{{URL: vURL, Status: app.StatusDone}}}
+	if code := h.run("--lang", "hu", "archive", vURL); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "1 kész") {
+		t.Errorf("out = %s", h.stdout.String())
+	}
+}
+
+func TestDetectLanguage(t *testing.T) {
+	t.Setenv("YT2AORG_LANG", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "hu_HU.UTF-8")
+	if got := detectLanguage("", ""); got != "hu" {
+		t.Errorf("from LANG = %q", got)
+	}
+	if got := detectLanguage("en", "hu"); got != "en" {
+		t.Errorf("flag should win: %q", got)
+	}
+	t.Setenv("LANG", "C")
+	if got := detectLanguage("", ""); got != "en" {
+		t.Errorf("C locale = %q", got)
+	}
+	t.Setenv("LANG", "")
+	if got := detectLanguage("", ""); got != "en" {
+		t.Errorf("empty = %q", got)
 	}
 }

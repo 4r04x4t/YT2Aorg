@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Members-only videos are skipped unless `--include-members-only` is given; age-restricted videos
   without a cookie session, bot checks and exhausted data caps are reported as blocked with a hint.
 - Google Colab notebook in `deploy/colab/`.
+- Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.
+- `rate_limit.upload` caps the combined upload speed and `threads.uploads` the number of parallel
+  uploads.
 - `yt2aorg version` command and `--version` flag that print the version, commit and build date.
 - Release builds for Linux, macOS, Windows and FreeBSD on amd64 and arm64.
 - Install scripts `deploy/install.sh` (Linux, macOS, FreeBSD) and `deploy/install.ps1` (Windows)

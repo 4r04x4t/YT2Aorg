@@ -19,7 +19,7 @@ type setupFlags struct {
 }
 
 // newSetupCmd returns the "setup" command.
-func newSetupCmd(deps Deps) *cobra.Command {
+func newSetupCmd(deps Deps, u *ui) *cobra.Command {
 	var f setupFlags
 	cmd := &cobra.Command{
 		Use:   "setup",
@@ -31,7 +31,7 @@ func newSetupCmd(deps Deps) *cobra.Command {
 			"IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY (for scripts, containers and Colab).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runSetup(cmd, deps, f)
+			return runSetup(cmd, deps, u, f)
 		},
 	}
 	fl := cmd.Flags()
@@ -43,7 +43,7 @@ func newSetupCmd(deps Deps) *cobra.Command {
 }
 
 // runSetup installs tools, configures keys and runs the checks.
-func runSetup(cmd *cobra.Command, deps Deps, f setupFlags) error {
+func runSetup(cmd *cobra.Command, deps Deps, u *ui, f setupFlags) error {
 	if deps.Setup == nil || deps.Prompt == nil || deps.Checker == nil || deps.Paths == nil {
 		return errNotWired
 	}
@@ -54,29 +54,29 @@ func runSetup(cmd *cobra.Command, deps Deps, f setupFlags) error {
 	}
 	if !f.skipTools {
 		progress := func(msg string) { _, _ = fmt.Fprintln(out, "  "+msg) }
-		_, _ = fmt.Fprintln(out, "Installing tools into", paths.Bin)
+		_, _ = fmt.Fprintln(out, u.t("cli.setup.installing_into", "dir", paths.Bin))
 		if err := deps.Setup.InstallTools(cmd.Context(), paths, progress); err != nil {
 			return fmt.Errorf("install tools: %w", err)
 		}
 	}
 	if !f.skipKeys {
-		if err := setupKeys(cmd, deps, f, out); err != nil {
+		if err := setupKeys(cmd, deps, u, f, out); err != nil {
 			return err
 		}
 	}
-	_, _ = fmt.Fprintln(out, "\nChecking everything:")
+	_, _ = fmt.Fprintln(out, "\n"+u.t("cli.setup.checking"))
 	items, err := deps.Checker.Check(cmd.Context(), paths)
 	if err != nil {
 		return err
 	}
-	if !printChecks(out, items) {
+	if !u.printChecks(out, items) {
 		return errIncomplete
 	}
 	return nil
 }
 
 // setupKeys stores Internet Archive keys from the environment or the user.
-func setupKeys(cmd *cobra.Command, deps Deps, f setupFlags, out io.Writer) error {
+func setupKeys(cmd *cobra.Command, deps Deps, u *ui, f setupFlags, out io.Writer) error {
 	if f.nonInteractive {
 		if !f.saveKeys {
 			return nil
@@ -85,23 +85,23 @@ func setupKeys(cmd *cobra.Command, deps Deps, f setupFlags, out io.Writer) error
 		if access == "" || secret == "" {
 			return errors.New("--save-keys needs IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY in the environment")
 		}
-		return saveKeys(cmd, deps, out, access, secret)
+		return saveKeys(cmd, deps, u, out, access, secret)
 	}
 	if deps.Setup.HasCredentials() {
-		answer, err := deps.Prompt.Line("Internet Archive keys are already configured. Replace them? [y/N] ")
+		answer, err := deps.Prompt.Line(u.t("cli.setup.keys_exist_prompt"))
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(strings.TrimSpace(answer), "y") {
+		if a := strings.TrimSpace(answer); !strings.EqualFold(a, "y") && !strings.EqualFold(a, u.t("prompt.yes")) {
 			return nil
 		}
 	}
-	_, _ = fmt.Fprintln(out, "\nYour Internet Archive S3 keys are shown at https://archive.org/account/s3.php (sign in first).")
-	access, err := deps.Prompt.Line("Access key: ")
+	_, _ = fmt.Fprintln(out, "\n"+u.t("cli.setup.keys_where"))
+	access, err := deps.Prompt.Line(u.t("cli.setup.access_prompt"))
 	if err != nil {
 		return err
 	}
-	secret, err := deps.Prompt.Secret("Secret key (not shown): ")
+	secret, err := deps.Prompt.Secret(u.t("cli.setup.secret_prompt"))
 	if err != nil {
 		return err
 	}
@@ -109,15 +109,15 @@ func setupKeys(cmd *cobra.Command, deps Deps, f setupFlags, out io.Writer) error
 	if access == "" || secret == "" {
 		return errors.New("both the access key and the secret key are required")
 	}
-	return saveKeys(cmd, deps, out, access, secret)
+	return saveKeys(cmd, deps, u, out, access, secret)
 }
 
 // saveKeys stores the keys and reports where, never what.
-func saveKeys(cmd *cobra.Command, deps Deps, out io.Writer, access, secret string) error {
+func saveKeys(cmd *cobra.Command, deps Deps, u *ui, out io.Writer, access, secret string) error {
 	path, err := deps.Setup.SaveCredentials(cmd.Context(), access, secret)
 	if err != nil {
 		return fmt.Errorf("save keys: %w", err)
 	}
-	_, _ = fmt.Fprintln(out, "Keys saved to", path, "(readable only by you).")
+	_, _ = fmt.Fprintln(out, u.t("cli.setup.keys_saved", "path", path))
 	return nil
 }

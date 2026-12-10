@@ -8,20 +8,20 @@ import (
 )
 
 // newCheckCmd returns the "check" command.
-func newCheckCmd(deps Deps) *cobra.Command {
+func newCheckCmd(deps Deps, u *ui) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
 		Short: "Check that tools, keys and directories are ready",
 		Long:  "Check yt-dlp, Deno, ffmpeg, the Internet Archive keys and free disk space.\n\nExit codes: 0 ready, 1 error, 3 something required is missing.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runCheck(cmd, deps)
+			return runCheck(cmd, deps, u)
 		},
 	}
 }
 
 // runCheck prints the checks and fails when a required one failed.
-func runCheck(cmd *cobra.Command, deps Deps) error {
+func runCheck(cmd *cobra.Command, deps Deps, u *ui) error {
 	if deps.Checker == nil || deps.Paths == nil {
 		return errNotWired
 	}
@@ -33,7 +33,7 @@ func runCheck(cmd *cobra.Command, deps Deps) error {
 	if err != nil {
 		return err
 	}
-	if !printChecks(cmd.OutOrStdout(), items) {
+	if !u.printChecks(cmd.OutOrStdout(), items) {
 		return errIncomplete
 	}
 	return nil
@@ -41,7 +41,7 @@ func runCheck(cmd *cobra.Command, deps Deps) error {
 
 // printChecks prints one line per check and returns whether all required
 // checks passed.
-func printChecks(w io.Writer, items []CheckItem) bool {
+func (u *ui) printChecks(w io.Writer, items []CheckItem) bool {
 	ready := true
 	for _, it := range items {
 		mark := "ok  "
@@ -54,13 +54,13 @@ func printChecks(w io.Writer, items []CheckItem) bool {
 		}
 		_, _ = fmt.Fprintf(w, "[%s] %-24s %s\n", mark, it.Name, it.Detail)
 		if !it.OK && it.Hint != "" {
-			_, _ = fmt.Fprintf(w, "       fix: %s\n", it.Hint)
+			_, _ = fmt.Fprintln(w, "       "+u.t("cli.check.fix", "hint", it.Hint))
 		}
 	}
 	if ready {
-		_, _ = fmt.Fprintln(w, "\nyt2aorg is ready.")
+		_, _ = fmt.Fprintln(w, "\n"+u.t("cli.check.ready"))
 	} else {
-		_, _ = fmt.Fprintln(w, "\nSome required parts are missing; see the fixes above.")
+		_, _ = fmt.Fprintln(w, "\n"+u.t("cli.check.missing"))
 	}
 	return ready
 }

@@ -26,6 +26,8 @@ type Deps struct {
 	// Setup and Prompt run `yt2aorg setup`.
 	Setup  Setup
 	Prompt Prompt
+	// Lang forces the message language ("en", "hu"); "" detects it.
+	Lang string
 }
 
 // errNotWired reports a command whose dependency main did not provide.

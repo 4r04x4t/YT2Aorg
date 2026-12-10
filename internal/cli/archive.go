@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -31,7 +32,7 @@ type archiveFlags struct {
 }
 
 // newArchiveCmd returns the "archive" command.
-func newArchiveCmd(deps Deps) *cobra.Command {
+func newArchiveCmd(deps Deps, u *ui) *cobra.Command {
 	var f archiveFlags
 	cmd := &cobra.Command{
 		Use:   "archive <url>...",
@@ -41,7 +42,7 @@ func newArchiveCmd(deps Deps) *cobra.Command {
 			"Videos already on archive.org are skipped.\n\n" +
 			"Exit codes: 0 all archived or skipped, 1 error, 3 some videos failed or are blocked.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runArchive(cmd, deps, f, args)
+			return runArchive(cmd, deps, u, f, args)
 		},
 	}
 	fl := cmd.Flags()
@@ -58,7 +59,7 @@ func newArchiveCmd(deps Deps) *cobra.Command {
 }
 
 // runArchive loads settings, then archives every URL in order.
-func runArchive(cmd *cobra.Command, deps Deps, f archiveFlags, args []string) error {
+func runArchive(cmd *cobra.Command, deps Deps, u *ui, f archiveFlags, args []string) error {
 	if deps.Paths == nil || deps.NewRunner == nil {
 		return errNotWired
 	}
@@ -78,7 +79,7 @@ func runArchive(cmd *cobra.Command, deps Deps, f archiveFlags, args []string) er
 		return err
 	}
 	out := cmd.OutOrStdout()
-	runner, err := deps.NewRunner(cmd.Context(), cfg, paths, func(ev app.Event) { printEvent(out, ev) })
+	runner, err := deps.NewRunner(cmd.Context(), cfg, paths, func(ev app.Event) { u.printEvent(out, ev) })
 	if err != nil {
 		return err
 	}
@@ -90,13 +91,13 @@ func runArchive(cmd *cobra.Command, deps Deps, f archiveFlags, args []string) er
 			continue
 		}
 		if fatal(err) {
-			printSummary(out, total)
+			u.printSummary(out, total)
 			return err
 		}
 		// One bad link (unavailable, unsupported) must not stop a bulk list.
 		total.Results = append(total.Results, app.ResultFor(url, err))
 	}
-	printSummary(out, total)
+	u.printSummary(out, total)
 	if total.HasFailures() {
 		return errIncomplete
 	}
@@ -217,7 +218,7 @@ func readURLList(r io.Reader) ([]string, error) {
 }
 
 // printEvent prints one progress line.
-func printEvent(w io.Writer, ev app.Event) {
+func (u *ui) printEvent(w io.Writer, ev app.Event) {
 	name := ev.Identifier
 	if name == "" {
 		name = ev.URL
@@ -225,54 +226,58 @@ func printEvent(w io.Writer, ev app.Event) {
 	if ev.Title != "" {
 		name += " (" + ev.Title + ")"
 	}
-	_, _ = fmt.Fprintf(w, "%-12s %s\n", ev.Kind, name)
+	_, _ = fmt.Fprintln(w, u.t("cli.event."+string(ev.Kind), "name", name))
 }
 
 // printSummary prints one line per video and the totals.
-func printSummary(w io.Writer, rep app.Report) {
+func (u *ui) printSummary(w io.Writer, rep app.Report) {
 	for _, r := range rep.Results {
-		printResult(w, r)
+		u.printResult(w, r)
 	}
-	_, _ = fmt.Fprintf(w, "\n%d done, %d planned, %d skipped, %d blocked, %d failed\n",
-		rep.Count(app.StatusDone), rep.Count(app.StatusPlanned), rep.Count(app.StatusSkipped),
-		rep.Count(app.StatusBlocked), rep.Count(app.StatusFailed))
+	n := func(s app.Status) string { return strconv.Itoa(rep.Count(s)) }
+	_, _ = fmt.Fprintln(w, "\n"+u.t("cli.summary", "done", n(app.StatusDone), "planned", n(app.StatusPlanned),
+		"skipped", n(app.StatusSkipped), "blocked", n(app.StatusBlocked), "failed", n(app.StatusFailed)))
 }
 
 // printResult prints the outcome of one video with a hint for blocked ones.
-func printResult(w io.Writer, r app.Result) {
+func (u *ui) printResult(w io.Writer, r app.Result) {
 	name := r.Identifier
 	if name == "" {
 		name = r.URL
 	}
-	line := fmt.Sprintf("%-8s %s", r.Status, name)
+	line := fmt.Sprintf("%-10s %s", u.t("cli.status."+string(r.Status)), name)
 	if r.ItemURL != "" {
 		line += "  " + r.ItemURL
 	}
 	if r.Err != nil {
-		line += "  (" + r.Err.Error() + ")"
+		reason := r.Err.Error()
+		if errors.Is(r.Err, domain.ErrAlreadyArchived) {
+			reason = u.t("cli.reason.already_archived")
+		}
+		line += "  (" + reason + ")"
 	}
 	_, _ = fmt.Fprintln(w, line)
-	if hint := hintFor(r.Err); hint != "" {
-		_, _ = fmt.Fprintln(w, "         hint: "+hint)
+	if key := hintKey(r.Err); key != "" {
+		_, _ = fmt.Fprintln(w, "           "+u.t("cli.hint", "text", u.t(key)))
 	}
 	if r.Status == app.StatusPlanned {
 		printMetadata(w, r.Metadata)
 	}
 }
 
-// hintFor suggests what to do about a blocked or skipped video.
-func hintFor(err error) string {
+// hintKey returns the message key of a hint for a blocked or skipped video.
+func hintKey(err error) string {
 	switch {
 	case errors.Is(err, domain.ErrBotCheck):
-		return "the site asked to confirm you are not a bot; wait, or retry with --cookies from your own logged-in browser session or another --proxy"
+		return "cli.hint.bot_check"
 	case errors.Is(err, domain.ErrAgeRestricted):
-		return "age-restricted: retry with --cookies from an age-verified account"
+		return "cli.hint.age_restricted"
 	case errors.Is(err, domain.ErrMembersOnly):
-		return "members-only: archived only with --include-members-only and a member session, for content you may publish"
+		return "cli.hint.members_only"
 	case errors.Is(err, domain.ErrNeedsSpace):
-		return "free up disk space or use a work directory on a larger disk"
+		return "cli.hint.needs_space"
 	case errors.Is(err, domain.ErrDataCap):
-		return "the data cap for this period is used up; it resets at the start of the next period"
+		return "cli.hint.data_cap"
 	}
 	return ""
 }
@@ -285,6 +290,6 @@ func printMetadata(w io.Writer, md domain.Metadata) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		_, _ = fmt.Fprintf(w, "         %s: %s\n", k, strings.Join(md[k], "; "))
+		_, _ = fmt.Fprintf(w, "           %s: %s\n", k, strings.Join(md[k], "; "))
 	}
 }

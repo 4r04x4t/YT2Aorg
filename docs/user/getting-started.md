@@ -83,6 +83,11 @@ yt2aorg archive --collection my_collection --batch-file links.txt
 | 1 | the command could not run (bad option, configuration, missing yt-dlp) |
 | 3 | at least one video failed or is blocked |
 
+## Language
+
+Messages are in English or Hungarian. YT2Aorg follows `--lang en|hu`, then `YT2AORG_LANG`, then
+your system locale (`LANG`).
+
 ## Options
 
 See `yt2aorg archive --help` and [Configuration](../config.md) for `config.yaml` (caps, threads,
