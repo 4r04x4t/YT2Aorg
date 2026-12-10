@@ -79,10 +79,43 @@ func parsePathVideo(u *url.URL, segs []string) (Target, error) {
 	if len(segs) == 2 && strings.EqualFold(segs[0], "embed") && segs[1] == "videoseries" {
 		return parsePlaylist(u, segs[:1])
 	}
-	if len(segs) != 2 || !isVideoID(segs[1]) {
+	if len(segs) != 2 {
 		return fail("link has no valid video ID")
 	}
-	return videoFromURL(u, segs[1]), nil
+	id, legacy, hasLegacy := strings.Cut(segs[1], "&")
+	if hasLegacy && !isEmbedRoute(segs[0]) {
+		return fail("link has no valid video ID")
+	}
+	if !isVideoID(id) {
+		return fail("link has no valid video ID")
+	}
+	if hasLegacy {
+		u = withLegacyParams(u, legacy)
+	}
+	return videoFromURL(u, id), nil
+}
+
+// isEmbedRoute reports whether first names an embed route (/embed, /v, /e),
+// whose old Flash form puts parameters in the path after an '&'.
+func isEmbedRoute(first string) bool {
+	switch strings.ToLower(first) {
+	case "embed", "v", "e":
+		return true
+	}
+	return false
+}
+
+// withLegacyParams returns a copy of u whose query also holds the parameters
+// an old embed link put in its path ("/v/<id>&hl=en&start=30"). The real
+// query wins over them.
+func withLegacyParams(u *url.URL, legacy string) *url.URL {
+	q, _ := url.ParseQuery(legacy)
+	for k, vs := range u.Query() {
+		q[k] = vs
+	}
+	c := *u
+	c.RawQuery = q.Encode()
+	return &c
 }
 
 // parseAttribution follows /attribution_link?u=<relative YouTube URL> once.
