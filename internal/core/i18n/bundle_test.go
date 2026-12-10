@@ -117,6 +117,9 @@ func TestNilBundle(t *testing.T) {
 	if got := b.T("en", "k", nil); got != "k" {
 		t.Fatalf("nil Bundle T() = %q, want key", got)
 	}
+	if got := b.N("en", "k", 2, nil); got != "k" {
+		t.Fatalf("nil Bundle N() = %q, want key", got)
+	}
 	if got := b.Languages(); got != nil {
 		t.Fatalf("nil Bundle Languages() = %v, want nil", got)
 	}
