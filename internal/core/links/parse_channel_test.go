@@ -138,6 +138,8 @@ func TestParseChannelErrors(t *testing.T) {
 		"https://www.youtube.com/clip/",
 		"https://www.youtube.com/clip/bad!id",
 		"https://www.youtube.com/post/" + postID + "/extra",
+		"https://www.youtube.com/post/bad!id",
+		"https://www.youtube.com/channel/" + channelID + "/community?lb=bad!id",
 		"https://www.youtube.com/feed/subscriptions",
 		"https://www.youtube.com/results?search_query=cats",
 		"https://www.youtube.com/",
