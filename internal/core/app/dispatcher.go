@@ -223,8 +223,15 @@ func (d *Dispatcher) startHeartbeat(
 }
 
 func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event Event) error {
+	if event.LiveCoverageSet {
+		job.LiveFromStart = event.LiveFromStart
+		job.FirstCapturedAt = event.FirstCapturedAt
+	}
 	state, ok := progressState(event.Kind)
 	if !ok {
+		if event.LiveCoverageSet {
+			return d.Store.Update(ctx, *job)
+		}
 		return nil
 	}
 	job.State = state

@@ -95,6 +95,7 @@ type telegramPreview struct {
 	Size       int64
 	VideoCount int
 	Language   string
+	Kind       domain.JobKind
 }
 
 // NewTelegramBot validates and constructs a Telegram bot use case.
@@ -253,6 +254,7 @@ func (b *TelegramBot) preview(
 		Size:       first.EstimatedSize(),
 		VideoCount: len(entries),
 		Language:   lang,
+		Kind:       observerJobKind(first),
 	}, nil
 }
 
@@ -703,6 +705,7 @@ func (b *TelegramBot) callbackArchive(
 	for _, entry := range preview.Entries {
 		_, err := b.store.Enqueue(ctx, domain.Job{
 			URL:     entry.URL,
+			Kind:    preview.Kind,
 			Options: cloneJobOptions(preview.Options),
 			UserID:  user.ID,
 			ChatID:  update.ChatID,

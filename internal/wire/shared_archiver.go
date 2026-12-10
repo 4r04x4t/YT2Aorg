@@ -12,9 +12,10 @@ import (
 )
 
 type sharedArchiver struct {
-	w     *wiring
-	cfg   config.Config
-	paths config.Paths
+	w        *wiring
+	cfg      config.Config
+	paths    config.Paths
+	segments ports.LiveSegmentStore
 
 	once sync.Once
 	real *app.Archiver
@@ -40,10 +41,26 @@ func (s *sharedArchiver) get(ctx context.Context) (*app.Archiver, error) {
 
 func (s *sharedArchiver) runner(
 	ctx context.Context,
-	_ domain.Job,
-	_ func(app.Event),
+	job domain.Job,
+	onEvent func(app.Event),
 ) (app.ArchiveJobRunner, error) {
-	return s.get(ctx)
+	archiver, err := s.get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if job.Kind != domain.JobLive {
+		return archiver, nil
+	}
+	recorder, ok := archiver.Resolver.(ports.LiveRecorder)
+	if !ok {
+		return nil, fmt.Errorf("live recorder is unavailable for %T", archiver.Resolver)
+	}
+	return &app.LiveArchiver{
+		Job: job, Recorder: recorder, Resolver: archiver.Resolver,
+		Archive: archiver.Store, Segments: s.segments, Items: archiver.Items,
+		WorkDir: archiver.WorkDir, Fetch: job.Options.Fetch, Chat: job.Options.Chat,
+		OnEvent: onEvent,
+	}, nil
 }
 
 func (s *sharedArchiver) Entries(
@@ -87,6 +104,14 @@ func (s *sharedArchiver) Upload(ctx context.Context, item domain.Item) error {
 		return err
 	}
 	return archiver.Store.Upload(ctx, item)
+}
+
+func (s *sharedArchiver) Append(ctx context.Context, item domain.Item) error {
+	archiver, err := s.get(ctx)
+	if err != nil {
+		return err
+	}
+	return archiver.Store.Append(ctx, item)
 }
 
 func (s *sharedArchiver) Verify(ctx context.Context, item domain.Item) error {

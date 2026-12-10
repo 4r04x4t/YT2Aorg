@@ -279,6 +279,38 @@ func TestObserverBackfillsEverySelectedSection(t *testing.T) {
 	}
 }
 
+func TestObserverQueuesLiveJobWithChatPolicy(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.Options.Chat = domain.ChatMessagesAndAvatars
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	url := "https://www.youtube.com/watch?v=live1"
+	observer := Observer{
+		Channels: store, Jobs: store,
+		Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+			channel.ID: {Items: []ports.ChannelFeedItem{{
+				ID: "live1", URL: url, PublishedAt: now,
+			}}},
+		}},
+		Resolver: observerResolver(map[string]domain.Info{
+			url: {ID: "live1", Extractor: "youtube", WebpageURL: url, LiveStatus: "is_live"},
+		}),
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	report := mustObserverScan(t, &observer)
+	requireObserverCounts(t, report, 1, 1, 0)
+	jobs := mustObserverJobs(t, store)
+	if jobs[0].Kind != domain.JobLive || jobs[0].Options.Chat != domain.ChatMessagesAndAvatars {
+		t.Fatalf("live job = %+v", jobs[0])
+	}
+}
+
 func TestObserverRunReportsErrorsAndStopsOnCancellation(t *testing.T) {
 	t.Parallel()
 

@@ -412,6 +412,8 @@ func (a loggingArchive) Upload(ctx context.Context, item domain.Item) error {
 	return a.fakeArchive.Upload(ctx, item)
 }
 
+func (a loggingArchive) Append(context.Context, domain.Item) error { return nil }
+
 func (a loggingArchive) Verify(ctx context.Context, item domain.Item) error {
 	a.log.steps = append(a.log.steps, "verify "+item.Identifier[len(item.Identifier)-1:])
 	return a.fakeArchive.Verify(ctx, item)

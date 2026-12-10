@@ -51,6 +51,9 @@ type Archive interface {
 	Find(ctx context.Context, info domain.Info) (item domain.ExistingItem, found bool, err error)
 	// Upload creates the item and uploads every file with its metadata.
 	Upload(ctx context.Context, item domain.Item) error
+	// Append uploads new files to an existing item without replacing its
+	// metadata or creating a new item.
+	Append(ctx context.Context, item domain.Item) error
 	// Verify checks that every file of item is present in the archive.
 	Verify(ctx context.Context, item domain.Item) error
 }
@@ -133,6 +136,46 @@ type ChannelFeed interface {
 		channel domain.Channel,
 		etag, lastModified string,
 	) (ChannelFeedResult, error)
+}
+
+// LiveSegmentStore persists upload checkpoints for segmented live jobs.
+type LiveSegmentStore interface {
+	SaveLiveSegment(ctx context.Context, segment domain.LiveSegment) error
+	GetLiveSegment(ctx context.Context, jobID string, sequence int) (domain.LiveSegment, error)
+	ListLiveSegments(ctx context.Context, jobID string) ([]domain.LiveSegment, error)
+	MarkLiveSegmentUploaded(ctx context.Context, jobID string, sequence int, uploadedAt time.Time) error
+	NextLiveSegmentSequence(ctx context.Context, jobID string) (int, error)
+}
+
+// LiveRecordRequest describes one process resume for a live stream.
+type LiveRecordRequest struct {
+	JobID           string
+	ID              string
+	URL             string
+	Info            domain.Info
+	Dir             string
+	Fetch           domain.FetchOptions
+	SegmentDuration time.Duration
+	ResumeSequence  int
+	Chat            domain.ChatMode
+}
+
+// LiveRecordResult describes the coverage achieved by one recording run.
+type LiveRecordResult struct {
+	LiveFromStart   bool
+	FirstCapturedAt time.Time
+	Ended           bool
+}
+
+// LiveRecorder records a stream and calls onSegment for each closed fragment.
+// The callback must finish upload/delete work before the recorder exposes the
+// next closed fragment.
+type LiveRecorder interface {
+	Record(
+		ctx context.Context,
+		request LiveRecordRequest,
+		onSegment func(context.Context, domain.LiveSegment) error,
+	) (LiveRecordResult, error)
 }
 
 // BotCheckRecovery may replace a job's access options after a bot check, for

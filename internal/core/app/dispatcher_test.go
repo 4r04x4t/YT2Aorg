@@ -168,6 +168,46 @@ func TestDispatcherRunsOneJobAndRenewsLease(t *testing.T) {
 	requireJobStates(t, terminal, []domain.JobState{domain.JobDone})
 }
 
+func TestDispatcherPersistsLiveCoverageEvents(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	queued := mustDispatchEnqueue(t, store, domain.Job{
+		URL: "https://example.test/live", Kind: domain.JobLive,
+	})
+	d := Dispatcher{
+		Store:       store,
+		Owner:       "live-worker",
+		LeaseTTL:    time.Minute,
+		MaxAttempts: 1,
+		Now:         func() time.Time { return now },
+		RunnerFactory: func(_ context.Context, _ domain.Job, onEvent func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				onEvent(Event{Kind: EventVerifying})
+				onEvent(Event{
+					Kind: EventDone, LiveCoverageSet: true, LiveFromStart: true,
+					FirstCapturedAt: now,
+				})
+				return Report{Results: []Result{{
+					URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/live",
+				}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stored.LiveFromStart || !stored.FirstCapturedAt.Equal(now) {
+		t.Fatalf("coverage = %+v", stored)
+	}
+}
+
 func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 	t.Parallel()
 

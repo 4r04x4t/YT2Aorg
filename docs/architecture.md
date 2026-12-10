@@ -102,6 +102,12 @@ creating a new job. The RSS adapter only parses bounded Atom data; all queue pol
 core. A channel discovered during a scan is processed by the same `Dispatcher` and shared
 `Archiver` as a manually submitted link.
 
+Live jobs use `app.LiveArchiver` and `ports.LiveRecorder` instead of the normal one-file pipeline.
+The default yt-dlp recorder pipes the original stream through ffmpeg in stream-copy mode and writes
+45-minute Matroska segments. `live_segments` checkpoints each sequence and `ports.Archive.Append`
+adds a file without resending item metadata. Only after verification and `uploaded_at` persistence
+is the local segment deleted.
+
 `app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
 behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:
 token loading, Bot API conversion, document download, long polling and secret-verified webhooks.

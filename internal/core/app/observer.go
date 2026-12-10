@@ -282,7 +282,9 @@ func (o *Observer) processChangedItem(
 		Options: domain.JobOptions{
 			Collection: channel.Collection,
 			Fetch:      o.Fetch,
+			Chat:       channel.Options.Chat,
 		},
+		Kind:      observerJobKind(info),
 		UserID:    channel.UserID,
 		ChatID:    channel.ChatID,
 		NotBefore: maxTime(o.now(), item.PublishedAt.Add(channel.Options.Delay)),
@@ -362,6 +364,15 @@ func observerUnavailable(info domain.Info) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func observerJobKind(info domain.Info) domain.JobKind {
+	switch info.LiveStatus {
+	case "is_live", "is_upcoming":
+		return domain.JobLive
+	default:
+		return domain.JobVideo
 	}
 }
 

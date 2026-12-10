@@ -116,6 +116,13 @@ func (f *fakeArchive) Upload(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+func (f *fakeArchive) Append(_ context.Context, item domain.Item) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploaded = append(f.uploaded, item)
+	return f.uploadErr
+}
+
 func (f *fakeArchive) Verify(context.Context, domain.Item) error { return f.verifyErr }
 
 // fakeDisk reports a fixed amount of free space, optionally per directory.

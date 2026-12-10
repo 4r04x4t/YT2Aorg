@@ -117,6 +117,32 @@ func TestUploadSingleFile(t *testing.T) {
 	checkHeader(t, p.header, "X-Archive-Queue-Derive", false, "")
 }
 
+func TestAppendUploadsWithoutCreatingOrRewritingMetadata(t *testing.T) {
+	item := testItem(t, map[string]string{
+		"segment-0001.mp4": "one",
+		"segment-0002.mp4": "two",
+	}, "segment-0001.mp4", "segment-0002.mp4")
+	fake := newFakeIA(t)
+	c, rec := newTestClient(t, fake)
+	if err := c.Append(context.Background(), item); err != nil {
+		t.Fatal(err)
+	}
+	puts := fake.recordedPuts()
+	if len(puts) != 2 || len(rec.all()) != 0 {
+		t.Fatalf("puts=%d retries=%v", len(puts), rec.all())
+	}
+	for i, put := range puts {
+		checkHeader(t, put.header, "X-Amz-Auto-Make-Bucket", false, "")
+		checkHeader(t, put.header, "X-Archive-Size-Hint", false, "")
+		checkHeader(t, put.header, "X-Archive-Meta-Title", false, "")
+		checkHeader(t, put.header, "X-Archive-Queue-Derive", i < len(puts)-1, "0")
+	}
+	empty := domain.Item{Identifier: item.Identifier}
+	if err := c.Append(context.Background(), empty); err == nil {
+		t.Fatal("empty append accepted")
+	}
+}
+
 func TestUploadRetries(t *testing.T) {
 	tests := []struct {
 		name       string

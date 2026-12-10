@@ -25,7 +25,7 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 2
+	schemaVersion = 3
 )
 
 //go:embed migrations/001_jobs.sql
@@ -34,9 +34,13 @@ var initialSchema string
 //go:embed migrations/002_channels.sql
 var channelSchema string
 
+//go:embed migrations/003_live.sql
+var liveSchema string
+
 const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 	lease_expires, identifier, item_url, error_kind, error_message, user_id,
-	chat_id, message_id, created_at, updated_at, started_at, finished_at`
+	chat_id, message_id, created_at, updated_at, started_at, finished_at,
+	kind, live_from_start, first_captured_at`
 
 // Store is a SQLite-backed JobStore.
 type Store struct {
@@ -117,6 +121,12 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 		}
 	}
 	job.State = domain.JobQueued
+	if job.Kind == "" {
+		job.Kind = domain.JobVideo
+	}
+	if job.Kind != domain.JobVideo && job.Kind != domain.JobLive {
+		return domain.Job{}, fmt.Errorf("enqueue job: invalid kind %q", job.Kind)
+	}
 	job.Attempts = 0
 	job.NotBefore = job.NotBefore.UTC()
 	job.LeaseOwner = ""
@@ -128,11 +138,12 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 		return domain.Job{}, fmt.Errorf("enqueue job: encode options: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO jobs (`+jobColumns+`) VALUES
-		(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		job.ID, job.URL, string(options), job.State, job.Attempts, timeValue(job.NotBefore),
 		"", "", job.Identifier, job.ItemURL, job.ErrorKind, job.ErrorMessage,
 		job.UserID, job.ChatID, job.MessageID, timeValue(job.CreatedAt),
-		timeValue(job.UpdatedAt), timeValue(job.StartedAt), timeValue(job.FinishedAt))
+		timeValue(job.UpdatedAt), timeValue(job.StartedAt), timeValue(job.FinishedAt),
+		job.Kind, boolValue(job.LiveFromStart), timeValue(job.FirstCapturedAt))
 	if err != nil {
 		return domain.Job{}, fmt.Errorf("enqueue job: %w", err)
 	}
@@ -210,12 +221,14 @@ func (s *Store) Update(ctx context.Context, job domain.Job) error {
 	now := s.now().UTC()
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
 		SET state = ?, options = ?, identifier = ?, item_url = ?, error_kind = ?,
-			error_message = ?, message_id = ?, updated_at = ?
+			error_message = ?, message_id = ?, live_from_start = ?,
+			first_captured_at = ?, updated_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
 		  AND julianday(lease_expires) > julianday(?)`,
 		job.State, string(options), job.Identifier, job.ItemURL,
-		job.ErrorKind, job.ErrorMessage, job.MessageID, timeValue(now),
+		job.ErrorKind, job.ErrorMessage, job.MessageID, boolValue(job.LiveFromStart),
+		timeValue(job.FirstCapturedAt), timeValue(now),
 		job.ID, job.LeaseOwner, timeValue(now))
 	return leaseResult("update job", result, err)
 }
@@ -229,13 +242,15 @@ func (s *Store) Complete(ctx context.Context, job domain.Job) error {
 	now := s.now().UTC()
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
 		SET state = ?, identifier = ?, item_url = ?, error_kind = ?,
-			error_message = ?, message_id = ?, lease_owner = '', lease_expires = '',
+			error_message = ?, message_id = ?, live_from_start = ?,
+			first_captured_at = ?, lease_owner = '', lease_expires = '',
 			updated_at = ?, finished_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
 		  AND julianday(lease_expires) > julianday(?)`,
 		job.State, job.Identifier, job.ItemURL, job.ErrorKind, job.ErrorMessage,
-		job.MessageID, timeValue(now), timeValue(now), job.ID, job.LeaseOwner, timeValue(now))
+		job.MessageID, boolValue(job.LiveFromStart), timeValue(job.FirstCapturedAt),
+		timeValue(now), timeValue(now), job.ID, job.LeaseOwner, timeValue(now))
 	return leaseResult("complete job", result, err)
 }
 
@@ -257,13 +272,15 @@ func (s *Store) Fail(ctx context.Context, job domain.Job, retryAt time.Time) err
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
 		SET state = ?, not_before = ?, options = ?, identifier = ?, item_url = ?, error_kind = ?,
-			error_message = ?, lease_owner = '', lease_expires = '',
+			error_message = ?, live_from_start = ?, first_captured_at = ?,
+			lease_owner = '', lease_expires = '',
 			updated_at = ?, finished_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
 		  AND julianday(lease_expires) > julianday(?)`,
 		state, timeValue(notBefore), string(options), job.Identifier, job.ItemURL, job.ErrorKind,
-		job.ErrorMessage, timeValue(now), timeValue(finishedAt), job.ID, job.LeaseOwner, timeValue(now))
+		job.ErrorMessage, boolValue(job.LiveFromStart), timeValue(job.FirstCapturedAt),
+		timeValue(now), timeValue(finishedAt), job.ID, job.LeaseOwner, timeValue(now))
 	return leaseResult("fail job", result, err)
 }
 
@@ -386,22 +403,25 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current == schemaVersion {
 		return nil
 	}
-	if current != 0 && current != 1 {
+	if current != 0 && current != 1 && current != 2 {
 		return fmt.Errorf("unsupported job database version %d", current)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin job migration %d: %w", schemaVersion, err)
 	}
-	script := channelSchema
-	if current == 0 {
-		script = initialSchema + "\n" + channelSchema
+	script := liveSchema
+	switch current {
+	case 0:
+		script = initialSchema + "\n" + channelSchema + "\n" + liveSchema
+	case 1:
+		script = channelSchema + "\n" + liveSchema
 	}
 	if _, err := tx.ExecContext(ctx, script); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("apply job migration %d: %w", schemaVersion, err)
 	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
+	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 3`); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("version job migration %d: %w", schemaVersion, err)
 	}
@@ -443,6 +463,7 @@ func sqliteDSN(path string) string {
 	q.Set("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	q.Add("_pragma", "foreign_keys(1)")
 	q.Set("_txlock", "immediate")
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -472,12 +493,14 @@ func scanJob(row rowScanner) (domain.Job, error) {
 		job     domain.Job
 		options string
 		state   string
-		times   [6]string
+		times   [7]string
+		live    int
 	)
 	err := row.Scan(&job.ID, &job.URL, &options, &state, &job.Attempts, &times[0],
 		&job.LeaseOwner, &times[1], &job.Identifier, &job.ItemURL,
 		&job.ErrorKind, &job.ErrorMessage, &job.UserID, &job.ChatID,
-		&job.MessageID, &times[2], &times[3], &times[4], &times[5])
+		&job.MessageID, &times[2], &times[3], &times[4], &times[5],
+		&job.Kind, &live, &times[6])
 	if err != nil {
 		return domain.Job{}, err
 	}
@@ -487,7 +510,7 @@ func scanJob(row rowScanner) (domain.Job, error) {
 	}
 	values := []*time.Time{
 		&job.NotBefore, &job.LeaseExpires, &job.CreatedAt,
-		&job.UpdatedAt, &job.StartedAt, &job.FinishedAt,
+		&job.UpdatedAt, &job.StartedAt, &job.FinishedAt, &job.FirstCapturedAt,
 	}
 	for i, raw := range times {
 		parsed, err := parseTime(raw)
@@ -496,6 +519,7 @@ func scanJob(row rowScanner) (domain.Job, error) {
 		}
 		*values[i] = parsed
 	}
+	job.LiveFromStart = live != 0
 	return job, nil
 }
 
