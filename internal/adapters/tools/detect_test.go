@@ -8,12 +8,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // helperEnv makes the test binary act as a fake tool that prints its
 // arguments' version output; see TestMain.
 const helperEnv = "YT2AORG_TOOLS_HELPER"
+
+// pidFileEnv names the file where the "hang" helper writes its grandchild's
+// process ID.
+const pidFileEnv = "YT2AORG_TOOLS_PIDFILE"
+
+// helperSleep is how long the hanging helpers sleep; far longer than any
+// test waits.
+const helperSleep = 60 * time.Second
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
@@ -24,10 +34,37 @@ func TestMain(m *testing.M) {
 		fmt.Println("deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)")
 		fmt.Println("v8 14.0")
 		os.Exit(0)
+	case "hang":
+		hangWithGrandchild()
+	case "sleep":
+		time.Sleep(helperSleep)
+		os.Exit(0)
 	default:
 		fmt.Fprintln(os.Stderr, "boom")
 		os.Exit(3)
 	}
+}
+
+// hangWithGrandchild starts a sleeping copy of the test binary that inherits
+// stdout, the way a PyInstaller onefile bootloader forks the real program,
+// records its process ID and then sleeps itself.
+func hangWithGrandchild() {
+	self, err := os.Executable()
+	if err != nil {
+		os.Exit(4)
+	}
+	child := exec.Command(self) //nolint:gosec // G204: the test binary itself
+	child.Env = append(os.Environ(), helperEnv+"=sleep")
+	child.Stdout = os.Stdout
+	if err := child.Start(); err != nil {
+		os.Exit(5)
+	}
+	pidFile := os.Getenv(pidFileEnv)                                                              // set by detectHanging to a test temp file
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil { //nolint:gosec // G703: test-controlled path
+		os.Exit(6)
+	}
+	time.Sleep(helperSleep)
+	os.Exit(0)
 }
 
 type runCall struct {
@@ -193,6 +230,49 @@ func TestDetectRunsRealProcess(t *testing.T) {
 	t.Setenv(helperEnv, "fail")
 	if _, err := m.Detect(context.Background(), Deno); err == nil {
 		t.Fatal("Detect() error = nil, want error for a failing tool")
+	}
+}
+
+// detectHanging runs Detect on a tool that leaves a grandchild holding its
+// stdout and returns the grandchild's process ID and how long Detect took.
+func detectHanging(t *testing.T) (pid int, elapsed time.Duration) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	t.Setenv(helperEnv, "hang")
+	t.Setenv(pidFileEnv, pidFile)
+	m := New(t.TempDir(), WithLookPath(func(string) (string, error) { return self, nil }))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = m.Detect(ctx, YtDlp)
+	elapsed = time.Since(start)
+	if err == nil {
+		t.Fatal("Detect() error = nil, want an error for a hanging tool")
+	}
+	b, err := os.ReadFile(pidFile) //nolint:gosec // G304: test temp file
+	if err != nil {
+		t.Fatalf("grandchild PID: %v", err)
+	}
+	if pid, err = strconv.Atoi(string(b)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	})
+	return pid, elapsed
+}
+
+func TestDetectReturnsWhenGrandchildHoldsStdout(t *testing.T) {
+	_, elapsed := detectHanging(t)
+	if limit := 500*time.Millisecond + versionWaitDelay + 3*time.Second; elapsed > limit {
+		t.Fatalf("Detect() took %v, want at most %v after the deadline", elapsed, limit)
 	}
 }
 

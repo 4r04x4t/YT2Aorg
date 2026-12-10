@@ -35,6 +35,11 @@ const DefaultMaxDownloadSize int64 = 512 << 20
 // versionTimeout bounds a tool's version command.
 const versionTimeout = 30 * time.Second
 
+// versionWaitDelay bounds how long a version command's output is still read
+// after the command was killed, in case a process it started holds stdout
+// open (yt-dlp's PyInstaller builds run the program in a child process).
+const versionWaitDelay = 2 * time.Second
+
 // Errors returned by this package. They are wrapped with details.
 var (
 	// ErrUnknownTool reports a tool name this package does not handle.
@@ -156,8 +161,14 @@ func detectMusl() bool {
 
 // runCommand is the default Runner. The path comes from <data>/bin or a PATH
 // lookup of a fixed tool name, never from user input, and no shell is used.
+// On timeout or cancellation the tool (and, on Unix, its process group) is
+// killed and the call returns within versionWaitDelay, even when a process
+// the tool started still holds stdout open.
 func runCommand(ctx context.Context, path string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, path, args...).Output() //nolint:gosec // G204: fixed tool path, no shell
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: fixed tool path, no shell
+	cmd.WaitDelay = versionWaitDelay
+	killProcessGroupOnCancel(cmd)
+	return cmd.Output()
 }
