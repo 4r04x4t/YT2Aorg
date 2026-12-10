@@ -87,6 +87,51 @@ func TestBuildFields(t *testing.T) {
 	}
 }
 
+// tubeupTrim is tubeup's loop: while the subject is over 255 bytes, split it
+// on ";", drop the last element and join it again.
+func tubeupTrim(s string) string {
+	for len(s) > maxSubjectBytes {
+		parts := strings.Split(s, ";")
+		s = strings.Join(parts[:len(parts)-1], ";")
+	}
+	return s
+}
+
+func TestTrimSubjectMatchesTubeupLoop(t *testing.T) {
+	inputs := []string{
+		"",
+		"short;",
+		strings.Repeat("x", 300),
+		strings.Repeat("x", 255),
+		strings.Repeat("x", 255) + ";",
+		strings.Repeat("x", 256) + ";",
+		strings.Repeat("x", 254) + ";y",
+		strings.Repeat("ab;", 200),
+		";" + strings.Repeat("é", 200) + ";z;",
+		strings.Repeat(";", 300),
+	}
+	for n := 1; n < 40; n++ {
+		inputs = append(inputs, strings.Repeat(strings.Repeat("t", n)+";", 600/n))
+	}
+	for _, in := range inputs {
+		if got, want := trimSubject(in), tubeupTrim(in); got != want {
+			t.Errorf("trimSubject(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestBuildSubjectManyTags(t *testing.T) {
+	tags := `"tagabcdefg"` + strings.Repeat(`,"tagabcdefg"`, 49_999)
+	begin := time.Now()
+	got := Build(rawInfo(`{"extractor_key":"X","title":"x","tags":[`+tags+`]}`), BuildOptions{Today: today}).Get("subject")
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Fatalf("Build took %v for 50000 tags", d)
+	}
+	if want := tubeupTrim("X;video;" + strings.Repeat("tagabcdefg;", 30)); got != want {
+		t.Errorf("subject = %q, want %q", got, want)
+	}
+}
+
 func TestBuildSubjectTrimming(t *testing.T) {
 	tags := make([]string, 0, 40)
 	for i := 0; i < 40; i++ {

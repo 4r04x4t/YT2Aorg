@@ -227,12 +227,17 @@ func subject(v map[string]any) string {
 			b.WriteByte(';')
 		}
 	}
-	s := b.String()
-	for len(s) > maxSubjectBytes {
-		parts := strings.Split(s, ";")
-		s = strings.Join(parts[:len(parts)-1], ";")
+	return trimSubject(b.String())
+}
+
+// trimSubject gives the result of tubeup's trimming loop in linear time.
+// Dropping the last ";"-separated element until s fits cuts s at its last
+// ";" at index ≤ 255; without one, the loop ends with "".
+func trimSubject(s string) string {
+	if len(s) <= maxSubjectBytes {
+		return s
 	}
-	return s
+	return s[:max(strings.LastIndexByte(s[:maxSubjectBytes+1], ';'), 0)]
 }
 
 // licenseURL maps a license name with tubeup's table; unknown → "".
