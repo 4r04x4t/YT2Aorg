@@ -9,7 +9,7 @@ on any task prompt until its section 8 says you may resume.
 reviewed at commit `e311022` (branch `feat/m2-observer`, 8 commits, about 14,400 lines on top of
 `main`). The code is mechanically sound: tests pass with the race detector, golangci-lint reports
 0 issues, it cross-builds, new packages are at or above 90 % coverage, and you did not weaken any
-gate. But the review found process failures and **43 confirmed defects, 16 of them high severity**:
+gate. But the review found process failures and **42 distinct findings, 14 of them high severity**:
 one bad Telegram message or one failed notification stops the whole server, an interrupted upload
 is never completed, a user can take over another user's channel, live recording cannot start, and
 the observer drops videos and ignores bot checks. They must be fixed **before** any further
