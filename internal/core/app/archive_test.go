@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -402,5 +403,52 @@ func TestArchivePlaylistIsStrictlySequential(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(a.WorkDir); len(left) != 0 {
 		t.Errorf("work dir not empty after run: %v", left)
+	}
+}
+
+func TestArchivePausesBetweenVideos(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	var pauses int
+	a.Pause = func(ctx context.Context) error {
+		pauses++
+		return ctx.Err()
+	}
+	if _, err := a.Archive(context.Background(), channelURL, Options{Collection: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if pauses != 1 {
+		t.Errorf("pauses = %d, want 1 (between two videos, not before the first)", pauses)
+	}
+}
+
+func TestArchivePauseCancelled(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	a.Pause = func(context.Context) error { return context.Canceled }
+	rep, err := a.Archive(context.Background(), channelURL, Options{Collection: "c"})
+	if !errors.Is(err, context.Canceled) || len(rep.Results) != 1 {
+		t.Fatalf("err = %v, results = %d", err, len(rep.Results))
+	}
+}
+
+func TestRandomPause(t *testing.T) {
+	if err := RandomPause(0, 0)(context.Background()); err != nil {
+		t.Fatalf("zero pause: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := RandomPause(time.Hour, 2*time.Hour)(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled pause: %v", err)
+	}
+	start := time.Now()
+	if err := RandomPause(5*time.Millisecond, 10*time.Millisecond)(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 5*time.Millisecond {
+		t.Errorf("paused %v, want at least 5ms", d)
+	}
+	if err := RandomPause(3*time.Millisecond, time.Millisecond)(context.Background()); err != nil {
+		t.Fatalf("max below min: %v", err)
 	}
 }

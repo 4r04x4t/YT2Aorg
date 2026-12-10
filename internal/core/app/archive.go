@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -53,6 +55,9 @@ type Archiver struct {
 	Budget ports.DataBudget
 	// OnEvent, when set, receives progress events.
 	OnEvent func(Event)
+	// Pause, when set, runs between two videos (rate limiting, D36). It
+	// returns an error when ctx is cancelled while waiting.
+	Pause func(ctx context.Context) error
 }
 
 // Options controls one archive run.
@@ -85,9 +90,14 @@ func (a *Archiver) Archive(ctx context.Context, url string, opts Options) (Repor
 	}
 	var rep Report
 	blocked := false
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return rep, err
+		}
+		if i > 0 && a.Pause != nil && !blocked {
+			if err := a.Pause(ctx); err != nil {
+				return rep, err
+			}
 		}
 		if blocked {
 			rep.Results = append(rep.Results, Result{URL: entry.URL, Status: StatusBlocked,
@@ -284,4 +294,26 @@ func (a *Archiver) emit(kind EventKind, res *Result) {
 // itemURL returns the public page of an item.
 func itemURL(identifier string) string {
 	return "https://archive.org/details/" + identifier
+}
+
+// RandomPause returns a Pause function that waits a random duration between
+// minimum and maximum, or returns early when ctx is cancelled.
+func RandomPause(minimum, maximum time.Duration) func(context.Context) error {
+	return func(ctx context.Context) error {
+		d := minimum
+		if maximum > minimum {
+			d += rand.N(maximum - minimum) // #nosec G404 -- jitter, not security
+		}
+		if d <= 0 {
+			return ctx.Err()
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
 }
