@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Go Telegram bot with an allowlist, English and Hungarian messages, long polling or a verified
   webhook, link and `.txt` previews, quality and collection callbacks, editable job progress, and
   queue/history/stats/check/user commands.
+- Hardened systemd, OpenRC, FreeBSD `rc.d`, launchd and Windows Service Control Manager profiles,
+  installed and removed with `install.sh --service` and `install.ps1 -Service`.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.

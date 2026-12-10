@@ -1,0 +1,41 @@
+#!/bin/sh
+# shellcheck disable=SC2034
+
+# PROVIDE: yt2aorg
+# REQUIRE: NETWORKING DAEMON
+# KEYWORD: shutdown
+
+# shellcheck disable=SC1091
+. /etc/rc.subr
+
+name="yt2aorg"
+rcvar="yt2aorg_enable"
+
+load_rc_config "$name"
+: "${yt2aorg_enable:="NO"}"
+: "${yt2aorg_home:="/var/db/yt2aorg"}"
+: "${yt2aorg_user:="yt2aorg"}"
+: "${yt2aorg_group:="yt2aorg"}"
+
+command="__BINARY__"
+procname="$command"
+pidfile="/var/run/${name}.pid"
+start_cmd="${name}_start"
+stop_postcmd="${name}_cleanup"
+required_files="$command"
+
+yt2aorg_start()
+{
+	install -d -m 0700 -o "$yt2aorg_user" -g "$yt2aorg_group" "$yt2aorg_home"
+	/usr/sbin/daemon -p "$pidfile" -u "$yt2aorg_user" \
+		/usr/bin/env HOME="$yt2aorg_home" YT2AORG_HOME="$yt2aorg_home" \
+		IA_CONFIG_FILE="$yt2aorg_home/ia.ini" \
+		"$command" serve
+}
+
+yt2aorg_cleanup()
+{
+	rm -f "$pidfile"
+}
+
+run_rc_command "$1"

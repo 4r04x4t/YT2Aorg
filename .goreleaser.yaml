@@ -39,6 +39,10 @@ archives:
       - LICENSE
       - README.md
       - CHANGELOG.md
+      - deploy/systemd/yt2aorg.service
+      - deploy/openrc/yt2aorg
+      - deploy/freebsd/yt2aorg
+      - deploy/launchd/org.yt2aorg.server.plist
 
 checksum:
   name_template: checksums.txt

@@ -9,6 +9,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install.ps1
   powershell -ExecutionPolicy Bypass -File install.ps1 -Version v0.1.0 -BinDir C:\Tools
+  powershell -ExecutionPolicy Bypass -File install.ps1 -Service
   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 
 .NOTES
@@ -20,6 +21,7 @@ param(
   [string]$Version = $(if ($env:YT2AORG_VERSION) { $env:YT2AORG_VERSION } else { 'latest' }),
   [string]$BinDir = $(if ($env:YT2AORG_BIN_DIR) { $env:YT2AORG_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\yt2aorg' }),
   [switch]$NoSetup,
+  [switch]$Service,
   [switch]$DryRun,
   [switch]$Uninstall
 )
@@ -30,6 +32,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Repo = '4r04x4t/YT2Aorg'
 $Name = 'yt2aorg'
+$ServiceName = 'YT2Aorg'
 
 function Say([string]$Message) { Write-Host "yt2aorg-install: $Message" }
 function Fail([string]$Message) { throw "yt2aorg-install: error: $Message" }
@@ -99,6 +102,92 @@ function Invoke-Setup([string]$Target) {
   $global:LASTEXITCODE = 0
 }
 
+function Assert-Administrator {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+  if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Fail '-Service must be run from an elevated PowerShell prompt'
+  }
+}
+
+function Set-ServiceHomeAcl([string]$Path) {
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $localService = New-Object Security.Principal.SecurityIdentifier('S-1-5-19')
+  $admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
+  $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+  $localRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+    $localService,
+    [Security.AccessControl.FileSystemRights]::FullControl,
+    $inherit,
+    [Security.AccessControl.PropagationFlags]::None,
+    [Security.AccessControl.AccessControlType]::Allow
+  )
+  $acl.AddAccessRule($localRule)
+  $adminRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+    $admins,
+    [Security.AccessControl.FileSystemRights]::FullControl,
+    $inherit,
+    [Security.AccessControl.PropagationFlags]::None,
+    [Security.AccessControl.AccessControlType]::Allow
+  )
+  $acl.AddAccessRule($adminRule)
+  Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Initialize-WindowsServiceHome {
+  Assert-Administrator
+  $home = if ($env:YT2AORG_HOME) { $env:YT2AORG_HOME } else { Join-Path $env:ProgramData 'YT2Aorg' }
+  New-Item -ItemType Directory -Force -Path $home | Out-Null
+  Set-ServiceHomeAcl $home
+  return $home
+}
+
+function Install-WindowsService([string]$Target) {
+  $home = Initialize-WindowsServiceHome
+  if ($DryRun) {
+    Say "dry run: would install the $ServiceName Windows service under $home"
+    return
+  }
+
+  $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+  if ($existing) {
+    if ($existing.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force }
+    & sc.exe delete $ServiceName | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "cannot replace the $ServiceName service" }
+  }
+  & sc.exe create $ServiceName binPath= "`"$Target`"" start= auto obj= "NT AUTHORITY\LocalService" | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail "cannot create the $ServiceName service" }
+  & sc.exe description $ServiceName "YT2Aorg durable video archive server" | Out-Null
+  & sc.exe failure $ServiceName reset= 86400 actions= restart/10000/restart/30000/restart/60000 | Out-Null
+  & sc.exe failureflag $ServiceName 1 | Out-Null
+
+  $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+  New-ItemProperty -Path $key -Name Environment -PropertyType MultiString -Value @(
+    "YT2AORG_HOME=$home",
+    "IA_CONFIG_FILE=$home\ia.ini"
+  ) -Force | Out-Null
+  Start-Service -Name $ServiceName
+  Say "installed and started Windows service $ServiceName"
+}
+
+function Uninstall-WindowsService {
+  if ($DryRun) {
+    Say "dry run: would remove the $ServiceName Windows service"
+    return
+  }
+  Assert-Administrator
+  $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+  if (-not $existing) {
+    Say "Windows service $ServiceName is not installed"
+    return
+  }
+  if ($existing.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force }
+  & sc.exe delete $ServiceName | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail "cannot remove the $ServiceName service" }
+  Say "removed Windows service $ServiceName; data was left in place"
+}
+
 function Install-Yt2aorg {
   $arch = Get-Arch
   $tag = Resolve-Version $Version
@@ -109,7 +198,15 @@ function Install-Yt2aorg {
   Say "installing $Name $tag for windows/$arch into $BinDir"
   if ($DryRun) {
     Say "dry run: would download $base/$archive"
+    if ($Service) { Say "dry run: would install the $ServiceName Windows service" }
     return
+  }
+  if ($Service) {
+    Assert-Administrator
+    $existingService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($existingService -and $existingService.Status -ne 'Stopped') {
+      Stop-Service -Name $ServiceName -Force
+    }
   }
 
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ("yt2aorg-" + [Guid]::NewGuid())
@@ -137,7 +234,22 @@ function Install-Yt2aorg {
     Say ("installed " + (& $target version))
     Add-ToUserPath $BinDir
 
-    if (-not $NoSetup) { Invoke-Setup $target }
+    if ($Service) {
+      $home = Initialize-WindowsServiceHome
+      $oldHome = $env:YT2AORG_HOME
+      $oldIaConfig = $env:IA_CONFIG_FILE
+      try {
+        $env:YT2AORG_HOME = $home
+        $env:IA_CONFIG_FILE = Join-Path $home 'ia.ini'
+        if (-not $NoSetup) { Invoke-Setup $target }
+      } finally {
+        $env:YT2AORG_HOME = $oldHome
+        $env:IA_CONFIG_FILE = $oldIaConfig
+      }
+      Install-WindowsService $target
+    } elseif (-not $NoSetup) {
+      Invoke-Setup $target
+    }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }
@@ -157,4 +269,9 @@ function Uninstall-Yt2aorg {
   Say "removed $target (configuration and data directories were left in place)"
 }
 
-if ($Uninstall) { Uninstall-Yt2aorg } else { Install-Yt2aorg }
+if ($Uninstall) {
+  if ($Service) { Uninstall-WindowsService }
+  Uninstall-Yt2aorg
+} else {
+  Install-Yt2aorg
+}
