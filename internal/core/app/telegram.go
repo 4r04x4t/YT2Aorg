@@ -32,6 +32,17 @@ const (
 	maxTelegramLinks            = 50
 	maxTelegramTextRunes        = 200
 	maxTelegramMessageUTF16     = 4_096
+	defaultPendingPreviews      = 5
+	defaultQueuedJobs           = 100
+	defaultEntriesPerLink       = 50
+	defaultConcurrentResolves   = 2
+	defaultResolveTimeout       = 30 * time.Second
+	defaultPreviewTTL           = 15 * time.Minute
+)
+
+var (
+	errTelegramEntriesLimit = errors.New("telegram link has too many entries")
+	errTelegramQueueLimit   = errors.New("telegram user queue limit reached")
 )
 
 // TelegramUser is one configured Telegram identity.
@@ -55,8 +66,14 @@ type TelegramBotOptions struct {
 	// catalogs.
 	Bundle *i18n.Bundle
 	// Now and EditInterval are replaceable for progress-throttling tests.
-	Now          func() time.Time
-	EditInterval time.Duration
+	Now                   func() time.Time
+	EditInterval          time.Duration
+	MaxPendingPreviews    int
+	MaxQueuedJobs         int
+	MaxEntriesPerLink     int
+	MaxConcurrentResolves int
+	ResolveTimeout        time.Duration
+	PreviewTTL            time.Duration
 }
 
 // TelegramBot handles updates, commands and callbacks, and implements
@@ -69,15 +86,23 @@ type TelegramBot struct {
 	bundle         *i18n.Bundle
 	defaultOptions domain.JobOptions
 	users          map[int64]TelegramUser
+	maxPreviews    int
+	maxQueued      int
+	maxEntries     int
+	resolveTimeout time.Duration
+	previewTTL     time.Duration
+	resolveSlots   chan struct{}
 
 	Now          func() time.Time
 	EditInterval time.Duration
 
-	mu        sync.Mutex
-	languages map[int64]string
-	previews  map[string]*telegramPreview
-	awaiting  map[string]string
-	lastEdit  map[string]time.Time
+	mu           sync.Mutex
+	queueMu      sync.Mutex
+	languages    map[int64]string
+	previews     map[string]*telegramPreview
+	reservations map[int64]int
+	awaiting     map[string]string
+	lastEdit     map[string]time.Time
 }
 
 type telegramPreview struct {
@@ -94,6 +119,7 @@ type telegramPreview struct {
 	Size       int64
 	VideoCount int
 	Language   string
+	CreatedAt  time.Time
 }
 
 // NewTelegramBot validates and constructs a Telegram bot use case.
@@ -137,6 +163,12 @@ func NewTelegramBot(options TelegramBotOptions) (*TelegramBot, error) {
 	if now == nil {
 		now = time.Now
 	}
+	maxPreviews := positiveOrDefault(options.MaxPendingPreviews, defaultPendingPreviews)
+	maxQueued := positiveOrDefault(options.MaxQueuedJobs, defaultQueuedJobs)
+	maxEntries := positiveOrDefault(options.MaxEntriesPerLink, defaultEntriesPerLink)
+	maxResolves := positiveOrDefault(options.MaxConcurrentResolves, defaultConcurrentResolves)
+	resolveTimeout := positiveDurationOrDefault(options.ResolveTimeout, defaultResolveTimeout)
+	previewTTL := positiveDurationOrDefault(options.PreviewTTL, defaultPreviewTTL)
 	return &TelegramBot{
 		store:          options.Store,
 		resolver:       options.Resolver,
@@ -145,10 +177,17 @@ func NewTelegramBot(options TelegramBotOptions) (*TelegramBot, error) {
 		bundle:         bundle,
 		defaultOptions: cloneJobOptions(options.DefaultOptions),
 		users:          users,
+		maxPreviews:    maxPreviews,
+		maxQueued:      maxQueued,
+		maxEntries:     maxEntries,
+		resolveTimeout: resolveTimeout,
+		previewTTL:     previewTTL,
+		resolveSlots:   make(chan struct{}, maxResolves),
 		Now:            now,
 		EditInterval:   interval,
 		languages:      make(map[int64]string),
 		previews:       make(map[string]*telegramPreview),
+		reservations:   make(map[int64]int),
 		awaiting:       make(map[string]string),
 		lastEdit:       make(map[string]time.Time),
 	}, nil
@@ -157,6 +196,7 @@ func NewTelegramBot(options TelegramBotOptions) (*TelegramBot, error) {
 // Handle processes one transport-neutral Telegram update. Unlisted users get
 // no response and no queue access.
 func (b *TelegramBot) Handle(ctx context.Context, update ports.TelegramUpdate) error {
+	b.prunePreviews()
 	user, allowed := b.user(update.UserID)
 	if !allowed {
 		return nil
@@ -195,11 +235,23 @@ func (b *TelegramBot) handleLinks(
 		if err != nil {
 			continue
 		}
+		if !b.reservePreview(user.ID) {
+			if err := b.sendText(ctx, update.ChatID, b.t(lang, "bot.preview_limit")); err != nil {
+				return err
+			}
+			continue
+		}
 		preview, err := b.preview(ctx, user, update.ChatID, target.Canonical, lang)
 		if err != nil {
+			b.releasePreviewReservation(user.ID)
 			key := "bot.preview_failed"
-			if errors.Is(err, domain.ErrBotCheck) {
+			switch {
+			case errors.Is(err, domain.ErrBotCheck):
 				key = "bot.preview_blocked"
+			case errors.Is(err, errTelegramEntriesLimit):
+				key = "bot.entries_limit"
+			case errors.Is(err, context.DeadlineExceeded):
+				key = "bot.preview_timeout"
 			}
 			if sendErr := b.sendText(ctx, update.ChatID,
 				b.t(lang, key, map[string]string{"url": botText(raw)})); sendErr != nil {
@@ -210,12 +262,14 @@ func (b *TelegramBot) handleLinks(
 		message := telegramBoundedMessage(b.previewMessage(lang, preview))
 		messageID, err := b.client.Send(ctx, update.ChatID, message)
 		if err != nil {
+			b.releasePreviewReservation(user.ID)
 			return err
 		}
 		preview.MessageID = messageID
 		b.mu.Lock()
 		b.previews[preview.Token] = preview
 		b.mu.Unlock()
+		b.releasePreviewReservation(user.ID)
 	}
 	return nil
 }
@@ -227,14 +281,25 @@ func (b *TelegramBot) preview(
 	sourceURL string,
 	lang string,
 ) (*telegramPreview, error) {
-	entries, err := b.resolver.Entries(ctx, sourceURL, b.defaultOptions.Fetch)
+	resolveCtx, cancel := context.WithTimeout(ctx, b.resolveTimeout)
+	defer cancel()
+	select {
+	case b.resolveSlots <- struct{}{}:
+		defer func() { <-b.resolveSlots }()
+	case <-resolveCtx.Done():
+		return nil, resolveCtx.Err()
+	}
+	entries, err := b.resolver.Entries(resolveCtx, sourceURL, b.defaultOptions.Fetch)
 	if err != nil {
 		return nil, err
 	}
 	if len(entries) == 0 {
 		return nil, errors.New("no videos found")
 	}
-	first, err := b.resolver.Probe(ctx, firstURL(entries, sourceURL), b.defaultOptions.Fetch)
+	if len(entries) > b.maxEntries {
+		return nil, errTelegramEntriesLimit
+	}
+	first, err := b.resolver.Probe(resolveCtx, firstURL(entries, sourceURL), b.defaultOptions.Fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -255,6 +320,7 @@ func (b *TelegramBot) preview(
 		Size:       first.EstimatedSize(),
 		VideoCount: len(entries),
 		Language:   lang,
+		CreatedAt:  b.now(),
 	}, nil
 }
 
@@ -549,18 +615,12 @@ func (b *TelegramBot) callbackArchive(
 	if len(preview.Entries) > 1 && preview.Options.Collection == "" {
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.collection_required"))
 	}
-	queued := 0
-	for _, entry := range preview.Entries {
-		_, err := b.store.Enqueue(ctx, domain.Job{
-			URL:     entry.URL,
-			Options: cloneJobOptions(preview.Options),
-			UserID:  user.ID,
-			ChatID:  update.ChatID,
-		})
-		if err != nil {
-			return err
-		}
-		queued++
+	queued, err := b.enqueuePreview(ctx, user.ID, update.ChatID, preview)
+	if errors.Is(err, errTelegramQueueLimit) {
+		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.queue_limit"))
+	}
+	if err != nil {
+		return err
 	}
 	b.deletePreview(token)
 	text := b.t(lang, "bot.queued", map[string]string{"count": strconv.Itoa(queued)})
@@ -586,6 +646,54 @@ func (b *TelegramBot) callbackQuality(
 			{Text: b.t(lang, "bot.quality_separate"), CallbackData: "streams:separate:" + preview.Token},
 		}},
 	})
+}
+
+func (b *TelegramBot) enqueuePreview(
+	ctx context.Context,
+	userID, chatID int64,
+	preview *telegramPreview,
+) (int, error) {
+	b.queueMu.Lock()
+	defer b.queueMu.Unlock()
+	pending, err := b.store.List(ctx, domain.JobFilter{
+		UserID: userID,
+		States: []domain.JobState{
+			domain.JobQueued, domain.JobLeased, domain.JobDownloading,
+			domain.JobUploading, domain.JobVerifying, domain.JobBlocked,
+		},
+	}, domain.JobPage{Limit: b.maxQueued})
+	if err != nil {
+		return 0, err
+	}
+	urls := make(map[string]bool, len(pending)+len(preview.Entries))
+	for _, job := range pending {
+		urls[job.URL] = true
+	}
+	additions := 0
+	for _, entry := range preview.Entries {
+		if urls[entry.URL] {
+			continue
+		}
+		urls[entry.URL] = true
+		additions++
+	}
+	if len(pending)+additions > b.maxQueued {
+		return 0, errTelegramQueueLimit
+	}
+	queued := 0
+	for _, entry := range preview.Entries {
+		_, err := b.store.Enqueue(ctx, domain.Job{
+			URL:     entry.URL,
+			Options: cloneJobOptions(preview.Options),
+			UserID:  userID,
+			ChatID:  chatID,
+		})
+		if err != nil {
+			return queued, err
+		}
+		queued++
+	}
+	return queued, nil
 }
 
 func (b *TelegramBot) callbackStreams(
@@ -700,6 +808,7 @@ func (b *TelegramBot) Progress(ctx context.Context, job *domain.Job) error {
 // Complete implements ports.Notifier and ends the editable progress message
 // with an archive.org link or a localized, secret-free outcome.
 func (b *TelegramBot) Complete(ctx context.Context, job *domain.Job) error {
+	defer b.forgetProgress(job.ID)
 	if job.ChatID == 0 {
 		return nil
 	}
@@ -847,6 +956,7 @@ func (b *TelegramBot) t(lang, key string, args ...map[string]string) string {
 func (b *TelegramBot) previewFor(userID int64, token string) (*telegramPreview, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.prunePreviewsLocked(b.now())
 	preview, ok := b.previews[token]
 	if !ok || preview.UserID != userID {
 		return nil, false
@@ -859,7 +969,61 @@ func (b *TelegramBot) previewFor(userID int64, token string) (*telegramPreview, 
 
 func (b *TelegramBot) deletePreview(token string) {
 	b.mu.Lock()
+	b.prunePreviewsLocked(b.now())
 	delete(b.previews, token)
+	b.mu.Unlock()
+}
+
+func (b *TelegramBot) reservePreview(userID int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.prunePreviewsLocked(b.now())
+	pending := b.reservations[userID]
+	for _, preview := range b.previews {
+		if preview.UserID == userID {
+			pending++
+		}
+	}
+	if pending >= b.maxPreviews {
+		return false
+	}
+	b.reservations[userID]++
+	return true
+}
+
+func (b *TelegramBot) prunePreviews() {
+	b.mu.Lock()
+	b.prunePreviewsLocked(b.now())
+	b.mu.Unlock()
+}
+
+func (b *TelegramBot) releasePreviewReservation(userID int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reservations[userID] <= 1 {
+		delete(b.reservations, userID)
+		return
+	}
+	b.reservations[userID]--
+}
+
+func (b *TelegramBot) prunePreviewsLocked(now time.Time) {
+	for token, preview := range b.previews {
+		if preview.CreatedAt.IsZero() || now.Before(preview.CreatedAt.Add(b.previewTTL)) {
+			continue
+		}
+		delete(b.previews, token)
+		for key, awaiting := range b.awaiting {
+			if awaiting == token {
+				delete(b.awaiting, key)
+			}
+		}
+	}
+}
+
+func (b *TelegramBot) forgetProgress(jobID string) {
+	b.mu.Lock()
+	delete(b.lastEdit, jobID)
 	b.mu.Unlock()
 }
 
@@ -1066,6 +1230,20 @@ func cloneJobOptions(options domain.JobOptions) domain.JobOptions {
 		}
 	}
 	return cloned
+}
+
+func positiveOrDefault(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+func positiveDurationOrDefault(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 var _ ports.Notifier = (*TelegramBot)(nil)

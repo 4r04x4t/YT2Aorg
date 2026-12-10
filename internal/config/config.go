@@ -103,6 +103,18 @@ type Telegram struct {
 	PublicURL string `yaml:"public_url"`
 	// WebhookListen is the local HTTP address served behind a reverse proxy.
 	WebhookListen string `yaml:"webhook_listen"`
+	// MaxPendingPreviews bounds unresolved and active previews per user.
+	MaxPendingPreviews int `yaml:"max_pending_previews"`
+	// MaxQueuedJobs bounds active jobs submitted by each bot user.
+	MaxQueuedJobs int `yaml:"max_queued_jobs"`
+	// MaxEntriesPerLink bounds expanded playlist or channel entries.
+	MaxEntriesPerLink int `yaml:"max_entries_per_link"`
+	// MaxConcurrentResolves bounds expensive resolver processes.
+	MaxConcurrentResolves int `yaml:"max_concurrent_resolves"`
+	// ResolveTimeout bounds one preview lookup.
+	ResolveTimeout Duration `yaml:"resolve_timeout"`
+	// PreviewTTL expires inactive callback state.
+	PreviewTTL Duration `yaml:"preview_ttl"`
 	// Users is the complete allowlist; at least one admin is required.
 	Users []TelegramUser `yaml:"users"`
 }
@@ -162,8 +174,16 @@ func Default() Config {
 			BackoffMax:  Duration(30 * 60e9),
 			MaxAttempts: 5,
 		},
-		Log:      Log{Level: "info", Format: "text"},
-		Telegram: Telegram{WebhookListen: "127.0.0.1:8090"},
+		Log: Log{Level: "info", Format: "text"},
+		Telegram: Telegram{
+			WebhookListen:         "127.0.0.1:8090",
+			MaxPendingPreviews:    5,
+			MaxQueuedJobs:         100,
+			MaxEntriesPerLink:     50,
+			MaxConcurrentResolves: 2,
+			ResolveTimeout:        Duration(30 * 1e9),
+			PreviewTTL:            Duration(15 * 60 * 1e9),
+		},
 	}
 }
 
@@ -262,6 +282,20 @@ func (t Telegram) validate() error {
 	}
 	if err := validateTelegramPublicURL(t.PublicURL, len(t.Users)); err != nil {
 		return err
+	}
+	switch {
+	case t.MaxPendingPreviews <= 0:
+		return fmt.Errorf("%w: telegram.max_pending_previews must be positive", ErrInvalid)
+	case t.MaxQueuedJobs <= 0:
+		return fmt.Errorf("%w: telegram.max_queued_jobs must be positive", ErrInvalid)
+	case t.MaxEntriesPerLink <= 0:
+		return fmt.Errorf("%w: telegram.max_entries_per_link must be positive", ErrInvalid)
+	case t.MaxConcurrentResolves <= 0:
+		return fmt.Errorf("%w: telegram.max_concurrent_resolves must be positive", ErrInvalid)
+	case t.ResolveTimeout <= 0:
+		return fmt.Errorf("%w: telegram.resolve_timeout must be positive", ErrInvalid)
+	case t.PreviewTTL <= 0:
+		return fmt.Errorf("%w: telegram.preview_ttl must be positive", ErrInvalid)
 	}
 	return validateTelegramUsers(t.Users)
 }

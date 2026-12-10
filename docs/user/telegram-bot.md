@@ -45,6 +45,10 @@ telegram:
 YT2Aorg derives a `secret_token` from the bot token, registers it with Telegram and verifies the
 matching request header. Terminate TLS in a reverse proxy in front of the loopback listener.
 
+Each allowlisted user has bounded pending previews and active jobs. Link expansion, resolver
+concurrency and preview time are capped independently; expired previews stop consuming capacity.
+Defaults and overrides are documented in `docs/config.md`.
+
 ## Archive
 
 Send one or more links, or a `.txt` document with one link per line. YT2Aorg resolves each link and

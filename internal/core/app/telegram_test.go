@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -595,12 +596,194 @@ func TestTelegramBotBoundsAndPaginatesMessages(t *testing.T) {
 	})
 }
 
+//nolint:gocyclo // The table-like subtests keep the complete abuse-limit matrix together.
+func TestTelegramBotLimitsAbuse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pending previews and expiry", func(t *testing.T) {
+		now := time.Now()
+		store := openDispatchStore(t, time.Now)
+		client := &fakeTelegramClient{}
+		bot := mustTelegramBot(t, store, previewResolver(), client, func(options *TelegramBotOptions) {
+			options.MaxPendingPreviews = 1
+			options.PreviewTTL = time.Minute
+			options.Now = func() time.Time { return now }
+		})
+		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
+			t.Fatal(err)
+		}
+		if err := bot.Handle(t.Context(), telegramUserUpdate(video2URL)); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "pending previews") {
+			t.Fatalf("preview limit reply = %q", sent[len(sent)-1].message.Text)
+		}
+		now = now.Add(2 * time.Minute)
+		if err := bot.Handle(t.Context(), telegramUserUpdate(video2URL)); err != nil {
+			t.Fatal(err)
+		}
+		bot.mu.Lock()
+		previews := len(bot.previews)
+		bot.mu.Unlock()
+		if previews != 1 {
+			t.Fatalf("expired previews retained capacity: %d", previews)
+		}
+	})
+
+	t.Run("entries per link", func(t *testing.T) {
+		resolver := previewResolver()
+		resolver.entries[videoURL] = append(resolver.entries[videoURL], ports.Entry{
+			ID: "second", URL: video2URL, Extractor: "youtube",
+		})
+		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+			options.MaxEntriesPerLink = 1
+		})
+		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "too many videos") {
+			t.Fatalf("entry limit reply = %q", sent[len(sent)-1].message.Text)
+		}
+		if len(bot.previews) != 0 {
+			t.Fatal("over-limit entry list was retained")
+		}
+	})
+
+	t.Run("queued jobs per user", func(t *testing.T) {
+		bot, client, store := telegramBotWithLimits(t, previewResolver(), func(options *TelegramBotOptions) {
+			options.MaxQueuedJobs = 1
+		})
+		mustDispatchEnqueue(t, store, domain.Job{
+			ID: "existing", URL: "https://example.test/existing", UserID: 1, ChatID: 100,
+		})
+		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		archive := callbackByPrefix(t, sent[0].message, "archive:")
+		archive.UserID, archive.ChatID, archive.CallbackID = 1, 100, "archive"
+		archive.CallbackMessageID = sent[0].messageID
+		if err := bot.Handle(t.Context(), archive); err != nil {
+			t.Fatal(err)
+		}
+		jobs, err := store.List(t.Context(), domain.JobFilter{UserID: 1}, domain.JobPage{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) != 1 {
+			t.Fatalf("queue limit allowed %d jobs", len(jobs))
+		}
+		sent, _, _ = client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "queue limit") {
+			t.Fatalf("queue limit reply = %q", sent[len(sent)-1].message.Text)
+		}
+	})
+
+	t.Run("resolve timeout", func(t *testing.T) {
+		resolver := &gatedTelegramResolver{release: nil}
+		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+			options.ResolveTimeout = 20 * time.Millisecond
+		})
+		if err := bot.Handle(t.Context(), telegramUserUpdate("https://example.test/timeout")); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "timed out") {
+			t.Fatalf("timeout reply = %q", sent[len(sent)-1].message.Text)
+		}
+	})
+
+	t.Run("resolve concurrency", func(t *testing.T) {
+		release := make(chan struct{})
+		resolver := &gatedTelegramResolver{
+			entered: make(chan struct{}, 3),
+			release: release,
+		}
+		bot, _, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+			options.MaxConcurrentResolves = 2
+			options.MaxPendingPreviews = 10
+			options.ResolveTimeout = time.Second
+		})
+		results := make(chan error, 3)
+		for i := range 3 {
+			go func() {
+				results <- bot.Handle(t.Context(), telegramUserUpdate(
+					fmt.Sprintf("https://example.test/concurrent-%d", i)))
+			}()
+		}
+		<-resolver.entered
+		<-resolver.entered
+		select {
+		case <-resolver.entered:
+			t.Fatal("third resolve entered above concurrency cap")
+		case <-time.After(30 * time.Millisecond):
+		}
+		close(release)
+		for range 3 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if maximum := resolver.maximum.Load(); maximum > 2 {
+			t.Fatalf("concurrent resolves = %d, want at most 2", maximum)
+		}
+	})
+}
+
 func testTelegramUTF16Units(value string) int {
 	units := 0
 	for _, r := range value {
 		units += utf16.RuneLen(r)
 	}
 	return units
+}
+
+type gatedTelegramResolver struct {
+	entered chan struct{}
+	release <-chan struct{}
+	current atomic.Int32
+	maximum atomic.Int32
+}
+
+func (r *gatedTelegramResolver) Entries(ctx context.Context, raw string, _ domain.FetchOptions) ([]ports.Entry, error) {
+	current := r.current.Add(1)
+	defer r.current.Add(-1)
+	for {
+		maximum := r.maximum.Load()
+		if current <= maximum || r.maximum.CompareAndSwap(maximum, current) {
+			break
+		}
+	}
+	if r.entered != nil {
+		r.entered <- struct{}{}
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-r.release:
+		return []ports.Entry{{ID: "gated", URL: raw, Extractor: "generic"}}, nil
+	}
+}
+
+func (r *gatedTelegramResolver) Probe(_ context.Context, raw string, _ domain.FetchOptions) (domain.Info, error) {
+	return domain.Info{
+		ID: "gated", Extractor: "generic", WebpageURL: raw, Title: "Gated",
+	}, nil
+}
+
+func telegramBotWithLimits(
+	t *testing.T,
+	resolver ports.Resolver,
+	change func(*TelegramBotOptions),
+) (*TelegramBot, *fakeTelegramClient, interface {
+	ports.JobStore
+}) {
+	t.Helper()
+	store := openDispatchStore(t, time.Now)
+	client := &fakeTelegramClient{}
+	return mustTelegramBot(t, store, resolver, client, change), client, store
 }
 
 func TestTelegramBotCallbackEdgeCases(t *testing.T) {
@@ -703,6 +886,13 @@ func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 		if text := bot.completionText("en", job); text == "" {
 			t.Fatalf("empty completion for %+v", job)
 		}
+	}
+	bot.lastEdit["terminal"] = time.Now()
+	if err := bot.Complete(t.Context(), &domain.Job{ID: "terminal"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := bot.lastEdit["terminal"]; exists {
+		t.Fatal("terminal job progress state was retained")
 	}
 	client.sendErr = errors.New("send failed")
 	job := domain.Job{ChatID: 100, UserID: 1, State: domain.JobDownloading}

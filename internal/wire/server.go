@@ -285,6 +285,12 @@ func (w *wiring) telegram(
 			},
 			IncludeMembersOnly: cfg.IncludeMembersOnly,
 		},
+		MaxPendingPreviews:    cfg.Telegram.MaxPendingPreviews,
+		MaxQueuedJobs:         cfg.Telegram.MaxQueuedJobs,
+		MaxEntriesPerLink:     cfg.Telegram.MaxEntriesPerLink,
+		MaxConcurrentResolves: cfg.Telegram.MaxConcurrentResolves,
+		ResolveTimeout:        cfg.Telegram.ResolveTimeout.Std(),
+		PreviewTTL:            cfg.Telegram.PreviewTTL.Std(),
 		Check: func(ctx context.Context) (string, error) {
 			return w.telegramCheck(ctx, paths)
 		},

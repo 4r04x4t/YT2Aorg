@@ -96,6 +96,12 @@ telegram:
   token_file: /srv/yt2aorg/telegram.token
   public_url: https://bot.example.test/telegram
   webhook_listen: 127.0.0.1:9090
+  max_pending_previews: 8
+  max_queued_jobs: 120
+  max_entries_per_link: 40
+  max_concurrent_resolves: 3
+  resolve_timeout: 45s
+  preview_ttl: 20m
   users:
     - id: 101
       role: admin
@@ -132,9 +138,15 @@ telegram:
 		MaxAttempts: 7,
 	}
 	want.Telegram = Telegram{ //nolint:gosec // invented documentation-only path and IDs
-		TokenFile:     "/srv/yt2aorg/telegram.token",
-		PublicURL:     "https://bot.example.test/telegram",
-		WebhookListen: "127.0.0.1:9090",
+		TokenFile:             "/srv/yt2aorg/telegram.token",
+		PublicURL:             "https://bot.example.test/telegram",
+		WebhookListen:         "127.0.0.1:9090",
+		MaxPendingPreviews:    8,
+		MaxQueuedJobs:         120,
+		MaxEntriesPerLink:     40,
+		MaxConcurrentResolves: 3,
+		ResolveTimeout:        Duration(45 * time.Second),
+		PreviewTTL:            Duration(20 * time.Minute),
 		Users: []TelegramUser{
 			{ID: 101, Role: "admin", Language: "en"},
 			{ID: 202, Role: "user", Language: "hu"},
@@ -160,16 +172,22 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 
 func TestLoadRejectsBadFiles(t *testing.T) {
 	tests := map[string]string{ //nolint:gosec // invented documentation URLs and account IDs
-		"unknown key":    "colection: typo\n",
-		"bad size":       "reserve: lots\n",
-		"bad period":     "data_cap:\n  limit: 1GB\n  period: fortnight\n",
-		"bad streams":    "streams: transcode\n",
-		"bad proxy":      "proxy: ftp://example.com\n",
-		"proxy no host":  "proxy: http://\n",
-		"not yaml":       "collection: [\n",
-		"bad collection": "collection: \"has spaces\"\n",
-		"bad log level":  "log:\n  level: trace\n",
-		"bad log format": "log:\n  format: xml\n",
+		"unknown key":     "colection: typo\n",
+		"bad size":        "reserve: lots\n",
+		"bad period":      "data_cap:\n  limit: 1GB\n  period: fortnight\n",
+		"bad streams":     "streams: transcode\n",
+		"bad proxy":       "proxy: ftp://example.com\n",
+		"proxy no host":   "proxy: http://\n",
+		"not yaml":        "collection: [\n",
+		"bad collection":  "collection: \"has spaces\"\n",
+		"bad log level":   "log:\n  level: trace\n",
+		"bad log format":  "log:\n  format: xml\n",
+		"bad preview cap": "telegram:\n  max_pending_previews: 0\n",
+		"bad queue cap":   "telegram:\n  max_queued_jobs: -1\n",
+		"bad entry cap":   "telegram:\n  max_entries_per_link: 0\n",
+		"bad resolve cap": "telegram:\n  max_concurrent_resolves: 0\n",
+		"bad resolve ttl": "telegram:\n  resolve_timeout: 0s\n",
+		"bad preview ttl": "telegram:\n  preview_ttl: 0s\n",
 	}
 	for name, content := range tests {
 		t.Run(name, func(t *testing.T) {

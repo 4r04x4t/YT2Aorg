@@ -56,6 +56,12 @@ telegram:
   token_file: /srv/yt2aorg/telegram-token # default: <config>/telegram-token
   public_url: ""                 # empty: long polling; https URL: webhook mode
   webhook_listen: 127.0.0.1:8090 # local listener behind the HTTPS reverse proxy
+  max_pending_previews: 5        # active previews per user
+  max_queued_jobs: 100           # active jobs submitted by each user
+  max_entries_per_link: 50       # videos accepted from one playlist or channel link
+  max_concurrent_resolves: 2     # bounded yt-dlp preview lookups
+  resolve_timeout: 30s           # timeout for one preview lookup
+  preview_ttl: 15m               # callback state expiry
   users:
     - id: 123456789
       role: admin                # admin or user; at least one admin
@@ -70,6 +76,10 @@ If the file contains a proxy password and other users can read it, YT2Aorg warns
 
 Relative `server.database` paths stay inside the data directory. The parent and database are
 created with owner-only permissions.
+
+Telegram abuse limits are per local server process and apply independently to every allowlisted
+user. Expired previews release their capacity, and resolver calls beyond the concurrency limit wait
+inside the configured timeout instead of starting extra yt-dlp processes.
 
 For `telegram.token_file`, an environment token in `YT2AORG_TELEGRAM_TOKEN` takes precedence.
 Otherwise the file and its directory must be private (`0600` file, `0700` directory on Unix).

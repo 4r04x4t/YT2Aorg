@@ -79,8 +79,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ID, site and identifier without message text, tokens, proxy credentials or cookie paths.
 - Telegram output now caps interpolated fields, paginates long lists at Telegram's 4,096-unit
   UTF-16 message limit and preserves intended line breaks.
+- Telegram previews, expanded links, resolver processes and active per-user queues are bounded and
+  time-limited; expired previews and terminal progress throttles are pruned.
 
-<!-- Development handoff: T4 changed internal/core/app/telegram.go and telegram_test.go plus
-CHANGELOG.md. Next pending M1 review fix: T5 Telegram abuse and queue caps. -->
+<!-- Development handoff: T5 changed internal/config/config.go and config_test.go,
+internal/core/app/telegram.go and telegram_test.go, internal/core/i18n/locales/{en,hu}.json,
+internal/wire/server.go, docs/config.md, docs/user/telegram-bot.md and CHANGELOG.md. Next pending M1
+review fix: T6 remove plaintext proxy and cookie paths from job options. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
