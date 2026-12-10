@@ -1,0 +1,151 @@
+package ytdlp
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+const loginHint = " Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies"
+
+// Samples are real yt-dlp messages, taken from yt-dlp's source
+// (extractor/youtube/_video.py, extractor/common.py) and its issue tracker.
+func TestClassify(t *testing.T) {
+	tests := []struct {
+		name   string
+		stderr string
+		want   error
+	}{
+		{"bot check curly apostrophe", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you’re not a bot." + loginHint, domain.ErrBotCheck},
+		{"bot check straight apostrophe", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot." + loginHint, domain.ErrBotCheck},
+		{"rate limited try again later", "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate limit.", domain.ErrBotCheck},
+		{"http 429", "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)", domain.ErrBotCheck},
+		{"http 403 on video data", "ERROR: unable to download video data: HTTP Error 403: Forbidden", domain.ErrBotCheck},
+		{"http 403 on fragments then generic error", "[download] Got error: HTTP Error 403: Forbidden. Retrying fragment 1 (1/20)...\n[download] Got error: HTTP Error 403: Forbidden. Retrying fragment 1 (2/20)...\nERROR: fragment 1 not found, unable to continue", domain.ErrBotCheck},
+		{"age sign in", "ERROR: [youtube] 07FYdnEawAQ: Sign in to confirm your age. This video may be inappropriate for some users." + loginHint, domain.ErrAgeRestricted},
+		{"age restricted", "ERROR: [youtube] 07FYdnEawAQ: This video is age-restricted and only available on YouTube.", domain.ErrAgeRestricted},
+		{"inappropriate", "ERROR: [youtube] x: This video may be inappropriate for some users.", domain.ErrAgeRestricted},
+		{"members join", "ERROR: [youtube] Tq92D6wQ1mg: Join this channel to get access to members-only content like this video, and other exclusive perks.", domain.ErrMembersOnly},
+		{"members level", "ERROR: [youtube] Tq92D6wQ1mg: This video is available to this channel's members on level: Tier 1 (or any higher level). Join this channel to get access to members-only content like this video, and other exclusive perks.", domain.ErrMembersOnly},
+		{"music premium", "ERROR: [youtube] x: Video unavailable. This video is only available to Music Premium members", domain.ErrMembersOnly},
+		{"subscriber only availability", "ERROR: [youtube] x: This video is subscriber_only", domain.ErrMembersOnly},
+		{"requires payment", "ERROR: [youtube] x: This video requires payment to watch.", domain.ErrMembersOnly},
+		{"video unavailable", "ERROR: [youtube] xxxxxxxxxxx: Video unavailable", domain.ErrUnavailable},
+		{"private video", "ERROR: [youtube] yYr8q0y5Jfg: Private video. Sign in if you've been granted access to this video." + loginHint, domain.ErrUnavailable},
+		{"removed by uploader", "ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", domain.ErrUnavailable},
+		{"terms of service", "ERROR: [youtube] x: This video has been removed for violating YouTube's Terms of Service", domain.ErrUnavailable},
+		{"geo not made available", "ERROR: [youtube] x: The uploader has not made this video available in your country", domain.ErrUnavailable},
+		{"geo not available", "ERROR: [youtube] x: Video unavailable. This video is not available in your country", domain.ErrUnavailable},
+		{"geo restriction", "ERROR: [vimeo] 1: This video is not available from your location due to geo restriction", domain.ErrUnavailable},
+		{"upcoming live", "ERROR: [youtube] x: This live event will begin in 3 hours.", domain.ErrUnavailable},
+		{"premiere", "ERROR: [youtube] x: Premieres in 10 hours", domain.ErrUnavailable},
+		{"terminated account", "ERROR: [youtube] x: Video unavailable. This video is no longer available because the YouTube account associated with this video has been terminated.", domain.ErrUnavailable},
+		{"unsupported url", "ERROR: Unsupported URL: https://example.com/nothing", domain.ErrUnsupportedURL},
+		{"not a valid url", "ERROR: 'foo' is not a valid URL. Set --default-search \"ytsearch\" (or run  yt-dlp \"ytsearch:foo\" ) to search YouTube", domain.ErrUnsupportedURL},
+		{"uppercase still matches", "ERROR: VIDEO UNAVAILABLE", domain.ErrUnavailable},
+		{"unknown", "ERROR: something else broke", nil},
+		{"empty", "", nil},
+		{"premium warning does not classify", "WARNING: [youtube:tab] members-only or premium-only playlists/tabs exist\nERROR: postprocessing: Conversion failed!", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Classify(tt.stderr)
+			if !errors.Is(got, tt.want) || (tt.want == nil && got != nil) {
+				t.Errorf("Classify() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestErrorMessage(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *Error
+		want []string
+	}{
+		{
+			name: "classified",
+			err:  &Error{Kind: domain.ErrBotCheck, Message: "Sign in", ExitCode: 1},
+			want: []string{"yt-dlp", domain.ErrBotCheck.Error(), "Sign in"},
+		},
+		{
+			name: "unclassified",
+			err:  &Error{Message: "boom", ExitCode: 2},
+			want: []string{"yt-dlp", "status 2", "boom"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.err.Error()
+			for _, w := range tt.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("Error() = %q, missing %q", got, w)
+				}
+			}
+			if errors.Unwrap(tt.err) != tt.err.Kind {
+				t.Errorf("Unwrap() = %v, want %v", errors.Unwrap(tt.err), tt.err.Kind)
+			}
+		})
+	}
+}
+
+func TestMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		stderr string
+		want   string
+	}{
+		{"error lines win", "WARNING: a\nERROR: first\nnoise\nERROR: second\n", "first\nsecond"},
+		{"falls back to last lines", "line1\nline2\nline3\nline4\nline5\n\n", "line3\nline4\nline5"},
+		{"strips ansi", "ERROR: \x1b[0;31mred\x1b[0m text", "red text"},
+		{"empty", "  \n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := message(tt.stderr); got != tt.want {
+				t.Errorf("message() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMessageTruncates(t *testing.T) {
+	got := message("ERROR: " + strings.Repeat("x", 5000))
+	if len(got) > maxMessage+len("…") {
+		t.Errorf("len = %d, want <= %d", len(got), maxMessage)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	opts := domain.FetchOptions{Proxy: "socks5://alice:s3cr%40t@proxy.example:1080", CookiesFile: "/home/u/cookies.txt"}
+	r := newRedactor(opts)
+	in := "ERROR: Unable to connect to proxy socks5://alice:s3cr%40t@proxy.example:1080 (user alice, pass s3cr@t)\nCookie: SID=abc; HSID=def\nset-cookie: x=y"
+	got := r.redact(in)
+	for _, secret := range []string{"alice", "s3cr", "SID=abc", "x=y"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("redact() = %q, still contains %q", got, secret)
+		}
+	}
+	if !strings.Contains(got, "****") {
+		t.Errorf("redact() = %q, want **** marker", got)
+	}
+	if !strings.Contains(got, "proxy.example:1080") {
+		t.Errorf("redact() = %q, want host kept", got)
+	}
+}
+
+func TestRedactNoSecrets(t *testing.T) {
+	tests := []domain.FetchOptions{
+		{},
+		{Proxy: "http://proxy.example:8080"},
+		{Proxy: "::not a url::"},
+	}
+	for _, opts := range tests {
+		r := newRedactor(opts)
+		if got := r.redact("plain text"); got != "plain text" {
+			t.Errorf("redact(%+v) = %q", opts, got)
+		}
+	}
+}
