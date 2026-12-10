@@ -133,7 +133,7 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		// attempt's transport goroutine is still finishing.
 		var body io.Reader = http.NoBody
 		if lf.size > 0 {
-			body = c.limitBody(ctx, io.NewSectionReader(lf.f, 0, lf.size))
+			ctx, body = c.watchBody(ctx, c.limitBody(ctx, io.NewSectionReader(lf.f, 0, lf.size)))
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
 		if err != nil {

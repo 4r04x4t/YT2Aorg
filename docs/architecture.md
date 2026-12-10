@@ -81,7 +81,8 @@ Every video ends with one status:
   worker. A bot check stops new work for the link: videos not yet started are reported as
   `blocked`.
 
-There is no job queue, database or retry loop yet: each run processes its links and reports the
+There is no job queue, database or per-video retry yet (the Internet Archive client and yt-dlp do retry
+network requests and fragments): each run processes its links and reports the
 result of every video.
 
 ## Deployment tracks

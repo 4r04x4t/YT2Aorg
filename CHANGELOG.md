@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Members-only videos are skipped unless `--include-members-only` is given; age-restricted videos
   without a cookie session, bot checks and exhausted data caps are reported as blocked with a hint.
 - Google Colab notebook in `deploy/colab/`.
+- Network timeouts for the Internet Archive client, including a watchdog that retries an upload
+  when the server stops reading it.
+- The installers no longer fail an install when setup does not finish, and never start the
+  interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.
 - `rate_limit.upload` caps the combined upload speed and `threads.uploads` the number of parallel
   uploads.
@@ -40,5 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install scripts `deploy/install.sh` (Linux, macOS, FreeBSD) and `deploy/install.ps1` (Windows)
   that verify the release checksum before installing, with `--version`, `--bin-dir`, `--dry-run` and
   `--uninstall`.
+
+### Security
+
+- A proxy password is no longer visible in the process list: it reaches yt-dlp through a private
+  temporary config file that is deleted after each call.
+- Signed media URLs (which identify the downloader) are removed from the uploaded `info.json`.
+- Website text is stripped of terminal control characters before it is printed.
+- The RAM disk directory must be private to the user.
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

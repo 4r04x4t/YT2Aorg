@@ -119,6 +119,9 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 		Binary:    ytdlpTool.Path,
 		ExtraArgs: ytdlpArgs(cfg),
 		Env:       toolEnv(w.tools(paths).BinDir()),
+		// The private yt-dlp config that carries a proxy password lives in
+		// the owner-only work directory.
+		TempDir: workDir,
 	})
 	a := &app.Archiver{
 		Resolver:     yt,

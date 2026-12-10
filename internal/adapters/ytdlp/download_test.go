@@ -55,7 +55,7 @@ func TestDownloadArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo}}}, Options{})
+			r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}}, Options{})
 			if _, err := r.Download(context.Background(), videoURL, dir, tt.opts); err != nil {
 				t.Fatal(err)
 			}
@@ -113,7 +113,7 @@ func TestDownloadListsFiles(t *testing.T) {
 func TestDownloadCreatesDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "job", "1")
 	// Progress lines without an OnProgress callback are ignored.
-	resp := fakeResponse{Stdout: "yt2aorg-progress downloading 1 2 NA NA NA 18\n", Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo}}
+	resp := fakeResponse{Stdout: "yt2aorg-progress downloading 1 2 NA NA NA 18\n", Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}
 	r, _ := newFake(t, fakeConfig{Default: resp}, Options{})
 	if _, err := r.Download(context.Background(), videoURL, dir, domain.FetchOptions{}); err != nil {
 		t.Fatal(err)
@@ -126,14 +126,14 @@ func TestDownloadCreatesDirectory(t *testing.T) {
 func TestDownloadRelativeDirectory(t *testing.T) {
 	base := t.TempDir()
 	t.Chdir(base)
-	r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo}}}, Options{})
+	r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}}, Options{})
 	got, err := r.Download(context.Background(), videoURL, "rel", domain.FetchOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := filepath.Join(base, "rel", "jNQXAC9IVRw.info.json")
-	if len(got.Files) != 1 || got.Files[0].Path != want {
-		t.Errorf("Files = %+v, want one file at %s", got.Files, want)
+	if len(got.Files) != 2 || got.Files[0].Path != want {
+		t.Errorf("Files = %+v, want info.json at %s", got.Files, want)
 	}
 	if _, err := os.Stat(filepath.Join(base, "rel", "rel")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("nested rel/rel exists (stat err = %v)", err)
@@ -177,7 +177,7 @@ func TestDownloadIncomplete(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			files := map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, tt.leftover: "x"}
+			files := map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.mkv": "media", tt.leftover: "x"}
 			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: files}}, Options{})
 			_, err := r.Download(context.Background(), videoURL, t.TempDir(), domain.FetchOptions{Streams: tt.mode})
 			if tt.wantErr {
@@ -236,6 +236,7 @@ func TestDownloadRemovesEmptySideFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
+			tt.files["jNQXAC9IVRw.mkv"] = "media"
 			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: tt.files}}, Options{})
 			got, err := r.Download(context.Background(), videoURL, dir, domain.FetchOptions{})
 			if err != nil {
@@ -275,6 +276,7 @@ func TestDownloadInfoProblems(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.files["jNQXAC9IVRw.mkv"] = "media"
 			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: tt.files}}, Options{})
 			_, err := r.Download(context.Background(), videoURL, t.TempDir(), domain.FetchOptions{})
 			if err == nil {
@@ -311,7 +313,7 @@ func TestDownloadReportsProgress(t *testing.T) {
 		"yt2aorg-progress garbage\n"
 	var mu sync.Mutex
 	var got []Progress
-	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: stdout, Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo}}},
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: stdout, Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}},
 		Options{OnProgress: func(p Progress) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -348,5 +350,24 @@ func TestParseProgress(t *testing.T) {
 		if ok != tt.ok || got != tt.want {
 			t.Errorf("parseProgress(%q) = %+v, %v; want %+v, %v", tt.line, got, ok, tt.want, tt.ok)
 		}
+	}
+}
+
+func TestDownloadWithoutMediaFails(t *testing.T) {
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{
+		"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.description": "d", "jNQXAC9IVRw.en.vtt": "WEBVTT"}}}, Options{})
+	_, err := r.Download(context.Background(), videoURL, t.TempDir(), domain.FetchOptions{})
+	if !errors.Is(err, domain.ErrIncompleteDownload) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDownloadMaxFilesize(t *testing.T) {
+	args := downloadArgs("/w", domain.FetchOptions{MaxFilesize: 12345})
+	if !strings.Contains(strings.Join(args, " "), "--max-filesize 12345") {
+		t.Errorf("args = %v", args)
+	}
+	if strings.Contains(strings.Join(downloadArgs("/w", domain.FetchOptions{}), " "), "max-filesize") {
+		t.Error("no limit expected by default")
 	}
 }

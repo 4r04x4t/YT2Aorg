@@ -84,6 +84,8 @@ type Client struct {
 	maxJSON int64
 	// upLimit, when set, caps the combined upload speed.
 	upLimit *rateLimiter
+	// stallTimeout abandons an upload attempt whose body stops moving.
+	stallTimeout time.Duration
 	// timeouts configures the built-in HTTP client; unused when
 	// WithHTTPClient supplies one.
 	timeouts timeouts
@@ -192,6 +194,7 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 		pollInterval:  30 * time.Second,
 		verifyTimeout: 30 * time.Minute,
 		maxJSON:       defaultMaxJSON,
+		stallTimeout:  DefaultUploadStallTimeout,
 		timeouts:      defaultTimeouts(),
 	}
 	for _, opt := range opts {

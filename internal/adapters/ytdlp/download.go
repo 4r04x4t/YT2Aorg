@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -80,6 +81,9 @@ func downloadArgs(dir string, opts domain.FetchOptions) []string {
 		"--restrict-filenames", "--no-overwrites", "--continue",
 		"--retries", "20", "--fragment-retries", "20",
 		"--no-playlist", "--newline", "--progress-template", "download:"+progressTemplate)
+	if opts.MaxFilesize > 0 {
+		args = append(args, "--max-filesize", strconv.FormatInt(opts.MaxFilesize, 10))
+	}
 	return args
 }
 
@@ -125,6 +129,9 @@ func collect(dir string, mode domain.StreamMode) (ports.Download, error) {
 	files, err := listFiles(dir, own)
 	if err != nil {
 		return ports.Download{}, err
+	}
+	if !hasMedia(files) {
+		return ports.Download{}, fmt.Errorf("%w: no video or audio file was written (larger than the size limit, or skipped by yt-dlp)", domain.ErrIncompleteDownload)
 	}
 	return ports.Download{Info: info, Files: files}, nil
 }
@@ -223,4 +230,27 @@ func listFiles(dir string, names []string) ([]domain.File, error) {
 		files = append(files, domain.File{Name: name, Path: path, Size: st.Size()})
 	}
 	return files, nil
+}
+
+// sideFileSuffixes are the files written next to the media.
+var sideFileSuffixes = []string{
+	".info.json", ".description", ".annotations.xml", ".jpg", ".jpeg", ".png", ".webp",
+	".vtt", ".srt", ".ass", ".ttml", ".srv1", ".srv2", ".srv3", ".json3", ".lrc",
+}
+
+// hasMedia reports whether files include something other than side files.
+func hasMedia(files []domain.File) bool {
+	for _, f := range files {
+		side := false
+		for _, suf := range sideFileSuffixes {
+			if strings.HasSuffix(strings.ToLower(f.Name), suf) {
+				side = true
+				break
+			}
+		}
+		if !side {
+			return true
+		}
+	}
+	return false
 }

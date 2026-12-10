@@ -64,7 +64,7 @@ func TestProxyNeverInArgv(t *testing.T) {
 	}
 	resp := fakeResponse{
 		Stdout: tinyInfo,
-		Files:  map[string]string{"jNQXAC9IVRw.info.json": tinyInfo},
+		Files:  map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"},
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
