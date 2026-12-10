@@ -19,6 +19,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	corebot "github.com/4r04x4t/YT2Aorg/internal/core/bot"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -452,8 +453,8 @@ func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 	fakeYtDlp(t, w, paths)
 	cfg := config.Default()
 	cfg.Telegram.Users = []config.TelegramUser{
-		{ID: 10, Role: app.TelegramRoleAdmin, Language: "en"},
-		{ID: 20, Role: app.TelegramRoleUser, Language: "hu"},
+		{ID: 10, Role: corebot.RoleAdmin, Language: "en"},
+		{ID: 20, Role: corebot.RoleUser, Language: "hu"},
 	}
 	store, err := w.openJobs(t.Context(), cfg, paths)
 	if err != nil {
@@ -482,7 +483,7 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: app.TelegramRoleAdmin}}
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: corebot.RoleAdmin}}
 	store, err := w.openJobs(t.Context(), cfg, paths)
 	if err != nil {
 		t.Fatal(err)

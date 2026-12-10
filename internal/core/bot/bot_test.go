@@ -1,10 +1,11 @@
-package app
+package bot
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,9 +13,65 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
+
+const (
+	videoURL  = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+	video2URL = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+)
+
+type fakeResolver struct {
+	mu         sync.Mutex
+	entries    map[string][]ports.Entry
+	entriesErr error
+	infos      map[string]domain.Info
+	probeErr   map[string]error
+	probed     []string
+}
+
+func (f *fakeResolver) Entries(_ context.Context, url string, _ domain.FetchOptions) ([]ports.Entry, error) {
+	if f.entriesErr != nil {
+		return nil, f.entriesErr
+	}
+	return f.entries[url], nil
+}
+
+func (f *fakeResolver) Probe(_ context.Context, url string, _ domain.FetchOptions) (domain.Info, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.probed = append(f.probed, url)
+	if err := f.probeErr[url]; err != nil {
+		return domain.Info{}, err
+	}
+	info, ok := f.infos[url]
+	if !ok {
+		return domain.Info{}, errors.New("no such video")
+	}
+	return info, nil
+}
+
+func openDispatchStore(t *testing.T, now func() time.Time) *sqlstore.Store {
+	t.Helper()
+	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithNow(now))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func mustDispatchEnqueue(t *testing.T, store ports.JobStore, job domain.Job) domain.Job {
+	t.Helper()
+	stored, err := store.Enqueue(t.Context(), job)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	return stored
+}
 
 type fakeTelegramClient struct {
 	mu          sync.Mutex
@@ -74,10 +131,10 @@ func (f *fakeTelegramClient) snapshot() ([]telegramOutgoing, []telegramOutgoing,
 		append([]string(nil), f.answered...)
 }
 
-func TestTelegramBotIgnoresUnlistedUser(t *testing.T) {
+func TestBotIgnoresUnlistedUser(t *testing.T) {
 	t.Parallel()
 
-	bot, client, _ := newTestTelegramBot(t)
+	bot, client, _ := newTestBot(t)
 	err := bot.Handle(t.Context(), ports.TelegramUpdate{
 		UserID: 999, ChatID: 100, Text: "/start", LanguageCode: "en",
 	})
@@ -91,11 +148,11 @@ func TestTelegramBotIgnoresUnlistedUser(t *testing.T) {
 	}
 }
 
-func TestTelegramBotCommands(t *testing.T) {
+func TestBotCommands(t *testing.T) {
 	t.Parallel()
 
 	t.Run("start help check users and language", func(t *testing.T) {
-		bot, client, _ := newTestTelegramBot(t)
+		bot, client, _ := newTestBot(t)
 		commands := []string{"/start", "/help", "/check", "/users", "/lang hu"}
 		for _, command := range commands {
 			if err := bot.Handle(t.Context(), telegramUserUpdate(command)); err != nil {
@@ -115,7 +172,7 @@ func TestTelegramBotCommands(t *testing.T) {
 	})
 
 	t.Run("queue job retry cancel history and stats", func(t *testing.T) {
-		bot, client, store := newTestTelegramBot(t)
+		bot, client, store := newTestBot(t)
 		queued := mustDispatchEnqueue(t, store, domain.Job{
 			ID: "job-queue", URL: "https://example.test/queue", UserID: 1, ChatID: 100,
 		})
@@ -147,10 +204,10 @@ func TestTelegramBotCommands(t *testing.T) {
 	})
 }
 
-func TestTelegramBotPreviewButtonsAndArchive(t *testing.T) {
+func TestBotPreviewButtonsAndArchive(t *testing.T) {
 	t.Parallel()
 
-	bot, client, store := newTestTelegramBot(t)
+	bot, client, store := newTestBot(t)
 	update := telegramUserUpdate("Please keep https://example.test/video")
 	if err := bot.Handle(t.Context(), update); err != nil {
 		t.Fatal(err)
@@ -193,10 +250,10 @@ func TestTelegramBotPreviewButtonsAndArchive(t *testing.T) {
 	}
 }
 
-func TestTelegramBotCollectionQualityAndCancelCallbacks(t *testing.T) {
+func TestBotCollectionQualityAndCancelCallbacks(t *testing.T) {
 	t.Parallel()
 
-	bot, client, store := newTestTelegramBot(t)
+	bot, client, store := newTestBot(t)
 	if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +300,7 @@ func TestTelegramBotCollectionQualityAndCancelCallbacks(t *testing.T) {
 		t.Fatalf("queued options = %+v", jobs)
 	}
 
-	bot2, client2, _ := newTestTelegramBot(t)
+	bot2, client2, _ := newTestBot(t)
 	if err := bot2.Handle(t.Context(), telegramUserUpdate(video2URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -260,10 +317,10 @@ func TestTelegramBotCollectionQualityAndCancelCallbacks(t *testing.T) {
 	}
 }
 
-func TestTelegramBotTextDocumentCreatesPreviews(t *testing.T) {
+func TestBotTextDocumentCreatesPreviews(t *testing.T) {
 	t.Parallel()
 
-	bot, client, _ := newTestTelegramBot(t)
+	bot, client, _ := newTestBot(t)
 	client.download = []byte(videoURL + "\n# comment\n" + video2URL + "\n")
 	err := bot.Handle(t.Context(), ports.TelegramUpdate{
 		UserID: 1, ChatID: 100, LanguageCode: "en",
@@ -278,11 +335,11 @@ func TestTelegramBotTextDocumentCreatesPreviews(t *testing.T) {
 	}
 }
 
-func TestTelegramBotProgressIsEditedAndThrottled(t *testing.T) {
+func TestBotProgressIsEditedAndThrottled(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
-	bot, client, _ := newTestTelegramBot(t)
+	bot, client, _ := newTestBot(t)
 	bot.Now = func() time.Time { return now }
 	job := domain.Job{
 		ID: "job-1", UserID: 1, ChatID: 100, URL: videoURL,
@@ -321,10 +378,10 @@ func TestTelegramBotProgressIsEditedAndThrottled(t *testing.T) {
 	}
 }
 
-func TestTelegramBotUsesHungarianAndHidesSecrets(t *testing.T) {
+func TestBotUsesHungarianAndHidesSecrets(t *testing.T) {
 	t.Parallel()
 
-	bot, client, _ := newTestTelegramBot(t)
+	bot, client, _ := newTestBot(t)
 	job := domain.Job{
 		ID: "job-1", UserID: 2, ChatID: 101, URL: videoURL, State: domain.JobBlocked,
 		ErrorKind: "bot_check", ErrorMessage: "s3cr3t",
@@ -346,58 +403,58 @@ func TestTelegramBotUsesHungarianAndHidesSecrets(t *testing.T) {
 	}
 }
 
-func TestTelegramBotValidatesOptions(t *testing.T) {
+func TestBotValidatesOptions(t *testing.T) {
 	t.Parallel()
 
 	store := openDispatchStore(t, time.Now)
 	resolver := &fakeResolver{}
 	client := &fakeTelegramClient{}
-	users := []TelegramUser{{ID: 1, Role: TelegramRoleAdmin}}
+	users := []User{{ID: 1, Role: RoleAdmin}}
 	tests := []struct {
 		name   string
-		change func(*TelegramBotOptions)
+		change func(*Options)
 	}{
-		{name: "store", change: func(options *TelegramBotOptions) { options.Store = nil }},
-		{name: "resolver", change: func(options *TelegramBotOptions) { options.Resolver = nil }},
-		{name: "client", change: func(options *TelegramBotOptions) { options.Client = nil }},
-		{name: "ID", change: func(options *TelegramBotOptions) {
-			options.Users = []TelegramUser{{ID: 0, Role: TelegramRoleAdmin}}
+		{name: "store", change: func(options *Options) { options.Store = nil }},
+		{name: "resolver", change: func(options *Options) { options.Resolver = nil }},
+		{name: "client", change: func(options *Options) { options.Client = nil }},
+		{name: "ID", change: func(options *Options) {
+			options.Users = []User{{ID: 0, Role: RoleAdmin}}
 		}},
-		{name: "role", change: func(options *TelegramBotOptions) {
-			options.Users = []TelegramUser{{ID: 1, Role: "owner"}}
+		{name: "role", change: func(options *Options) {
+			options.Users = []User{{ID: 1, Role: "owner"}}
 		}},
-		{name: "duplicate", change: func(options *TelegramBotOptions) {
-			options.Users = []TelegramUser{
-				{ID: 1, Role: TelegramRoleAdmin},
-				{ID: 1, Role: TelegramRoleUser},
+		{name: "duplicate", change: func(options *Options) {
+			options.Users = []User{
+				{ID: 1, Role: RoleAdmin},
+				{ID: 1, Role: RoleUser},
 			}
 		}},
-		{name: "no admin", change: func(options *TelegramBotOptions) {
-			options.Users = []TelegramUser{{ID: 1, Role: TelegramRoleUser}}
+		{name: "no admin", change: func(options *Options) {
+			options.Users = []User{{ID: 1, Role: RoleUser}}
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			options := TelegramBotOptions{
+			options := Options{
 				Store: store, Resolver: resolver, Client: client,
-				Users: append([]TelegramUser(nil), users...),
+				Users: append([]User(nil), users...),
 			}
 			tt.change(&options)
-			if _, err := NewTelegramBot(options); err == nil {
+			if _, err := New(options); err == nil {
 				t.Fatal("invalid options accepted")
 			}
 		})
 	}
 }
 
-func TestTelegramBotPreviewAndDocumentFailures(t *testing.T) {
+func TestBotPreviewAndDocumentFailures(t *testing.T) {
 	t.Parallel()
 
 	t.Run("preview resolver", func(t *testing.T) {
 		store := openDispatchStore(t, time.Now)
 		client := &fakeTelegramClient{}
 		resolver := &fakeResolver{entriesErr: domain.ErrBotCheck}
-		bot := mustTelegramBot(t, store, resolver, client, nil)
+		bot := mustBot(t, store, resolver, client, nil)
 		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
 			t.Fatal(err)
 		}
@@ -411,7 +468,7 @@ func TestTelegramBotPreviewAndDocumentFailures(t *testing.T) {
 		store := openDispatchStore(t, time.Now)
 		client := &fakeTelegramClient{}
 		resolver := &fakeResolver{entries: map[string][]ports.Entry{}}
-		bot := mustTelegramBot(t, store, resolver, client, nil)
+		bot := mustBot(t, store, resolver, client, nil)
 		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
 			t.Fatal(err)
 		}
@@ -425,7 +482,7 @@ func TestTelegramBotPreviewAndDocumentFailures(t *testing.T) {
 		store := openDispatchStore(t, time.Now)
 		resolver := previewResolver()
 		client := &fakeTelegramClient{sendErr: errors.New("send failed")}
-		bot := mustTelegramBot(t, store, resolver, client, nil)
+		bot := mustBot(t, store, resolver, client, nil)
 		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err == nil {
 			t.Fatal("send failure ignored")
 		}
@@ -434,7 +491,7 @@ func TestTelegramBotPreviewAndDocumentFailures(t *testing.T) {
 	t.Run("document validation", func(t *testing.T) {
 		store := openDispatchStore(t, time.Now)
 		client := &fakeTelegramClient{}
-		bot := mustTelegramBot(t, store, previewResolver(), client, nil)
+		bot := mustBot(t, store, previewResolver(), client, nil)
 		updates := []ports.TelegramUpdate{
 			telegramUserUpdate("plain"),
 			{UserID: 1, ChatID: 100, Document: &ports.TelegramDocument{
@@ -467,10 +524,10 @@ func TestTelegramBotPreviewAndDocumentFailures(t *testing.T) {
 	})
 }
 
-func TestTelegramBotReportsCommandAndOwnershipErrors(t *testing.T) {
+func TestBotReportsCommandAndOwnershipErrors(t *testing.T) {
 	t.Parallel()
 
-	bot, client, store := newTestTelegramBot(t)
+	bot, client, store := newTestBot(t)
 	own := mustDispatchEnqueue(t, store, domain.Job{
 		ID: "owned", URL: "https://example.test/owned", UserID: 1, ChatID: 100,
 	})
@@ -518,10 +575,10 @@ func TestTelegramBotReportsCommandAndOwnershipErrors(t *testing.T) {
 	}
 }
 
-func TestTelegramBotReportsInvalidJobTransitions(t *testing.T) {
+func TestBotReportsInvalidJobTransitions(t *testing.T) {
 	t.Parallel()
 
-	bot, client, store := newTestTelegramBot(t)
+	bot, client, store := newTestBot(t)
 	queued := mustDispatchEnqueue(t, store, domain.Job{
 		ID: "queued", URL: "https://example.test/queued", UserID: 1, ChatID: 100,
 	})
@@ -543,11 +600,11 @@ func TestTelegramBotReportsInvalidJobTransitions(t *testing.T) {
 	}
 }
 
-func TestTelegramBotBoundsAndPaginatesMessages(t *testing.T) {
+func TestBotBoundsAndPaginatesMessages(t *testing.T) {
 	t.Parallel()
 
 	t.Run("external fields and UTF-16 pages", func(t *testing.T) {
-		bot, client, _ := newTestTelegramBot(t)
+		bot, client, _ := newTestBot(t)
 		field := strings.Repeat("😀", 300)
 		if units := testTelegramUTF16Units(botText(field)); units > 400 {
 			t.Fatalf("external field uses %d UTF-16 units", units)
@@ -573,7 +630,7 @@ func TestTelegramBotBoundsAndPaginatesMessages(t *testing.T) {
 	})
 
 	t.Run("queue list", func(t *testing.T) {
-		bot, client, store := newTestTelegramBot(t)
+		bot, client, store := newTestBot(t)
 		for i := range 20 {
 			mustDispatchEnqueue(t, store, domain.Job{
 				ID:     fmt.Sprintf("job-%02d", i),
@@ -597,14 +654,14 @@ func TestTelegramBotBoundsAndPaginatesMessages(t *testing.T) {
 }
 
 //nolint:gocyclo // The table-like subtests keep the complete abuse-limit matrix together.
-func TestTelegramBotLimitsAbuse(t *testing.T) {
+func TestBotLimitsAbuse(t *testing.T) {
 	t.Parallel()
 
 	t.Run("pending previews and expiry", func(t *testing.T) {
 		now := time.Now()
 		store := openDispatchStore(t, time.Now)
 		client := &fakeTelegramClient{}
-		bot := mustTelegramBot(t, store, previewResolver(), client, func(options *TelegramBotOptions) {
+		bot := mustBot(t, store, previewResolver(), client, func(options *Options) {
 			options.MaxPendingPreviews = 1
 			options.PreviewTTL = time.Minute
 			options.Now = func() time.Time { return now }
@@ -636,7 +693,7 @@ func TestTelegramBotLimitsAbuse(t *testing.T) {
 		resolver.entries[videoURL] = append(resolver.entries[videoURL], ports.Entry{
 			ID: "second", URL: video2URL, Extractor: "youtube",
 		})
-		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *Options) {
 			options.MaxEntriesPerLink = 1
 		})
 		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
@@ -652,7 +709,7 @@ func TestTelegramBotLimitsAbuse(t *testing.T) {
 	})
 
 	t.Run("queued jobs per user", func(t *testing.T) {
-		bot, client, store := telegramBotWithLimits(t, previewResolver(), func(options *TelegramBotOptions) {
+		bot, client, store := telegramBotWithLimits(t, previewResolver(), func(options *Options) {
 			options.MaxQueuedJobs = 1
 		})
 		mustDispatchEnqueue(t, store, domain.Job{
@@ -683,7 +740,7 @@ func TestTelegramBotLimitsAbuse(t *testing.T) {
 
 	t.Run("resolve timeout", func(t *testing.T) {
 		resolver := &gatedTelegramResolver{release: nil}
-		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *Options) {
 			options.ResolveTimeout = 20 * time.Millisecond
 		})
 		if err := bot.Handle(t.Context(), telegramUserUpdate("https://example.test/timeout")); err != nil {
@@ -701,7 +758,7 @@ func TestTelegramBotLimitsAbuse(t *testing.T) {
 			entered: make(chan struct{}, 3),
 			release: release,
 		}
-		bot, _, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+		bot, _, _ := telegramBotWithLimits(t, resolver, func(options *Options) {
 			options.MaxConcurrentResolves = 2
 			options.MaxPendingPreviews = 10
 			options.ResolveTimeout = time.Second
@@ -732,7 +789,7 @@ func TestTelegramBotLimitsAbuse(t *testing.T) {
 	})
 }
 
-func TestTelegramBotEnforcesURLPolicy(t *testing.T) {
+func TestBotEnforcesURLPolicy(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -756,13 +813,13 @@ func TestTelegramBotEnforcesURLPolicy(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			policy := &fakeTelegramURLPolicy{err: test.policyErr}
+			policy := &fakeURLPolicy{err: test.policyErr}
 			resolver := previewResolver()
-			bot, client, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+			bot, client, _ := telegramBotWithLimits(t, resolver, func(options *Options) {
 				options.URLPolicy = policy
-				options.Users = []TelegramUser{
-					{ID: 1, Role: TelegramRoleAdmin, Language: "en"},
-					{ID: 2, Role: TelegramRoleUser, Language: "en"},
+				options.Users = []User{
+					{ID: 1, Role: RoleAdmin, Language: "en"},
+					{ID: 2, Role: RoleUser, Language: "en"},
 				}
 			})
 			if err := bot.Handle(t.Context(), ports.TelegramUpdate{
@@ -788,10 +845,10 @@ func TestTelegramBotEnforcesURLPolicy(t *testing.T) {
 	}
 }
 
-func TestTelegramBotSanitizesValuesWithoutFlatteningTemplates(t *testing.T) {
+func TestBotSanitizesValuesWithoutFlatteningTemplates(t *testing.T) {
 	t.Parallel()
 
-	bot, client, _ := newTestTelegramBot(t)
+	bot, client, _ := newTestBot(t)
 	bot.check = func(context.Context) (string, error) {
 		return "first line\nsecond line", nil
 	}
@@ -815,11 +872,11 @@ func TestTelegramBotSanitizesValuesWithoutFlatteningTemplates(t *testing.T) {
 }
 
 //nolint:gocyclo // The subtests form one authorization and text-hardening matrix.
-func TestTelegramBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
+func TestBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
 	t.Parallel()
 
 	t.Run("commands bypass awaiting collection", func(t *testing.T) {
-		bot, client, _ := newTestTelegramBot(t)
+		bot, client, _ := newTestBot(t)
 		bot.mu.Lock()
 		bot.awaiting["1:100"] = "preview"
 		bot.mu.Unlock()
@@ -833,7 +890,7 @@ func TestTelegramBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
 	})
 
 	t.Run("global diagnostics require admin", func(t *testing.T) {
-		bot, client, _ := newTestTelegramBot(t)
+		bot, client, _ := newTestBot(t)
 		checks := 0
 		bot.check = func(context.Context) (string, error) {
 			checks++
@@ -872,7 +929,7 @@ func TestTelegramBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
 	})
 
 	t.Run("done jobs cannot be retried", func(t *testing.T) {
-		bot, client, store := newTestTelegramBot(t)
+		bot, client, store := newTestBot(t)
 		job := mustDispatchEnqueue(t, store, domain.Job{
 			ID: "done-job", URL: "https://example.test/done", UserID: 1, ChatID: 100,
 		})
@@ -894,7 +951,7 @@ func TestTelegramBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
 	})
 
 	t.Run("roles are localized", func(t *testing.T) {
-		bot, client, _ := newTestTelegramBot(t)
+		bot, client, _ := newTestBot(t)
 		if err := bot.Handle(t.Context(), telegramUserUpdate("/lang hu")); err != nil {
 			t.Fatal(err)
 		}
@@ -916,12 +973,12 @@ func testTelegramUTF16Units(value string) int {
 	return units
 }
 
-type fakeTelegramURLPolicy struct {
+type fakeURLPolicy struct {
 	err   error
 	admin bool
 }
 
-func (p *fakeTelegramURLPolicy) Validate(_ context.Context, _ string, admin bool) error {
+func (p *fakeURLPolicy) Validate(_ context.Context, _ string, admin bool) error {
 	p.admin = admin
 	return p.err
 }
@@ -962,21 +1019,21 @@ func (r *gatedTelegramResolver) Probe(_ context.Context, raw string, _ domain.Fe
 func telegramBotWithLimits(
 	t *testing.T,
 	resolver ports.Resolver,
-	change func(*TelegramBotOptions),
-) (*TelegramBot, *fakeTelegramClient, interface {
+	change func(*Options),
+) (*Bot, *fakeTelegramClient, interface {
 	ports.JobStore
 }) {
 	t.Helper()
 	store := openDispatchStore(t, time.Now)
 	client := &fakeTelegramClient{}
-	return mustTelegramBot(t, store, resolver, client, change), client, store
+	return mustBot(t, store, resolver, client, change), client, store
 }
 
-func TestTelegramBotCallbackEdgeCases(t *testing.T) {
+func TestBotCallbackEdgeCases(t *testing.T) {
 	t.Parallel()
 
 	t.Run("collection validation and answer error", func(t *testing.T) {
-		bot, client, _ := newTestTelegramBot(t)
+		bot, client, _ := newTestBot(t)
 		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
 			t.Fatal(err)
 		}
@@ -1010,7 +1067,7 @@ func TestTelegramBotCallbackEdgeCases(t *testing.T) {
 			{ID: "two", Extractor: "generic", URL: video2URL},
 		}
 		client := &fakeTelegramClient{}
-		bot := mustTelegramBot(t, store, resolver, client, func(options *TelegramBotOptions) {
+		bot := mustBot(t, store, resolver, client, func(options *Options) {
 			options.DefaultOptions.Collection = ""
 		})
 		if err := bot.Handle(t.Context(), telegramUserUpdate("https://example.test/list")); err != nil {
@@ -1032,7 +1089,7 @@ func TestTelegramBotCallbackEdgeCases(t *testing.T) {
 	})
 
 	t.Run("unknown and foreign callbacks", func(t *testing.T) {
-		bot, _, _ := newTestTelegramBot(t)
+		bot, _, _ := newTestBot(t)
 		updates := []ports.TelegramUpdate{
 			{UserID: 1, ChatID: 100, CallbackData: "unknown:value"},
 			{UserID: 2, ChatID: 101, CallbackData: "archive:missing"},
@@ -1048,7 +1105,7 @@ func TestTelegramBotCallbackEdgeCases(t *testing.T) {
 func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 	t.Parallel()
 
-	bot, client, _ := newTestTelegramBot(t)
+	bot, client, _ := newTestBot(t)
 	noChat := domain.Job{ID: "no-chat"}
 	if err := bot.Progress(t.Context(), &noChat); err != nil {
 		t.Fatal(err)
@@ -1094,7 +1151,7 @@ func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 	}
 }
 
-func TestTelegramBotHelpers(t *testing.T) {
+func TestBotHelpers(t *testing.T) {
 	t.Parallel()
 
 	if got := humanBytes(0); got != "-" {
@@ -1132,7 +1189,125 @@ func TestTelegramBotHelpers(t *testing.T) {
 	}
 }
 
-func newTestTelegramBot(t *testing.T) (*TelegramBot, *fakeTelegramClient, interface {
+func TestBotCoversStoreAndMissingPreviewBranches(t *testing.T) {
+	t.Parallel()
+
+	bot, _, base := newTestBot(t)
+	store := &failingBotStore{JobStore: base}
+	bot.store = store
+	update := telegramUserUpdate("x")
+	user := bot.users[1]
+
+	store.listErr = errors.New("list failed")
+	if err := bot.commandQueue(t.Context(), user, update, "en", false); !errors.Is(err, store.listErr) {
+		t.Fatalf("queue list error = %v", err)
+	}
+	store.listErr = nil
+	store.getErr = errors.New("get failed")
+	if err := bot.commandJob(t.Context(), user, update, "en", []string{"/job", "missing"}); !errors.Is(err, store.getErr) {
+		t.Fatalf("job get error = %v", err)
+	}
+	store.getErr = nil
+	store.statsErr = errors.New("stats failed")
+	if err := bot.commandStats(t.Context(), 100, "en"); !errors.Is(err, store.statsErr) {
+		t.Fatalf("stats error = %v", err)
+	}
+	store.statsErr = nil
+
+	job := mustDispatchEnqueue(t, base, domain.Job{
+		ID: "terminal", URL: "https://example.test/terminal", UserID: 1, ChatID: 100,
+	})
+	leased, ok, err := base.Lease(t.Context(), "worker", time.Minute)
+	if err != nil || !ok || leased.ID != job.ID {
+		t.Fatalf("lease: ok=%t err=%v job=%+v", ok, err, leased)
+	}
+	leased.State = domain.JobFailed
+	if err := base.Complete(t.Context(), leased); err != nil {
+		t.Fatal(err)
+	}
+	store.retryErr = errors.New("retry failed")
+	if err := bot.commandRetry(t.Context(), user, update, "en",
+		[]string{"/retry", job.ID}); !errors.Is(err, store.retryErr) {
+		t.Fatalf("retry error = %v", err)
+	}
+
+	queued := mustDispatchEnqueue(t, base, domain.Job{
+		ID: "cancel", URL: "https://example.test/cancel", UserID: 1, ChatID: 100,
+	})
+	store.cancelErr = errors.New("cancel failed")
+	if err := bot.commandCancel(t.Context(), user, update, "en",
+		[]string{"/cancel", queued.ID}); !errors.Is(err, store.cancelErr) {
+		t.Fatalf("cancel error = %v", err)
+	}
+
+	for _, call := range []func() error{
+		func() error { return bot.callbackArchive(t.Context(), user, update, "missing", "en") },
+		func() error { return bot.callbackQuality(t.Context(), user, update, "missing", "en") },
+		func() error {
+			return bot.callbackStreams(t.Context(), user, update, "missing", domain.StreamsMux, "en")
+		},
+		func() error { return bot.callbackCollection(t.Context(), user, update, "missing", "en") },
+		func() error { return bot.callbackCancel(t.Context(), user, update, "missing", "en") },
+		func() error { return bot.handleCollectionReply(t.Context(), user, update, "missing", "en") },
+	} {
+		if err := call(); err != nil {
+			t.Fatalf("missing preview callback: %v", err)
+		}
+	}
+
+	preview := &telegramPreview{Entries: []ports.Entry{{URL: "https://example.test/new"}}}
+	store.listErr = errors.New("preview list failed")
+	if _, err := bot.enqueuePreview(t.Context(), 1, 100, preview); !errors.Is(err, store.listErr) {
+		t.Fatalf("enqueue list error = %v", err)
+	}
+	store.listErr = nil
+	store.enqueueErr = errors.New("enqueue failed")
+	if _, err := bot.enqueuePreview(t.Context(), 1, 100, preview); !errors.Is(err, store.enqueueErr) {
+		t.Fatalf("enqueue error = %v", err)
+	}
+}
+
+func TestBotTextAndStateHelperBranches(t *testing.T) {
+	t.Parallel()
+
+	bot, _, _ := newTestBot(t)
+	for _, r := range []rune{0x061c, 0x200b, 0x202e, 0x206f, 0xfeff} {
+		if isBidiOrZeroWidth(r) == false {
+			t.Fatalf("spoof rune %U not detected", r)
+		}
+	}
+	if got := firstURL([]ports.Entry{{ID: "one"}}, "fallback"); got != "fallback" {
+		t.Fatalf("firstURL fallback = %q", got)
+	}
+	if err := bot.jobAccessError(t.Context(), 100, "en", errors.New("unexpected")); err == nil {
+		t.Fatal("unexpected store error was swallowed")
+	}
+
+	bot.mu.Lock()
+	bot.awaiting["1:100"] = "expired"
+	bot.previews["expired"] = &telegramPreview{
+		UserID: 1, CreatedAt: bot.now().Add(-2 * bot.previewTTL),
+	}
+	bot.mu.Unlock()
+	bot.prunePreviews()
+	bot.mu.Lock()
+	_, hasPreview := bot.previews["expired"]
+	_, hasAwaiting := bot.awaiting["1:100"]
+	bot.mu.Unlock()
+	if hasPreview || hasAwaiting {
+		t.Fatal("expired preview or awaiting state retained")
+	}
+
+	user := User{ID: 999, Language: "zz"}
+	if got := bot.language(user, "zz"); got != i18n.Fallback {
+		t.Fatalf("language fallback = %q", got)
+	}
+	if got := bot.language(user, "en"); got != i18n.Fallback {
+		t.Fatalf("saved language fallback = %q", got)
+	}
+}
+
+func newTestBot(t *testing.T) (*Bot, *fakeTelegramClient, interface {
 	ports.JobStore
 }) {
 	t.Helper()
@@ -1158,14 +1333,15 @@ func newTestTelegramBot(t *testing.T) (*TelegramBot, *fakeTelegramClient, interf
 			},
 		},
 	}
+
 	client := &fakeTelegramClient{}
-	bot, err := NewTelegramBot(TelegramBotOptions{
+	bot, err := New(Options{
 		Store:    store,
 		Resolver: resolver,
 		Client:   client,
-		Users: []TelegramUser{
-			{ID: 1, Role: TelegramRoleAdmin, Language: "en"},
-			{ID: 2, Role: TelegramRoleUser, Language: "hu"},
+		Users: []User{
+			{ID: 1, Role: RoleAdmin, Language: "en"},
+			{ID: 2, Role: RoleUser, Language: "hu"},
 		},
 		DefaultOptions: domain.JobOptions{
 			Collection: "preservation",
@@ -1177,6 +1353,62 @@ func newTestTelegramBot(t *testing.T) (*TelegramBot, *fakeTelegramClient, interf
 		t.Fatal(err)
 	}
 	return bot, client, store
+}
+
+type failingBotStore struct {
+	ports.JobStore
+	listErr    error
+	getErr     error
+	retryErr   error
+	cancelErr  error
+	statsErr   error
+	enqueueErr error
+}
+
+func (s *failingBotStore) List(
+	ctx context.Context,
+	filter domain.JobFilter,
+	page domain.JobPage,
+) ([]domain.Job, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return s.JobStore.List(ctx, filter, page)
+}
+
+func (s *failingBotStore) Get(ctx context.Context, id string) (domain.Job, error) {
+	if s.getErr != nil {
+		return domain.Job{}, s.getErr
+	}
+	return s.JobStore.Get(ctx, id)
+}
+
+func (s *failingBotStore) Retry(ctx context.Context, id string, at time.Time) error {
+	if s.retryErr != nil {
+		return s.retryErr
+	}
+	return s.JobStore.Retry(ctx, id, at)
+}
+
+func (s *failingBotStore) Cancel(ctx context.Context, id string) error {
+	if s.cancelErr != nil {
+		return s.cancelErr
+	}
+	return s.JobStore.Cancel(ctx, id)
+}
+
+func (s *failingBotStore) Stats(ctx context.Context) (domain.JobStats, error) {
+	if s.statsErr != nil {
+		return domain.JobStats{}, s.statsErr
+	}
+	return s.JobStore.Stats(ctx)
+}
+
+func (s *failingBotStore) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error) {
+	if s.enqueueErr != nil {
+		return domain.Job{}, s.enqueueErr
+	}
+	return s.JobStore.Enqueue(ctx, job)
 }
 
 func previewResolver() *fakeResolver {
@@ -1198,17 +1430,17 @@ func previewResolver() *fakeResolver {
 	}
 }
 
-func mustTelegramBot(
+func mustBot(
 	t *testing.T,
 	store ports.JobStore,
 	resolver ports.Resolver,
 	client ports.TelegramClient,
-	change func(*TelegramBotOptions),
-) *TelegramBot {
+	change func(*Options),
+) *Bot {
 	t.Helper()
-	options := TelegramBotOptions{
+	options := Options{
 		Store: store, Resolver: resolver, Client: client,
-		Users: []TelegramUser{{ID: 1, Role: TelegramRoleAdmin, Language: "en"}},
+		Users: []User{{ID: 1, Role: RoleAdmin, Language: "en"}},
 		DefaultOptions: domain.JobOptions{
 			Collection: "preservation",
 		},
@@ -1216,7 +1448,7 @@ func mustTelegramBot(
 	if change != nil {
 		change(&options)
 	}
-	bot, err := NewTelegramBot(options)
+	bot, err := New(options)
 	if err != nil {
 		t.Fatal(err)
 	}

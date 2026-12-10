@@ -96,9 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Telegram diagnostics are administrator-only, collection prompts no longer swallow commands or
   live forever, roles are localized, terminal jobs reject retry, and external text cannot inject
   bidi controls, zero-width characters, mentions, URLs or commands.
+- The Telegram use case now lives in the focused `internal/core/bot` package, split into command,
+  callback, update, state, notification and formatting concerns, with 96.5% package coverage.
 
-<!-- Development handoff: T12 changed internal/core/app/telegram.go and tests, wire/server.go,
-locales and CHANGELOG.md. Next pending M1 review fix: F4 split the oversized bot use case into a
-focused package/files and raise its coverage to at least 95%. -->
+<!-- Development handoff: F4 moved TelegramBot from core/app to core/bot, split production files
+under 252 lines, moved tests and updated wire. Next pending M1 review fix: F5 raise wire coverage
+with fake server component lifecycle tests to at least 90%. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

@@ -19,6 +19,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	corebot "github.com/4r04x4t/YT2Aorg/internal/core/bot"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -249,7 +250,7 @@ func (w *wiring) telegram(
 	paths config.Paths,
 	store *sqlstore.Store,
 	logger *slog.Logger,
-) (*app.TelegramBot, *telegramadapter.Transport, error) {
+) (*corebot.Bot, *telegramadapter.Transport, error) {
 	if len(cfg.Telegram.Users) == 0 {
 		return nil, nil, nil
 	}
@@ -271,11 +272,11 @@ func (w *wiring) telegram(
 	if err != nil {
 		return nil, nil, err
 	}
-	users := make([]app.TelegramUser, len(cfg.Telegram.Users))
+	users := make([]corebot.User, len(cfg.Telegram.Users))
 	for i, user := range cfg.Telegram.Users {
-		users[i] = app.TelegramUser{ID: user.ID, Role: user.Role, Language: user.Language}
+		users[i] = corebot.User{ID: user.ID, Role: user.Role, Language: user.Language}
 	}
-	service, err := app.NewTelegramBot(app.TelegramBotOptions{
+	service, err := corebot.New(corebot.Options{
 		Store:    store,
 		Resolver: resolver,
 		Client:   transport.Client(),
