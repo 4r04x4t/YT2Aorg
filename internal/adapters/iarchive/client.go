@@ -84,6 +84,12 @@ type Client struct {
 	maxJSON int64
 	// upLimit, when set, caps the combined upload speed.
 	upLimit *rateLimiter
+	// timeouts configures the built-in HTTP client; unused when
+	// WithHTTPClient supplies one.
+	timeouts timeouts
+	// requestTimeout bounds each attempt of a metadata or search GET.
+	// Zero means no limit (a client from WithHTTPClient sets its own).
+	requestTimeout time.Duration
 }
 
 // Client implements the Archive port.
@@ -104,7 +110,10 @@ func WithS3URL(u string) Option {
 	return func(c *Client) { c.s3URL = strings.TrimRight(u, "/") }
 }
 
-// WithHTTPClient sets the HTTP client. nil keeps the default.
+// WithHTTPClient sets the HTTP client. nil keeps the default, which limits
+// dialing and the TLS handshake to 30 s, waits up to 15 min for response
+// headers, and gives each Metadata API or search request 2 min. A client
+// set here replaces all of these limits with its own.
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) {
 		if h != nil {
@@ -176,7 +185,6 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 		creds:         creds,
 		archiveURL:    DefaultArchiveURL,
 		s3URL:         DefaultS3URL,
-		http:          &http.Client{},
 		retry:         DefaultRetryPolicy(),
 		sleep:         sleepContext,
 		now:           time.Now,
@@ -184,9 +192,14 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 		pollInterval:  30 * time.Second,
 		verifyTimeout: 30 * time.Minute,
 		maxJSON:       defaultMaxJSON,
+		timeouts:      defaultTimeouts(),
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.http == nil {
+		c.http = &http.Client{Transport: newTransport(c.timeouts)}
+		c.requestTimeout = c.timeouts.request
 	}
 	if c.upLimit != nil {
 		c.upLimit.now, c.upLimit.sleep = c.now, c.sleep
@@ -345,14 +358,36 @@ func retryable(status int) bool {
 // called once per attempt so request bodies can be reopened. Any response
 // that is not retryable is returned to the caller, who must close its body.
 func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
+	return c.doAttempts(ctx, build, 0, 0)
+}
+
+// doBuffered is do for small answers: each attempt, reading the body
+// included, ends after timeout (when > 0), and the returned response holds
+// at most limit bytes of the body in memory. A timed-out or broken attempt
+// is retried like any transient network error.
+func (c *Client) doBuffered(ctx context.Context, timeout time.Duration, limit int64, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
+	return c.doAttempts(ctx, build, timeout, limit)
+}
+
+// doAttempts implements do and doBuffered; limit > 0 selects buffering.
+func (c *Client) doAttempts(ctx context.Context, build func(context.Context) (*http.Request, error), timeout time.Duration, limit int64) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
-		req, err := build(ctx)
+		actx, cancel := ctx, context.CancelFunc(func() {})
+		if timeout > 0 {
+			actx, cancel = context.WithTimeout(ctx, timeout)
+		}
+		req, err := build(actx)
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		req.Header.Set("User-Agent", c.userAgent)
 		var wait time.Duration
 		resp, err := c.http.Do(req)
+		if err == nil && limit > 0 && !retryable(resp.StatusCode) {
+			resp, err = buffer(resp, limit)
+		}
+		cancel()
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
