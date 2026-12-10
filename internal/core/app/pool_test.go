@@ -192,3 +192,52 @@ func TestArchiveUsesRAMDirWhenItFits(t *testing.T) {
 		})
 	}
 }
+
+// countingArchive tracks concurrent uploads.
+type countingArchive struct {
+	*fakeArchive
+	active, peak atomic.Int32
+}
+
+func (c *countingArchive) Upload(ctx context.Context, item domain.Item) error {
+	n := c.active.Add(1)
+	for {
+		p := c.peak.Load()
+		if n <= p || c.peak.CompareAndSwap(p, n) {
+			break
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	defer c.active.Add(-1)
+	return c.fakeArchive.Upload(ctx, item)
+}
+
+func TestArchiveUploadSlots(t *testing.T) {
+	e := bulkEnv(6)
+	a := e.archiver(t)
+	a.Workers = 3
+	a.Uploads = 1
+	store := &countingArchive{fakeArchive: e.archive}
+	a.Store = store
+	rep, err := a.Archive(context.Background(), bulkURL, Options{Collection: "c"})
+	if err != nil || rep.Count(StatusDone) != 6 {
+		t.Fatalf("rep = %+v err = %v", rep, err)
+	}
+	if p := store.peak.Load(); p != 1 {
+		t.Errorf("peak uploads = %d, want 1", p)
+	}
+}
+
+func TestAcquireUploadCancelled(t *testing.T) {
+	a := &Archiver{Uploads: 1}
+	release, err := a.acquireUpload(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := a.acquireUpload(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	release()
+}

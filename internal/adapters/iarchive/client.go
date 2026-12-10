@@ -82,6 +82,8 @@ type Client struct {
 	verifyTimeout time.Duration
 	// maxJSON caps the size of a Metadata API or search answer.
 	maxJSON int64
+	// upLimit, when set, caps the combined upload speed.
+	upLimit *rateLimiter
 }
 
 // Client implements the Archive port.
@@ -185,6 +187,9 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.upLimit != nil {
+		c.upLimit.now, c.upLimit.sleep = c.now, c.sleep
 	}
 	for _, u := range []string{c.archiveURL, c.s3URL} {
 		if p, err := url.Parse(u); err != nil || p.Scheme != "https" || p.Host == "" {

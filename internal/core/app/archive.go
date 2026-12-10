@@ -66,13 +66,18 @@ type Archiver struct {
 	// verified and deleted before the next starts. Every worker follows the
 	// same rule for its own video.
 	Workers int
+	// Uploads caps how many uploads run at the same time across workers.
+	// 0 means no cap beyond the number of workers.
+	Uploads int
 	// RAMDir, when set, is a RAM-backed directory (e.g. /dev/shm) used
 	// instead of WorkDir for videos of known size that fit in it with
 	// ReserveBytes to spare.
 	RAMDir string
 
-	claims  claims
-	eventMu sync.Mutex
+	claims     claims
+	eventMu    sync.Mutex
+	uploadOnce sync.Once
+	uploadSem  chan struct{}
 }
 
 // Options controls one archive run.
@@ -186,8 +191,14 @@ func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options, base
 	item := domain.Item{Identifier: res.Identifier, Metadata: a.Items.Metadata(dl.Info, opts.Collection, opts.Meta), Files: dl.Files}
 	res.Metadata = item.Metadata
 
+	release, err := a.acquireUpload(ctx)
+	if err != nil {
+		return res.fail(err)
+	}
 	a.emit(EventUploading, res)
-	if err := a.Store.Upload(ctx, item); err != nil {
+	err = a.Store.Upload(ctx, item)
+	release()
+	if err != nil {
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
 	a.emit(EventVerifying, res)
@@ -199,6 +210,25 @@ func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options, base
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(EventDone, res)
 	return *res
+}
+
+// acquireUpload waits for an upload slot (threads.uploads) and returns the
+// function that frees it.
+func (a *Archiver) acquireUpload(ctx context.Context) (func(), error) {
+	a.uploadOnce.Do(func() {
+		if a.Uploads > 0 {
+			a.uploadSem = make(chan struct{}, a.Uploads)
+		}
+	})
+	if a.uploadSem == nil {
+		return func() {}, nil
+	}
+	select {
+	case a.uploadSem <- struct{}{}:
+		return func() { <-a.uploadSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // scrubInfoFiles rewrites every info.json in place without private data. Files

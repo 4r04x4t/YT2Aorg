@@ -98,6 +98,7 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 	opts := append([]iarchive.Option{
 		iarchive.WithIdentifier(items{}.Identifier),
 		iarchive.WithUserAgent("YT2Aorg/" + w.info.Version),
+		iarchive.WithUploadRateLimit(int64(min(uint64(cfg.RateLimit.Upload), 1<<62))),
 	}, w.sys.ArchiveOptions...)
 	store, err := iarchive.New(creds, opts...)
 	if err != nil {
@@ -127,6 +128,7 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 		ReserveBytes: uint64(cfg.Reserve),
 		MaxWorkBytes: uint64(cfg.MaxWork),
 		Workers:      cfg.Threads.Downloads,
+		Uploads:      cfg.Threads.Uploads,
 		OnEvent:      onEvent,
 		Pause:        app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
 	}
