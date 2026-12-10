@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // StreamMode selects how the original video and audio streams are stored.
 type StreamMode string
 
@@ -22,6 +24,10 @@ type FetchOptions struct {
 	// MaxFilesize, when positive, makes the downloader refuse media larger
 	// than this many bytes (used when the size is not known in advance).
 	MaxFilesize int64 `json:"max_filesize,omitempty"`
+	// SleepRequests adds a pause between metadata requests for this job. A
+	// retried bot-check job raises this value before contacting the site
+	// again.
+	SleepRequests time.Duration `json:"sleep_requests,omitempty"`
 }
 
 // Mode returns the effective stream mode.

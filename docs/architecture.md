@@ -15,8 +15,8 @@ internal/
   core/                 standard library only
     domain/             video info, Internet Archive item, error sentinels
     ports/              interfaces the core needs (Resolver, Downloader, Archive,
-                        DiskSpace, DataBudget)
-    app/                use cases: the Archiver pipeline, report, worker pool
+                        DiskSpace, DataBudget, JobStore, Notifier, BotCheckRecovery)
+    app/                use cases: the Archiver pipeline, report, worker pool, Dispatcher
     metadata/           tubeup-compatible identifiers, file names and metadata
     links/              parses pasted links into canonical targets (no network I/O)
     i18n/               message catalogs (English, Hungarian) and lookup
@@ -86,6 +86,12 @@ The `sqlstore` adapter provides the durable job queue used by the server and com
 management: unfinished URLs are enqueued once, leases are exclusive and recover after expiry, and
 progress survives a process restart. The CLI archive command still runs without the queue; the
 Internet Archive client and yt-dlp retain their request-level retries.
+
+`app.Dispatcher` leases one durable video job, runs it through the existing `Archiver`, renews the
+lease and writes every pipeline transition. Failed jobs receive exponential backoff and a jittered
+retry time. A bot check pauses that site, increases the yt-dlp request delay on the next attempt,
+then asks `ports.BotCheckRecovery` for a healthier session or proxy. The interface has no-op
+behaviour until the access-management milestone adds concrete sessions and proxies.
 
 ## Deployment tracks
 

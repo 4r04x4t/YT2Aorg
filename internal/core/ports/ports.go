@@ -97,3 +97,17 @@ type JobStore interface {
 	// Stats returns totals grouped by state.
 	Stats(ctx context.Context) (domain.JobStats, error)
 }
+
+// BotCheckRecovery may replace a job's access options after a bot check, for
+// example with one of the user's cookie sessions or another proxy. changed is
+// false when no healthier access option is available yet.
+type BotCheckRecovery interface {
+	Prepare(ctx context.Context, job domain.Job) (options domain.JobOptions, changed bool, err error)
+}
+
+// Notifier reports persisted job progress and final outcomes. Implementations
+// may set Job.MessageID so the dispatcher persists an editable message.
+type Notifier interface {
+	Progress(ctx context.Context, job *domain.Job) error
+	Complete(ctx context.Context, job *domain.Job) error
+}
