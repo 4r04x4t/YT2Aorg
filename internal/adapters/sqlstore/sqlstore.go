@@ -158,9 +158,11 @@ func (s *Store) Lease(ctx context.Context, owner string, ttl time.Duration) (dom
 			updated_at = ?
 		WHERE id = (
 			SELECT id FROM jobs
-			WHERE (state = 'queued' AND not_before <= ?)
+			WHERE (state = 'queued'
+			       AND (not_before = '' OR julianday(not_before) <= julianday(?)))
 			   OR (state IN ('leased', 'downloading', 'uploading', 'verifying')
-			       AND lease_expires <= ?)
+			       AND lease_expires <> ''
+			       AND julianday(lease_expires) <= julianday(?))
 			ORDER BY not_before, created_at, id
 			LIMIT 1
 		)
@@ -187,7 +189,8 @@ func (s *Store) Heartbeat(ctx context.Context, id, owner string, ttl time.Durati
 		SET lease_expires = ?, updated_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
-		  AND lease_expires > ?`, timeValue(now.Add(ttl)), timeValue(now), id, owner, timeValue(now))
+		  AND julianday(lease_expires) > julianday(?)`,
+		timeValue(now.Add(ttl)), timeValue(now), id, owner, timeValue(now))
 	return leaseResult("heartbeat job", result, err)
 }
 
@@ -207,7 +210,7 @@ func (s *Store) Update(ctx context.Context, job domain.Job) error {
 			error_message = ?, message_id = ?, updated_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
-		  AND lease_expires > ?`,
+		  AND julianday(lease_expires) > julianday(?)`,
 		job.State, string(options), job.Identifier, job.ItemURL,
 		job.ErrorKind, job.ErrorMessage, job.MessageID, timeValue(now),
 		job.ID, job.LeaseOwner, timeValue(now))
@@ -227,7 +230,7 @@ func (s *Store) Complete(ctx context.Context, job domain.Job) error {
 			updated_at = ?, finished_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
-		  AND lease_expires > ?`,
+		  AND julianday(lease_expires) > julianday(?)`,
 		job.State, job.Identifier, job.ItemURL, job.ErrorKind, job.ErrorMessage,
 		job.MessageID, timeValue(now), timeValue(now), job.ID, job.LeaseOwner, timeValue(now))
 	return leaseResult("complete job", result, err)
@@ -236,6 +239,10 @@ func (s *Store) Complete(ctx context.Context, job domain.Job) error {
 // Fail releases the owned job to queued at retryAt. A zero retryAt marks the
 // job terminally failed.
 func (s *Store) Fail(ctx context.Context, job domain.Job, retryAt time.Time) error {
+	options, err := json.Marshal(job.Options)
+	if err != nil {
+		return fmt.Errorf("fail job: encode options: %w", err)
+	}
 	now := s.now().UTC()
 	state := domain.JobFailed
 	notBefore := time.Time{}
@@ -246,13 +253,13 @@ func (s *Store) Fail(ctx context.Context, job domain.Job, retryAt time.Time) err
 		finishedAt = time.Time{}
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
-		SET state = ?, not_before = ?, identifier = ?, item_url = ?, error_kind = ?,
+		SET state = ?, not_before = ?, options = ?, identifier = ?, item_url = ?, error_kind = ?,
 			error_message = ?, lease_owner = '', lease_expires = '',
 			updated_at = ?, finished_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
-		  AND lease_expires > ?`,
-		state, timeValue(notBefore), job.Identifier, job.ItemURL, job.ErrorKind,
+		  AND julianday(lease_expires) > julianday(?)`,
+		state, timeValue(notBefore), string(options), job.Identifier, job.ItemURL, job.ErrorKind,
 		job.ErrorMessage, timeValue(now), timeValue(finishedAt), job.ID, job.LeaseOwner, timeValue(now))
 	return leaseResult("fail job", result, err)
 }
@@ -327,7 +334,7 @@ func (s *Store) List(ctx context.Context, filter domain.JobFilter, page domain.J
 		needle := "%" + filter.Query + "%"
 		args = append(args, needle, needle)
 	}
-	query += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+	query += " ORDER BY julianday(created_at) DESC, id DESC LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -489,7 +496,7 @@ func timeValue(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
 }
 
 func parseTime(raw string) (time.Time, error) {
@@ -532,7 +539,7 @@ func activeState(state domain.JobState) bool {
 
 func terminalState(state domain.JobState) bool {
 	switch state {
-	case domain.JobDone, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled:
+	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled:
 		return true
 	default:
 		return false

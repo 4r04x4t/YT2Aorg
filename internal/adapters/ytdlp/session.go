@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -45,6 +46,9 @@ func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions)
 		cleanup = remove
 	}
 	args = append(args, r.opts.ExtraArgs...)
+	if opts.SleepRequests > 0 {
+		args = append(args, "--sleep-requests", strconv.FormatFloat(opts.SleepRequests.Seconds(), 'f', -1, 64))
+	}
 	return append(args, "--", url), cleanup, nil
 }
 

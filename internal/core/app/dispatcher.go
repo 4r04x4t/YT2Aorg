@@ -1,0 +1,560 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+const (
+	defaultLeaseTTL        = 2 * time.Minute
+	defaultHeartbeatEvery  = 30 * time.Second
+	defaultPollInterval    = time.Second
+	defaultBackoffBase     = 30 * time.Second
+	defaultBackoffMax      = 30 * time.Minute
+	defaultMaxAttempts     = 5
+	maxRequestSleepOnRetry = time.Minute
+)
+
+// ArchiveJobRunner archives the video behind one job URL.
+type ArchiveJobRunner interface {
+	ArchiveMany(ctx context.Context, urls []string, opts Options) (Report, error)
+}
+
+// JobRunnerFactory builds a runner for the immutable options snapshot of one
+// job. It is called again after retries and process restarts.
+type JobRunnerFactory func(ctx context.Context, job domain.Job, onEvent func(Event)) (ArchiveJobRunner, error)
+
+// Dispatcher leases durable jobs, runs the archiving pipeline, renews leases
+// and persists retry or terminal outcomes.
+type Dispatcher struct {
+	Store         ports.JobStore
+	RunnerFactory JobRunnerFactory
+	Notifier      ports.Notifier
+	Recovery      ports.BotCheckRecovery
+	// Owner uniquely identifies this dispatcher process. It must remain
+	// stable for a run and differ after a restart.
+	Owner string
+
+	LeaseTTL       time.Duration
+	HeartbeatEvery time.Duration
+	PollInterval   time.Duration
+	BackoffBase    time.Duration
+	BackoffMax     time.Duration
+	MaxAttempts    int
+
+	// Now, Wait and Jitter are replaceable for deterministic tests.
+	Now    func() time.Time
+	Wait   func(context.Context, time.Duration) error
+	Jitter func(time.Duration) time.Duration
+
+	siteMu     sync.Mutex
+	sitePaused map[string]time.Time
+}
+
+// Run dispatches jobs until ctx is cancelled. A cancelled serve process
+// returns nil after the active job has been released or completed.
+func (d *Dispatcher) Run(ctx context.Context) error {
+	for {
+		handled, err := d.DispatchNext(ctx)
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if handled {
+			continue
+		}
+		if err := d.wait(ctx, d.pollInterval()); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil
+			}
+			return fmt.Errorf("dispatcher wait: %w", err)
+		}
+	}
+}
+
+// DispatchNext leases and runs at most one job. handled is false only when
+// there was no runnable job.
+func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, nil
+	}
+	if err := d.validate(); err != nil {
+		return false, err
+	}
+	job, ok, err := d.Store.Lease(ctx, d.Owner, d.leaseTTL())
+	if err != nil {
+		return false, fmt.Errorf("lease job: %w", err)
+	}
+	if !ok {
+		return false, nil
+	}
+	if until, paused := d.pausedUntil(job.URL); paused && until.After(d.now()) {
+		job.ErrorKind = "bot_check"
+		job.ErrorMessage = "site requests are paused"
+		if err := d.Store.Fail(ctx, job, until); err != nil {
+			return true, fmt.Errorf("defer paused job: %w", err)
+		}
+		return true, nil
+	}
+	return true, d.process(ctx, job)
+}
+
+func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	heartbeatDone := d.startHeartbeat(runCtx, cancel, job)
+	var (
+		eventMu     sync.Mutex
+		progressErr error
+	)
+	onEvent := func(event Event) {
+		eventMu.Lock()
+		defer eventMu.Unlock()
+		if err := d.recordProgress(runCtx, &job, event); err != nil {
+			progressErr = errors.Join(progressErr, err)
+			cancel()
+		}
+	}
+
+	runner, factoryErr := d.RunnerFactory(runCtx, job, onEvent)
+	var report Report
+	var runErr error
+	if factoryErr == nil && runner == nil {
+		factoryErr = errors.New("dispatcher runner factory returned nil")
+	}
+	if factoryErr == nil {
+		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, jobOptions(job.Options))
+	}
+	cancel()
+	heartbeatErr := <-heartbeatDone
+	eventMu.Lock()
+	err := errors.Join(factoryErr, runErr, progressErr)
+	eventMu.Unlock()
+
+	if errors.Is(heartbeatErr, domain.ErrJobLeaseLost) {
+		return nil
+	}
+	if heartbeatErr != nil {
+		return fmt.Errorf("renew job lease: %w", heartbeatErr)
+	}
+	if ctx.Err() != nil {
+		return d.releaseCancelled(ctx, job)
+	}
+	if errors.Is(err, domain.ErrJobLeaseLost) {
+		return nil
+	}
+	if factoryErr != nil {
+		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: factoryErr})
+	}
+	if progressErr != nil {
+		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: progressErr})
+	}
+	if runErr != nil {
+		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: runErr})
+	}
+	result, err := oneResult(job.URL, report)
+	if err != nil {
+		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: err})
+	}
+	return d.finish(ctx, job, result)
+}
+
+func (d *Dispatcher) startHeartbeat(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	job domain.Job,
+) <-chan error {
+	done := make(chan error, 1)
+	interval := d.heartbeatInterval()
+	if interval <= 0 {
+		done <- nil
+		return done
+	}
+	go func() {
+		defer close(done)
+		for {
+			if err := d.wait(ctx, interval); err != nil {
+				if errors.Is(err, context.Canceled) {
+					done <- nil
+					return
+				}
+				done <- err
+				cancel()
+				return
+			}
+			err := d.Store.Heartbeat(ctx, job.ID, job.LeaseOwner, d.leaseTTL())
+			if err != nil {
+				if ctx.Err() != nil {
+					done <- nil
+					return
+				}
+				done <- fmt.Errorf("job %s: %w", job.ID, err)
+				cancel()
+				return
+			}
+		}
+	}()
+	return done
+}
+
+func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event Event) error {
+	state, ok := progressState(event.Kind)
+	if !ok {
+		return nil
+	}
+	job.State = state
+	if event.Identifier != "" {
+		job.Identifier = event.Identifier
+	}
+	var notifyErr error
+	if d.Notifier != nil {
+		notifyErr = d.Notifier.Progress(ctx, job)
+	}
+	updateErr := d.Store.Update(ctx, *job)
+	return errors.Join(notifyErr, updateErr)
+}
+
+func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) error {
+	job.Identifier = first(result.Identifier, job.Identifier)
+	job.ItemURL = first(result.ItemURL, job.ItemURL)
+	job.ErrorKind = jobErrorKind(result.Err)
+	job.ErrorMessage = safeJobError(job, result.Err)
+
+	switch {
+	case result.Status == StatusDone:
+		job.State = domain.JobDone
+		return d.complete(ctx, &job)
+	case result.Status == StatusSkipped:
+		job.State = domain.JobSkipped
+		return d.complete(ctx, &job)
+	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrBotCheck):
+		return d.handleBotCheck(ctx, job)
+	case result.Status == StatusBlocked:
+		job.State = domain.JobBlocked
+		return d.complete(ctx, &job)
+	case result.Status == StatusFailed && result.Err == nil:
+		result.Err = errors.New("archive failed without a reason")
+		job.ErrorKind = jobErrorKind(result.Err)
+		job.ErrorMessage = safeJobError(job, result.Err)
+	}
+
+	if job.Attempts >= d.maxAttempts() {
+		job.State = domain.JobFailed
+		return d.complete(ctx, &job)
+	}
+	return d.retry(ctx, job)
+}
+
+func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
+	if job.Attempts >= d.maxAttempts() {
+		job.State = domain.JobBlocked
+		d.pauseSite(job.URL, d.retryAt(job.Attempts))
+		return d.complete(ctx, &job)
+	}
+	if job.Attempts == 1 {
+		job.Options.Fetch.SleepRequests = slowerRequestSleep(job.Options.Fetch.SleepRequests)
+	} else if d.Recovery != nil {
+		options, changed, err := d.Recovery.Prepare(ctx, job)
+		if err != nil {
+			failErr := d.Store.Fail(ctx, job, d.retryAt(job.Attempts))
+			return errors.Join(fmt.Errorf("prepare bot-check recovery: %w", err), failErr)
+		}
+		if changed {
+			job.Options = options
+		}
+	}
+	delay := d.retryAt(job.Attempts)
+	d.pauseSite(job.URL, delay)
+	return d.Store.Fail(ctx, job, delay)
+}
+
+func (d *Dispatcher) retry(ctx context.Context, job domain.Job) error {
+	return d.Store.Fail(ctx, job, d.retryAt(job.Attempts))
+}
+
+func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
+	if d.Notifier != nil {
+		if err := d.Notifier.Complete(ctx, job); err != nil {
+			retryErr := d.Store.Fail(ctx, *job, d.retryAt(job.Attempts))
+			return errors.Join(fmt.Errorf("notify job completion: %w", err), retryErr)
+		}
+	}
+	if err := d.Store.Complete(ctx, *job); err != nil {
+		return fmt.Errorf("complete job: %w", err)
+	}
+	return nil
+}
+
+func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error {
+	now := d.now()
+	job.ErrorKind = "cancelled"
+	job.ErrorMessage = context.Canceled.Error()
+	job.State = domain.JobQueued
+	releaseCtx := context.WithoutCancel(ctx)
+	if err := d.Store.Fail(releaseCtx, job, now); err != nil && !errors.Is(err, domain.ErrJobLeaseLost) {
+		return fmt.Errorf("release cancelled job: %w", err)
+	}
+	return nil
+}
+
+func (d *Dispatcher) retryAt(attempt int) time.Time {
+	return d.now().Add(d.backoff(attempt))
+}
+
+func (d *Dispatcher) backoff(attempt int) time.Duration {
+	base, maximum := d.backoffBase(), d.backoffMax()
+	delay := base
+	for i := 1; i < attempt && delay < maximum; i++ {
+		if delay > maximum/2 {
+			delay = maximum
+		} else {
+			delay *= 2
+		}
+	}
+	return delay + d.jitter(base)
+}
+
+func (d *Dispatcher) validate() error {
+	switch {
+	case d.Store == nil:
+		return errors.New("dispatcher store is nil")
+	case d.RunnerFactory == nil:
+		return errors.New("dispatcher runner factory is nil")
+	case strings.TrimSpace(d.Owner) == "":
+		return errors.New("dispatcher owner is empty")
+	default:
+		return nil
+	}
+}
+
+func (d *Dispatcher) pauseSite(raw string, until time.Time) {
+	key := siteKey(raw)
+	d.siteMu.Lock()
+	defer d.siteMu.Unlock()
+	if d.sitePaused == nil {
+		d.sitePaused = make(map[string]time.Time)
+	}
+	if current := d.sitePaused[key]; until.After(current) {
+		d.sitePaused[key] = until
+	}
+}
+
+func (d *Dispatcher) pausedUntil(raw string) (time.Time, bool) {
+	d.siteMu.Lock()
+	defer d.siteMu.Unlock()
+	until, ok := d.sitePaused[siteKey(raw)]
+	return until, ok
+}
+
+func (d *Dispatcher) now() time.Time {
+	if d.Now != nil {
+		return d.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (d *Dispatcher) wait(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+	if d.Wait != nil {
+		return d.Wait(ctx, delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (d *Dispatcher) jitter(maximum time.Duration) time.Duration {
+	if maximum <= 0 {
+		return 0
+	}
+	value := time.Duration(rand.Int64N(int64(maximum))) // #nosec G404 -- retry jitter is not cryptographic
+	if d.Jitter != nil {
+		value = d.Jitter(maximum)
+	}
+	return min(max(value, 0), maximum)
+}
+
+func (d *Dispatcher) leaseTTL() time.Duration {
+	return positiveOr(d.LeaseTTL, defaultLeaseTTL)
+}
+
+func (d *Dispatcher) heartbeatInterval() time.Duration {
+	return positiveOr(d.HeartbeatEvery, defaultHeartbeatEvery)
+}
+
+func (d *Dispatcher) pollInterval() time.Duration {
+	return positiveOr(d.PollInterval, defaultPollInterval)
+}
+
+func (d *Dispatcher) backoffBase() time.Duration {
+	return positiveOr(d.BackoffBase, defaultBackoffBase)
+}
+
+func (d *Dispatcher) backoffMax() time.Duration {
+	return positiveOr(d.BackoffMax, defaultBackoffMax)
+}
+
+func (d *Dispatcher) maxAttempts() int {
+	if d.MaxAttempts > 0 {
+		return d.MaxAttempts
+	}
+	return defaultMaxAttempts
+}
+
+func positiveOr(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+func jobOptions(snapshot domain.JobOptions) Options {
+	return Options{
+		Collection:         snapshot.Collection,
+		Fetch:              snapshot.Fetch,
+		DryRun:             snapshot.DryRun,
+		Meta:               snapshot.Meta,
+		FillIncomplete:     snapshot.FillIncomplete,
+		IncludeMembersOnly: snapshot.IncludeMembersOnly,
+	}
+}
+
+func oneResult(jobURL string, report Report) (Result, error) {
+	switch len(report.Results) {
+	case 0:
+		return Result{}, fmt.Errorf("job %s returned no video result", jobURL)
+	case 1:
+		return report.Results[0], nil
+	default:
+		return Result{}, fmt.Errorf("job %s expanded to %d videos", jobURL, len(report.Results))
+	}
+}
+
+func progressState(kind EventKind) (domain.JobState, bool) {
+	switch kind {
+	case EventChecking:
+		return domain.JobLeased, true
+	case EventDownloading:
+		return domain.JobDownloading, true
+	case EventUploading:
+		return domain.JobUploading, true
+	case EventVerifying:
+		return domain.JobVerifying, true
+	default:
+		return "", false
+	}
+}
+
+func slowerRequestSleep(current time.Duration) time.Duration {
+	if current <= 0 {
+		return 2 * time.Second
+	}
+	if current >= maxRequestSleepOnRetry/2 {
+		return maxRequestSleepOnRetry
+	}
+	return current * 2
+}
+
+func siteKey(raw string) string {
+	u, err := url.Parse(raw)
+	if err == nil && u.Hostname() != "" {
+		return strings.ToLower(u.Hostname())
+	}
+	return raw
+}
+
+func jobErrorKind(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, domain.ErrAlreadyArchived):
+		return "already_archived"
+	case errors.Is(err, domain.ErrBotCheck):
+		return "bot_check"
+	case errors.Is(err, domain.ErrAgeRestricted):
+		return "age_restricted"
+	case errors.Is(err, domain.ErrMembersOnly):
+		return "members_only"
+	case errors.Is(err, domain.ErrUnavailable):
+		return "unavailable"
+	case errors.Is(err, domain.ErrNeedsSpace):
+		return "needs_space"
+	case errors.Is(err, domain.ErrDataCap):
+		return "data_cap"
+	case errors.Is(err, domain.ErrIncompleteDownload):
+		return "incomplete_download"
+	case errors.Is(err, domain.ErrIncompleteItem):
+		return "incomplete_item"
+	case errors.Is(err, domain.ErrInvalidInfo):
+		return "invalid_info"
+	case errors.Is(err, domain.ErrUnsupportedURL):
+		return "unsupported_url"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	default:
+		return "unknown"
+	}
+}
+
+func safeJobError(job domain.Job, err error) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	for _, secret := range jobSecrets(job.Options.Fetch) {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "****")
+		}
+	}
+	message = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r == '\r' || (r < 0x20) || (r >= 0x7f && r <= 0x9f) {
+			return ' '
+		}
+		return r
+	}, message)
+	message = strings.Join(strings.Fields(message), " ")
+	const limit = 2000
+	runes := []rune(message)
+	if len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return message
+}
+
+func jobSecrets(fetch domain.FetchOptions) []string {
+	secrets := []string{fetch.Proxy, fetch.CookiesFile}
+	u, err := url.Parse(fetch.Proxy)
+	if err != nil || u.User == nil {
+		return secrets
+	}
+	userinfo := u.User.String()
+	secrets = append(secrets, userinfo, u.User.Username())
+	if password, ok := u.User.Password(); ok {
+		secrets = append(secrets, password)
+	}
+	return secrets
+}
+
+func first(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
+}

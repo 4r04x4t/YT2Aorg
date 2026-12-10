@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -135,6 +136,29 @@ func TestNoConfigWithoutProxy(t *testing.T) {
 	}
 	if slices.Contains(f.calls()[0], "--config-locations") {
 		t.Errorf("args = %q, want no --config-locations", f.calls()[0])
+	}
+}
+
+func TestPerJobSleepRequestsOverridesGlobalRate(t *testing.T) {
+	r, f := newFake(t, fakeConfig{Default: fakeResponse{Stdout: tinyInfo}},
+		Options{ExtraArgs: []string{"--sleep-requests", "1"}})
+	_, err := r.Probe(context.Background(), videoURL, domain.FetchOptions{SleepRequests: 2500 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	args := f.calls()[0]
+	const want = "--sleep-requests"
+	first, last := -1, -1
+	for i, arg := range args {
+		if arg == want {
+			if first == -1 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first == -1 || last == first || args[last+1] != "2.5" {
+		t.Fatalf("per-job sleep did not override global args: %q", args)
 	}
 }
 

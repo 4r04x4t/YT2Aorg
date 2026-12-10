@@ -1,0 +1,935 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+type dispatchRunnerFunc func(context.Context, []string, Options) (Report, error)
+
+func (f dispatchRunnerFunc) ArchiveMany(ctx context.Context, urls []string, opts Options) (Report, error) {
+	return f(ctx, urls, opts)
+}
+
+type recordingJobStore struct {
+	ports.JobStore
+
+	mu         sync.Mutex
+	updates    []domain.JobState
+	heartbeats int
+	heartbeat  error
+}
+
+func (s *recordingJobStore) Update(ctx context.Context, job domain.Job) error {
+	s.mu.Lock()
+	s.updates = append(s.updates, job.State)
+	s.mu.Unlock()
+	return s.JobStore.Update(ctx, job)
+}
+
+func (s *recordingJobStore) Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error {
+	s.mu.Lock()
+	s.heartbeats++
+	err := s.heartbeat
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.JobStore.Heartbeat(ctx, id, owner, ttl)
+}
+
+func (s *recordingJobStore) counts() ([]domain.JobState, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.JobState(nil), s.updates...), s.heartbeats
+}
+
+type recordingNotifier struct {
+	mu       sync.Mutex
+	progress []domain.JobState
+	terminal []domain.JobState
+	err      error
+}
+
+func (n *recordingNotifier) Progress(_ context.Context, job *domain.Job) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.progress = append(n.progress, job.State)
+	return n.err
+}
+
+func (n *recordingNotifier) Complete(_ context.Context, job *domain.Job) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.terminal = append(n.terminal, job.State)
+	return n.err
+}
+
+func (n *recordingNotifier) counts() ([]domain.JobState, []domain.JobState) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]domain.JobState(nil), n.progress...), append([]domain.JobState(nil), n.terminal...)
+}
+
+type recoveryResult struct {
+	options domain.JobOptions
+	changed bool
+}
+
+type fakeRecovery struct {
+	result recoveryResult
+	err    error
+	calls  int
+}
+
+func (r *fakeRecovery) Prepare(_ context.Context, _ domain.Job) (domain.JobOptions, bool, error) {
+	r.calls++
+	return r.result.options, r.result.changed, r.err
+}
+
+func TestDispatcherRunsOneJobAndRenewsLease(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	recording := &recordingJobStore{JobStore: store}
+	queued := mustDispatchEnqueue(t, store, domain.Job{
+		URL: "https://example.test/video/1",
+		Options: domain.JobOptions{
+			Collection: "preservation",
+		},
+		UserID: 7,
+		ChatID: 9,
+	})
+	notifier := &recordingNotifier{}
+	d := Dispatcher{
+		Store:          recording,
+		Owner:          "worker-1",
+		LeaseTTL:       200 * time.Millisecond,
+		HeartbeatEvery: 10 * time.Millisecond,
+		MaxAttempts:    3,
+		BackoffBase:    time.Minute,
+		BackoffMax:     10 * time.Minute,
+		Notifier:       notifier,
+		Now:            func() time.Time { return now },
+		Jitter:         func(time.Duration) time.Duration { return 0 },
+		RunnerFactory: func(_ context.Context, job domain.Job, onEvent func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(_ context.Context, urls []string, opts Options) (Report, error) {
+				if len(urls) != 1 || urls[0] != queued.URL {
+					t.Fatalf("URLs = %v, want %q", urls, queued.URL)
+				}
+				if opts.Collection != "preservation" || job.UserID != 7 {
+					t.Fatalf("job snapshot changed: options %+v job %+v", opts, job)
+				}
+				for _, event := range []EventKind{EventChecking, EventDownloading, EventUploading, EventVerifying} {
+					onEvent(Event{Kind: event, URL: queued.URL, Identifier: "example-1", Title: "A title"})
+				}
+				time.Sleep(35 * time.Millisecond)
+				return Report{Results: []Result{{
+					URL:        queued.URL,
+					Identifier: "example-1",
+					Title:      "A title",
+					Status:     StatusDone,
+					ItemURL:    "https://archive.org/details/example-1",
+				}}}, nil
+			}), nil
+		},
+	}
+
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	updates, heartbeats := recording.counts()
+	requireJobResult(t, stored, domain.JobDone, 1, "example-1")
+	wantUpdates := []domain.JobState{
+		domain.JobLeased, domain.JobDownloading, domain.JobUploading, domain.JobVerifying,
+	}
+	requireJobStates(t, updates, wantUpdates)
+	if heartbeats == 0 {
+		t.Fatal("lease was not heartbeated")
+	}
+	progress, terminal := notifier.counts()
+	requireJobStates(t, progress, wantUpdates)
+	requireJobStates(t, terminal, []domain.JobState{domain.JobDone})
+}
+
+func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job := mustDispatchEnqueue(t, store, domain.Job{
+		URL: "https://www.youtube.com/watch?v=abc123",
+		Options: domain.JobOptions{Fetch: domain.FetchOptions{
+			SleepRequests: time.Second,
+		}},
+	})
+	recovery := &fakeRecovery{result: recoveryResult{
+		changed: true,
+		options: domain.JobOptions{Fetch: domain.FetchOptions{
+			Proxy:         "socks5://203.0.113.20:1080",
+			SleepRequests: 2 * time.Second,
+		}},
+	}}
+	notifier := &recordingNotifier{}
+	runs := 0
+	d := Dispatcher{
+		Store:       store,
+		Owner:       "worker",
+		LeaseTTL:    time.Minute,
+		MaxAttempts: 3,
+		BackoffBase: time.Minute,
+		BackoffMax:  10 * time.Minute,
+		Recovery:    recovery,
+		Notifier:    notifier,
+		Now:         func() time.Time { return now },
+		Jitter:      func(time.Duration) time.Duration { return time.Second },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(_ context.Context, _ []string, opts Options) (Report, error) {
+				runs++
+				if runs == 3 && opts.Fetch.Proxy == "" {
+					t.Fatal("third bot-check retry did not use the recovery proxy")
+				}
+				return Report{Results: []Result{{
+					URL: job.URL, Status: StatusBlocked, Err: domain.ErrBotCheck,
+				}}}, nil
+			}), nil
+		},
+	}
+
+	dispatch := func() domain.Job {
+		t.Helper()
+		handled, err := d.DispatchNext(t.Context())
+		if err != nil || !handled {
+			t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+		}
+		stored, err := store.Get(t.Context(), job.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		return stored
+	}
+
+	first := dispatch()
+	requireRetryAt(t, first, now.Add(time.Minute+time.Second))
+	if first.Options.Fetch.SleepRequests != 2*time.Second {
+		t.Fatalf("first retry request sleep = %s, want 2s", first.Options.Fetch.SleepRequests)
+	}
+	if recovery.calls != 0 {
+		t.Fatalf("recovery called on backoff step: %d", recovery.calls)
+	}
+
+	now = first.NotBefore
+	second := dispatch()
+	wantSecond := now.Add(2*time.Minute + time.Second)
+	requireRetryAt(t, second, wantSecond)
+	if recovery.calls != 1 || second.Options.Fetch.Proxy == "" {
+		t.Fatalf("recovery calls=%d proxy=%q", recovery.calls, second.Options.Fetch.Proxy)
+	}
+
+	now = second.NotBefore
+	third := dispatch()
+	if third.State != domain.JobBlocked || third.ErrorKind != "bot_check" {
+		t.Fatalf("third attempt = state %q kind %q", third.State, third.ErrorKind)
+	}
+	_, terminal := notifier.counts()
+	requireJobStates(t, terminal, []domain.JobState{domain.JobBlocked})
+}
+
+func TestDispatcherMapsTerminalResultsAndRetriesFailures(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		result     Result
+		runErr     error
+		wantState  domain.JobState
+		wantKind   string
+		maxAttempt int
+	}{
+		{
+			name:      "already archived",
+			result:    Result{Status: StatusSkipped, Err: domain.ErrAlreadyArchived},
+			wantState: domain.JobSkipped,
+			wantKind:  "already_archived",
+		},
+		{
+			name:      "age restricted",
+			result:    Result{Status: StatusBlocked, Err: domain.ErrAgeRestricted},
+			wantState: domain.JobBlocked,
+			wantKind:  "age_restricted",
+		},
+		{
+			name:      "data cap",
+			result:    Result{Status: StatusBlocked, Err: domain.ErrDataCap},
+			wantState: domain.JobBlocked,
+			wantKind:  "data_cap",
+		},
+		{
+			name:      "retryable failure",
+			result:    Result{Status: StatusFailed, Err: errors.New("temporary network failure")},
+			wantState: domain.JobQueued,
+			wantKind:  "unknown",
+		},
+		{
+			name:       "terminal failure",
+			result:     Result{Status: StatusFailed, Err: errors.New("still failing")},
+			wantState:  domain.JobFailed,
+			wantKind:   "unknown",
+			maxAttempt: 1,
+		},
+		{
+			name:       "runner failure",
+			runErr:     errors.New("runner unavailable"),
+			wantState:  domain.JobFailed,
+			wantKind:   "unknown",
+			maxAttempt: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/" + tt.name})
+			maxAttempts := 3
+			if tt.maxAttempt > 0 {
+				maxAttempts = tt.maxAttempt
+			}
+			d := Dispatcher{
+				Store:       store,
+				Owner:       "worker",
+				LeaseTTL:    time.Minute,
+				MaxAttempts: maxAttempts,
+				BackoffBase: time.Minute,
+				Now:         func() time.Time { return now },
+				Jitter:      func(time.Duration) time.Duration { return 0 },
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+						rep := Report{}
+						if tt.result.Status != "" {
+							tt.result.URL = queued.URL
+							rep.Results = []Result{tt.result}
+						}
+						return rep, tt.runErr
+					}), nil
+				},
+			}
+			handled, err := d.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+			}
+			stored, err := store.Get(t.Context(), queued.ID)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if stored.State != tt.wantState || stored.ErrorKind != tt.wantKind {
+				t.Fatalf("stored = state %q kind %q, want %q %q",
+					stored.State, stored.ErrorKind, tt.wantState, tt.wantKind)
+			}
+		})
+	}
+}
+
+func TestDispatcherRunStopsAndReportsWaitErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("cancel while idle", func(t *testing.T) {
+		store := openDispatchStore(t, time.Now)
+		ctx, cancel := context.WithCancel(t.Context())
+		d := Dispatcher{
+			Store: store,
+			Owner: "worker",
+			RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+				t.Fatal("runner called while queue is empty")
+				return nil, nil
+			},
+			Wait: func(context.Context, time.Duration) error {
+				cancel()
+				return nil
+			},
+		}
+		if err := d.Run(ctx); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+	})
+
+	t.Run("wait failure", func(t *testing.T) {
+		store := openDispatchStore(t, time.Now)
+		clockErr := errors.New("clock stopped")
+		d := Dispatcher{
+			Store: store,
+			Owner: "worker",
+			RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+					return Report{}, nil
+				}), nil
+			},
+			Wait: func(context.Context, time.Duration) error { return clockErr },
+		}
+		if err := d.Run(t.Context()); !errors.Is(err, clockErr) {
+			t.Fatalf("run = %v, want clock error", err)
+		}
+	})
+}
+
+func TestDispatcherValidatesDependencies(t *testing.T) {
+	t.Parallel()
+
+	store := openDispatchStore(t, time.Now)
+	validFactory := func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+		return nil, errors.New("not used")
+	}
+	tests := []struct {
+		name string
+		make func() *Dispatcher
+	}{
+		{name: "store", make: func() *Dispatcher {
+			return &Dispatcher{Owner: "worker", RunnerFactory: validFactory}
+		}},
+		{name: "factory", make: func() *Dispatcher {
+			return &Dispatcher{Store: store, Owner: "worker"}
+		}},
+		{name: "owner", make: func() *Dispatcher {
+			return &Dispatcher{Store: store, RunnerFactory: validFactory}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.make().DispatchNext(t.Context()); err == nil {
+				t.Fatal("invalid dispatcher succeeded")
+			}
+		})
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	empty := Dispatcher{}
+	if handled, err := empty.DispatchNext(cancelled); handled || err != nil {
+		t.Fatalf("cancelled dispatch = handled %t err %v", handled, err)
+	}
+}
+
+func TestDispatcherPausesOtherJobsForBlockedSite(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	first := mustDispatchEnqueue(t, store, domain.Job{URL: "https://www.youtube.com/watch?v=one"})
+	now = now.Add(time.Second)
+	second := mustDispatchEnqueue(t, store, domain.Job{URL: "https://www.youtube.com/watch?v=two"})
+	runs := 0
+	d := Dispatcher{
+		Store:       store,
+		Owner:       "worker",
+		LeaseTTL:    time.Minute,
+		MaxAttempts: 3,
+		BackoffBase: time.Minute,
+		Now:         func() time.Time { return now },
+		Jitter:      func(time.Duration) time.Duration { return 0 },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				runs++
+				return Report{Results: []Result{{
+					URL: first.URL, Status: StatusBlocked, Err: domain.ErrBotCheck,
+				}}}, nil
+			}), nil
+		},
+	}
+	if handled, err := d.DispatchNext(t.Context()); !handled || err != nil {
+		t.Fatalf("first dispatch: handled=%t err=%v", handled, err)
+	}
+	if handled, err := d.DispatchNext(t.Context()); !handled || err != nil {
+		t.Fatalf("second dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), second.ID)
+	if err != nil {
+		t.Fatalf("get second: %v", err)
+	}
+	if stored.State != domain.JobQueued || !stored.NotBefore.Equal(now.Add(time.Minute)) {
+		t.Fatalf("second job = state %q at %s", stored.State, stored.NotBefore)
+	}
+	if runs != 1 {
+		t.Fatalf("runner calls = %d, want 1 while site is paused", runs)
+	}
+}
+
+func TestDispatcherHandlesHeartbeatFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		heartbeatErr error
+		wantErr      bool
+	}{
+		{name: "lease lost", heartbeatErr: domain.ErrJobLeaseLost},
+		{name: "store failure", heartbeatErr: errors.New("database unavailable"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			recording := &recordingJobStore{JobStore: store, heartbeat: tt.heartbeatErr}
+			mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/video"})
+			d := Dispatcher{
+				Store:          recording,
+				Owner:          "worker",
+				LeaseTTL:       time.Minute,
+				HeartbeatEvery: time.Millisecond,
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return dispatchRunnerFunc(func(ctx context.Context, _ []string, _ Options) (Report, error) {
+						<-ctx.Done()
+						return Report{}, ctx.Err()
+					}), nil
+				},
+			}
+			handled, err := d.DispatchNext(t.Context())
+			if !handled {
+				t.Fatal("no job handled")
+			}
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("dispatch error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestDispatcherReleasesCancelledJob(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/video"})
+	ctx, cancel := context.WithCancel(t.Context())
+	d := Dispatcher{
+		Store:       store,
+		Owner:       "worker",
+		LeaseTTL:    time.Minute,
+		MaxAttempts: 3,
+		Now:         func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				cancel()
+				return Report{}, context.Canceled
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(ctx)
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if stored.State != domain.JobQueued || stored.ErrorKind != "cancelled" ||
+		!stored.NotBefore.Equal(now) {
+		t.Fatalf("released job = %+v", stored)
+	}
+}
+
+func TestDispatcherRetriesNotifierAndRecoveryErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("progress notifier", func(t *testing.T) {
+		store := openDispatchStore(t, time.Now)
+		queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/progress"})
+		d := Dispatcher{
+			Store:       store,
+			Owner:       "worker",
+			LeaseTTL:    time.Minute,
+			Notifier:    &recordingNotifier{err: errors.New("telegram unavailable")},
+			MaxAttempts: 3,
+			RunnerFactory: func(_ context.Context, _ domain.Job, onEvent func(Event)) (ArchiveJobRunner, error) {
+				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+					onEvent(Event{Kind: EventDownloading})
+					return Report{Results: []Result{{
+						URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/example",
+					}}}, nil
+				}), nil
+			},
+		}
+		handled, err := d.DispatchNext(t.Context())
+		if !handled || err != nil {
+			t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+		}
+		stored, err := store.Get(t.Context(), queued.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if stored.State != domain.JobQueued {
+			t.Fatalf("state = %q, want queued", stored.State)
+		}
+	})
+
+	t.Run("terminal notifier", func(t *testing.T) {
+		store := openDispatchStore(t, time.Now)
+		queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/complete"})
+		notifyErr := errors.New("telegram unavailable")
+		d := Dispatcher{
+			Store:       store,
+			Owner:       "worker",
+			LeaseTTL:    time.Minute,
+			Notifier:    &recordingNotifier{err: notifyErr},
+			MaxAttempts: 3,
+			RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+					return Report{Results: []Result{{
+						URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/example",
+					}}}, nil
+				}), nil
+			},
+		}
+		handled, err := d.DispatchNext(t.Context())
+		if !handled || !errors.Is(err, notifyErr) {
+			t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+		}
+		stored, err := store.Get(t.Context(), queued.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if stored.State != domain.JobQueued {
+			t.Fatalf("state = %q, want queued", stored.State)
+		}
+	})
+
+	t.Run("recovery adapter", func(t *testing.T) {
+		now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+		store := openDispatchStore(t, func() time.Time { return now })
+		queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/recovery"})
+		recoveryErr := errors.New("session store unavailable")
+		d := Dispatcher{
+			Store:       store,
+			Owner:       "worker",
+			LeaseTTL:    time.Minute,
+			BackoffBase: time.Minute,
+			MaxAttempts: 4,
+			Recovery:    &fakeRecovery{err: recoveryErr},
+			Now:         func() time.Time { return now },
+			Jitter:      func(time.Duration) time.Duration { return 0 },
+			RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+					return Report{Results: []Result{{
+						URL: queued.URL, Status: StatusBlocked, Err: domain.ErrBotCheck,
+					}}}, nil
+				}), nil
+			},
+		}
+		if _, err := d.DispatchNext(t.Context()); err != nil {
+			t.Fatalf("first dispatch: %v", err)
+		}
+		first, err := store.Get(t.Context(), queued.ID)
+		if err != nil {
+			t.Fatalf("get first: %v", err)
+		}
+		now = first.NotBefore
+		handled, err := d.DispatchNext(t.Context())
+		if !handled || !errors.Is(err, recoveryErr) {
+			t.Fatalf("second dispatch: handled=%t err=%v", handled, err)
+		}
+		second, err := store.Get(t.Context(), queued.ID)
+		if err != nil {
+			t.Fatalf("get second: %v", err)
+		}
+		if second.State != domain.JobQueued {
+			t.Fatalf("state = %q, want queued", second.State)
+		}
+	})
+}
+
+func TestDispatcherRejectsMultipleVideosAndMissingResults(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		report Report
+	}{
+		{name: "missing"},
+		{name: "multiple", report: Report{Results: []Result{{URL: "one"}, {URL: "two"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/list"})
+			d := Dispatcher{
+				Store:       store,
+				Owner:       "worker",
+				LeaseTTL:    time.Minute,
+				MaxAttempts: 1,
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+						return tt.report, nil
+					}), nil
+				},
+			}
+			if _, err := d.DispatchNext(t.Context()); err != nil {
+				t.Fatalf("dispatch: %v", err)
+			}
+			stored, err := store.Get(t.Context(), queued.ID)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if stored.State != domain.JobFailed || stored.ErrorKind != "unknown" {
+				t.Fatalf("stored = %+v", stored)
+			}
+		})
+	}
+}
+
+func TestDispatcherBackoffAndSleep(t *testing.T) {
+	t.Parallel()
+
+	d := Dispatcher{
+		BackoffBase: time.Second,
+		BackoffMax:  4 * time.Second,
+		Jitter:      func(maximum time.Duration) time.Duration { return maximum },
+	}
+	if got := d.backoff(10); got != 5*time.Second {
+		t.Fatalf("backoff = %s, want 5s", got)
+	}
+	d.Jitter = func(time.Duration) time.Duration { return -time.Second }
+	if got := d.backoff(1); got != time.Second {
+		t.Fatalf("negative jitter changed backoff: %s", got)
+	}
+	tests := []struct {
+		in   time.Duration
+		want time.Duration
+	}{
+		{0, 2 * time.Second},
+		{time.Second, 2 * time.Second},
+		{time.Minute, time.Minute},
+	}
+	for _, tt := range tests {
+		if got := slowerRequestSleep(tt.in); got != tt.want {
+			t.Errorf("slowerRequestSleep(%s) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestDispatcherClassifiesErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{nil, ""},
+		{domain.ErrAlreadyArchived, "already_archived"},
+		{domain.ErrBotCheck, "bot_check"},
+		{domain.ErrAgeRestricted, "age_restricted"},
+		{domain.ErrMembersOnly, "members_only"},
+		{domain.ErrUnavailable, "unavailable"},
+		{domain.ErrNeedsSpace, "needs_space"},
+		{domain.ErrDataCap, "data_cap"},
+		{domain.ErrIncompleteDownload, "incomplete_download"},
+		{domain.ErrIncompleteItem, "incomplete_item"},
+		{domain.ErrInvalidInfo, "invalid_info"},
+		{domain.ErrUnsupportedURL, "unsupported_url"},
+		{context.Canceled, "cancelled"},
+		{errors.New("other"), "unknown"},
+	}
+	for _, tt := range tests {
+		if got := jobErrorKind(tt.err); got != tt.want {
+			t.Errorf("jobErrorKind(%v) = %q, want %q", tt.err, got, tt.want)
+		}
+	}
+}
+
+func TestDispatcherRedactsJobErrors(t *testing.T) {
+	t.Parallel()
+
+	job := domain.Job{Options: domain.JobOptions{Fetch: domain.FetchOptions{
+		Proxy:       "socks5://alice:secret@203.0.113.20:1080",
+		CookiesFile: "/home/alice/cookies.txt",
+	}}}
+	got := safeJobError(job, errors.New(
+		"failed secret at /home/alice/cookies.txt\r\nand alice:secret"))
+	for _, secret := range []string{"secret", "/home/alice/cookies.txt"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("error leaked %q: %q", secret, got)
+		}
+	}
+	if strings.ContainsAny(got, "\r\n\t") {
+		t.Errorf("error kept controls: %q", got)
+	}
+	long := safeJobError(domain.Job{}, errors.New(strings.Repeat("x", 3000)))
+	if len([]rune(long)) > 2001 {
+		t.Errorf("error was not capped: %d runes", len([]rune(long)))
+	}
+}
+
+func TestDispatcherDefaultsAndResultHelpers(t *testing.T) {
+	t.Parallel()
+
+	d := Dispatcher{}
+	if d.now().IsZero() || d.leaseTTL() != defaultLeaseTTL ||
+		d.heartbeatInterval() != defaultHeartbeatEvery ||
+		d.pollInterval() != defaultPollInterval || d.maxAttempts() != defaultMaxAttempts {
+		t.Fatalf("unexpected defaults: lease=%s heartbeat=%s poll=%s attempts=%d",
+			d.leaseTTL(), d.heartbeatInterval(), d.pollInterval(), d.maxAttempts())
+	}
+	if siteKey("not a URL") != "not a URL" {
+		t.Fatal("invalid URL changed")
+	}
+	if _, ok := progressState(EventDone); ok {
+		t.Fatal("done event mapped to an active state")
+	}
+	if _, err := oneResult("url", Report{}); err == nil {
+		t.Fatal("empty report accepted")
+	}
+	if _, err := oneResult("url", Report{Results: []Result{{}, {}}}); err == nil {
+		t.Fatal("multiple results accepted")
+	}
+}
+
+func TestDispatcherRecoversEveryActiveStateWithoutDuplicateUpload(t *testing.T) {
+	t.Parallel()
+
+	stages := []struct {
+		name   string
+		event  EventKind
+		remote bool
+	}{
+		{name: "leased"},
+		{name: "checking", event: EventChecking},
+		{name: "downloading", event: EventDownloading},
+		{name: "uploading", event: EventUploading, remote: true},
+		{name: "verifying", event: EventVerifying, remote: true},
+	}
+	for _, stage := range stages {
+		t.Run(stage.name, func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			path := filepath.Join(t.TempDir(), "jobs.sqlite")
+			store, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+			if err != nil {
+				t.Fatalf("open first store: %v", err)
+			}
+			queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/" + stage.name})
+			uploads := 0
+			first := Dispatcher{
+				Store:       store,
+				Owner:       "first-owner",
+				LeaseTTL:    time.Minute,
+				MaxAttempts: 3,
+				BackoffBase: time.Second,
+				Now:         func() time.Time { return now },
+				Jitter:      func(time.Duration) time.Duration { return 0 },
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return dispatchRunnerFunc(func(_ context.Context, _ []string, _ Options) (Report, error) {
+						if stage.remote {
+							uploads++
+						}
+						return Report{}, errors.New("process killed")
+					}), nil
+				},
+			}
+			if stage.event != "" {
+				first.RunnerFactory = func(_ context.Context, _ domain.Job, onEvent func(Event)) (ArchiveJobRunner, error) {
+					return dispatchRunnerFunc(func(_ context.Context, _ []string, _ Options) (Report, error) {
+						onEvent(Event{Kind: stage.event, URL: queued.URL})
+						if stage.remote {
+							uploads++
+						}
+						return Report{}, errors.New("process killed")
+					}), nil
+				}
+			}
+			handled, err := first.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("first dispatch: handled=%t err=%v", handled, err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatalf("close first store: %v", err)
+			}
+
+			now = now.Add(2 * time.Second)
+			reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+			if err != nil {
+				t.Fatalf("reopen store: %v", err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			second := Dispatcher{
+				Store:       reopened,
+				Owner:       "second-owner",
+				LeaseTTL:    time.Minute,
+				MaxAttempts: 3,
+				Now:         func() time.Time { return now },
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return dispatchRunnerFunc(func(_ context.Context, _ []string, _ Options) (Report, error) {
+						if stage.remote {
+							return Report{Results: []Result{{
+								URL: queued.URL, Status: StatusSkipped, Err: domain.ErrAlreadyArchived,
+							}}}, nil
+						}
+						uploads++
+						return Report{Results: []Result{{
+							URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/example",
+						}}}, nil
+					}), nil
+				},
+			}
+			handled, err = second.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("second dispatch: handled=%t err=%v", handled, err)
+			}
+			if uploads != 1 {
+				t.Fatalf("uploads = %d, want 1 after restart from %s", uploads, stage.name)
+			}
+		})
+	}
+}
+
+func openDispatchStore(t *testing.T, now func() time.Time) *sqlstore.Store {
+	t.Helper()
+	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithNow(now))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func mustDispatchEnqueue(t *testing.T, store ports.JobStore, job domain.Job) domain.Job {
+	t.Helper()
+	stored, err := store.Enqueue(t.Context(), job)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	return stored
+}
+
+func requireJobResult(t *testing.T, job domain.Job, state domain.JobState, attempts int, identifier string) {
+	t.Helper()
+	if job.State != state || job.Attempts != attempts {
+		t.Fatalf("stored job = state %q attempt %d, want %q %d", job.State, job.Attempts, state, attempts)
+	}
+	if job.Identifier != identifier || job.ItemURL == "" {
+		t.Fatalf("result fields = %+v", job)
+	}
+}
+
+func requireJobStates(t *testing.T, got, want []domain.JobState) {
+	t.Helper()
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("states = %v, want %v", got, want)
+	}
+}
+
+func requireRetryAt(t *testing.T, job domain.Job, want time.Time) {
+	t.Helper()
+	if job.State != domain.JobQueued || !job.NotBefore.Equal(want) {
+		t.Fatalf("retry = state %q at %s, want queued at %s", job.State, job.NotBefore, want)
+	}
+}

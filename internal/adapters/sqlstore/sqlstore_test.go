@@ -562,6 +562,11 @@ func TestOpenRejectsBadTargetsAndClock(t *testing.T) {
 	if _, err := Open(t.Context(), pathIsDirectory); err == nil {
 		t.Fatal("directory as database accepted")
 	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Open(cancelled, filepath.Join(t.TempDir(), "cancelled.sqlite")); err == nil {
+		t.Fatal("cancelled database connection accepted")
+	}
 }
 
 func TestOpenRejectsNewerSchema(t *testing.T) {
