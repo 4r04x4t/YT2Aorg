@@ -146,6 +146,12 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 	if err != nil {
 		return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
 	}
+	if resp.Request != nil && resp.Request.Method != http.MethodPut {
+		// A 301/302/303 turns the PUT into a GET whose 200 would look like
+		// success although nothing was stored.
+		_ = resp.Body.Close()
+		return fmt.Errorf("upload %s/%s: unexpected redirect to %s %s", identifier, lf.Name, resp.Request.Method, resp.Request.URL.Redacted())
+	}
 	if resp.StatusCode/100 == 2 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return resp.Body.Close()

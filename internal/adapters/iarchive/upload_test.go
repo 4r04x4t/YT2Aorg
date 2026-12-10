@@ -221,6 +221,21 @@ func TestUploadValidation(t *testing.T) {
 	}
 }
 
+func TestUploadRejectsRedirectToGET(t *testing.T) {
+	item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4")
+	fake := newFakeIA(t)
+	fake.putHook = func(w http.ResponseWriter, _ *http.Request, _ int) bool {
+		w.Header().Set("Location", "/metadata/elsewhere")
+		w.WriteHeader(http.StatusFound)
+		return true
+	}
+	c, _ := newTestClient(t, fake)
+	err := c.Upload(context.Background(), item)
+	if err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Fatalf("err = %v, want redirect error", err)
+	}
+}
+
 func TestUploadCancelled(t *testing.T) {
 	item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4")
 	c, _ := newTestClient(t, newFakeIA(t))
