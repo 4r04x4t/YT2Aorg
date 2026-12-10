@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -89,37 +90,67 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	if !status.Ready {
 		return errors.New("server is not ready; run `yt2aorg setup`")
 	}
-	workers := max(cfg.Threads.Downloads, 1)
-	store, err := w.openJobs(ctx, cfg, paths)
-	if err != nil {
-		return err
-	}
-
-	defer func() { err = errors.Join(err, store.Close()) }()
-
 	logger.Info(
 		"server ready",
 		"version", w.info.Version,
 		"database", status.Database,
-		"workers", workers,
+		"workers", max(cfg.Threads.Downloads, 1),
 	)
-	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, logger)
+	components, closer, err := w.buildServer(ctx, cfg, paths, logger)
 	if err != nil {
+		if closer != nil {
+			err = errors.Join(err, closer.Close())
+		}
 		return err
 	}
-	components := workers
-	if telegramTransport != nil {
-		components++
+	defer func() {
+		if closer != nil {
+			err = errors.Join(err, closer.Close())
+		}
+	}()
+	return runServerComponents(ctx, components)
+}
+
+func (w *wiring) buildServer(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	logger *slog.Logger,
+) ([]ServerComponent, io.Closer, error) {
+	if w.sys.BuildServer != nil {
+		return w.sys.BuildServer(ctx, cfg, paths, logger)
 	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return w.buildDefaultServer(ctx, cfg, paths, logger)
+}
+
+func (w *wiring) buildDefaultServer(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	logger *slog.Logger,
+) (components []ServerComponent, closer io.Closer, err error) {
+	store, err := w.openJobs(ctx, cfg, paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	closer = store
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, store.Close())
+			closer = nil
+		}
+	}()
+	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	workers := max(cfg.Threads.Downloads, 1)
 	cooldown := &app.SiteCooldown{}
-	results := make(chan error, components)
 	owners := make([]string, workers)
 	for index := range workers {
 		owner, err := dispatcherOwner(index)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		owners[index] = owner
 	}
@@ -142,17 +173,27 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 				CookiesFile: cfg.Cookies,
 			},
 		}
-		go func() { results <- dispatcher.Run(runCtx) }()
+		components = append(components, dispatcher.Run)
 	}
 	if telegramTransport != nil {
-		go func() {
-			results <- telegramTransport.Run(runCtx, telegramBot, telegramadapter.RunOptions{
+		components = append(components, func(ctx context.Context) error {
+			return telegramTransport.Run(ctx, telegramBot, telegramadapter.RunOptions{
 				PublicURL: cfg.Telegram.PublicURL,
 				Listen:    cfg.Telegram.WebhookListen,
 			})
-		}()
+		})
 	}
+	return components, closer, nil
+}
 
+func runServerComponents(ctx context.Context, components []ServerComponent) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan error, len(components))
+	for _, component := range components {
+		component := component
+		go func() { results <- component(runCtx) }()
+	}
 	var runErr error
 	for range components {
 		workerErr := <-results

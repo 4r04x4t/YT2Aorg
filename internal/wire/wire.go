@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,7 +42,12 @@ type System struct {
 	TelegramOptions []telegram.Option
 	// LogOutput receives structured server logs (stderr in OS).
 	LogOutput io.Writer
+	// BuildServer replaces the production server assembly in lifecycle tests.
+	BuildServer func(context.Context, config.Config, config.Paths, *slog.Logger) ([]ServerComponent, io.Closer, error)
 }
+
+// ServerComponent runs until context cancellation or a fatal runtime failure.
+type ServerComponent func(context.Context) error
 
 // OS returns the real operating system.
 func OS() System {

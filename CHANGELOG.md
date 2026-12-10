@@ -98,9 +98,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bidi controls, zero-width characters, mentions, URLs or commands.
 - The Telegram use case now lives in the focused `internal/core/bot` package, split into command,
   callback, update, state, notification and formatting concerns, with 96.5% package coverage.
+- Server assembly is injectable for lifecycle testing; 1- and 3-worker runs, bot on/off, shutdown,
+  component failure and cleanup are covered, bringing wiring coverage to 90.1%.
 
-<!-- Development handoff: F4 moved TelegramBot from core/app to core/bot, split production files
-under 252 lines, moved tests and updated wire. Next pending M1 review fix: F5 raise wire coverage
-with fake server component lifecycle tests to at least 90%. -->
+<!-- Development handoff: F5 added System.BuildServer, lifecycle runner extraction and fake 1/3
+worker + bot tests, plus readiness/credential branches. Next pending M1 review fix: F6 add M1
+architecture decision records for job state/lease and durable store schema, then M2-only bot/observer
+ADRs when those branches resume. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
