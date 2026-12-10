@@ -63,38 +63,44 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 	if err := o.validate(); err != nil {
 		return ObserverReport{}, err
 	}
-	channels, err := o.Channels.ListChannels(ctx, domain.ChannelFilter{
-		AutoOnly:      true,
-		ExcludePaused: true,
-	}, domain.ChannelPage{Limit: 200})
-	if err != nil {
-		return ObserverReport{}, fmt.Errorf("list observed channels: %w", err)
-	}
 	now := o.now()
 	var (
 		report  ObserverReport
 		scanErr error
 	)
-	for _, channel := range channels {
-		if channel.NextCheck.After(now) {
-			continue
-		}
-		quiet, until, err := channelCheckTime(channel, now)
+	for offset := 0; ; {
+		channels, err := o.Channels.ListChannels(ctx, domain.ChannelFilter{
+			AutoOnly:      true,
+			ExcludePaused: true,
+		}, domain.ChannelPage{Limit: 200, Offset: offset})
 		if err != nil {
-			scanErr = errors.Join(scanErr, fmt.Errorf("channel %s: %w", channel.ID, err))
-			continue
+			return report, fmt.Errorf("list observed channels: %w", err)
 		}
-		if quiet {
-			channel.NextCheck = until
-			scanErr = errors.Join(scanErr, o.Channels.UpsertChannel(ctx, channel))
-			continue
+		for _, channel := range channels {
+			if channel.NextCheck.After(now) {
+				continue
+			}
+			quiet, until, err := channelCheckTime(channel, now)
+			if err != nil {
+				scanErr = errors.Join(scanErr, fmt.Errorf("channel %s: %w", channel.ID, err))
+				continue
+			}
+			if quiet {
+				channel.NextCheck = until
+				scanErr = errors.Join(scanErr, o.Channels.UpsertChannel(ctx, channel))
+				continue
+			}
+			channelReport, err := o.scanChannel(ctx, channel, now)
+			report.Checked++
+			report.Queued += channelReport.Queued
+			report.Skipped += channelReport.Skipped
+			report.Changes += channelReport.Changes
+			scanErr = errors.Join(scanErr, err)
 		}
-		channelReport, err := o.scanChannel(ctx, channel, now)
-		report.Checked++
-		report.Queued += channelReport.Queued
-		report.Skipped += channelReport.Skipped
-		report.Changes += channelReport.Changes
-		scanErr = errors.Join(scanErr, err)
+		if len(channels) < 200 {
+			break
+		}
+		offset += len(channels)
 	}
 	return report, scanErr
 }

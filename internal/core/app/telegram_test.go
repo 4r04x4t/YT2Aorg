@@ -344,6 +344,159 @@ func TestTelegramBotUsesHungarianAndHidesSecrets(t *testing.T) {
 	}
 }
 
+func TestTelegramBotChannelCommands(t *testing.T) {
+	t.Parallel()
+
+	bot, client, store := newTestTelegramBot(t)
+	id := "UC0000000000000000000001"
+	url := "https://www.youtube.com/channel/" + id
+	commands := []string{
+		"/channels add " + url + " preservation auto=true delay=1h",
+		"/channels list",
+		"/channels set " + id + " collection=science auto=false",
+		"/channels list",
+		"/channels pause " + id,
+		"/channels resume " + id,
+	}
+	for _, command := range commands {
+		if err := bot.Handle(t.Context(), telegramUserUpdate(command)); err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+	}
+	channel, err := store.GetChannel(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if channel.Collection != "science" || channel.Auto || channel.Paused {
+		t.Fatalf("channel = %+v", channel)
+	}
+	sent, _, _ := client.snapshot()
+	joined := strings.Join(messageTexts(sent), "\n")
+	for _, want := range []string{id, "Watching", "science"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("channel messages %q lack %q", joined, want)
+		}
+	}
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/channels remove "+id)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetChannel(t.Context(), id); !errors.Is(err, domain.ErrChannelNotFound) {
+		t.Fatalf("removed channel = %v", err)
+	}
+}
+
+func TestTelegramChannelOptionParsing(t *testing.T) {
+	t.Parallel()
+
+	options, auto, err := parseTelegramChannelOptions([]string{
+		"sections=videos,streams",
+		"interval=30m",
+		"cron=0 * * * *",
+		"quiet=22:00-06:00",
+		"delay=2h",
+		"max-videos=7",
+		"max-bytes=1000000",
+		"backfill=true",
+		"chat=messages",
+		"auto=false",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auto || len(options.Sections) != 2 || options.Interval != 30*time.Minute ||
+		options.Cron != "0 * * * *" || options.QuietStart != "22:00" ||
+		options.Delay != 2*time.Hour || options.DailyVideos != 7 ||
+		options.DailyBytes != 1_000_000 || !options.Backfill ||
+		options.Chat != domain.ChatMessages {
+		t.Fatalf("options = %+v auto=%t", options, auto)
+	}
+}
+
+func TestTelegramChannelOptionApplication(t *testing.T) {
+	t.Parallel()
+
+	channel := domain.Channel{Options: domain.ChannelOptions{}}
+	err := applyTelegramChannelValues(&channel, []string{
+		"collection=science",
+		"auto=false",
+		"paused=true",
+		"sections=shorts",
+		"interval=1h",
+		"cron=*/30 * * * *",
+		"quiet=01:00-02:00",
+		"delay=3h",
+		"max-videos=9",
+		"max-bytes=2000000",
+		"backfill=true",
+		"chat=messages+avatars",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if channel.Collection != "science" || channel.Auto || !channel.Paused ||
+		channel.Options.Cron == "" || channel.Options.Interval != 0 ||
+		channel.Options.DailyBytes != 2_000_000 ||
+		channel.Options.Chat != domain.ChatMessagesAndAvatars {
+		t.Fatalf("channel = %+v", channel)
+	}
+}
+
+func TestTelegramChannelOptionErrors(t *testing.T) {
+	t.Parallel()
+
+	invalid := [][]string{
+		{"broken"}, {"unknown=value"}, {"interval=later"}, {"max-videos=many"},
+		{"max-bytes=many"}, {"backfill=maybe"}, {"auto=maybe"}, {"quiet=bad"},
+	}
+	for _, values := range invalid {
+		if _, _, err := parseTelegramChannelOptions(values); err == nil {
+			t.Errorf("invalid options %v accepted", values)
+		}
+	}
+}
+
+func TestTelegramChannelErrorsAndOwnership(t *testing.T) {
+	t.Parallel()
+
+	bot, client, store := newTestTelegramBot(t)
+	channel, err := bot.channels.Add(t.Context(), ChannelAdd{
+		URL:        "https://example.test/source",
+		Collection: "preservation",
+		Auto:       true,
+		UserID:     1,
+		ChatID:     100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userTwo := ports.TelegramUpdate{UserID: 2, ChatID: 101, LanguageCode: "hu"}
+	for _, command := range []string{
+		"/channels pause " + channel.ID,
+		"/channels remove missing",
+		"/channels set missing collection=x",
+		"/channels add",
+		"/channels wat",
+	} {
+		update := userTwo
+		update.Text = command
+		if err := bot.Handle(t.Context(), update); err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+	}
+	sent, _, _ := client.snapshot()
+	if len(sent) < 5 {
+		t.Fatalf("channel error replies = %+v", sent)
+	}
+	if _, err := store.GetChannel(t.Context(), channel.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	bot.channels = nil
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/channels list")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTelegramBotValidatesOptions(t *testing.T) {
 	t.Parallel()
 
@@ -667,6 +820,7 @@ func TestTelegramBotHelpers(t *testing.T) {
 
 func newTestTelegramBot(t *testing.T) (*TelegramBot, *fakeTelegramClient, interface {
 	ports.JobStore
+	ports.ChannelStore
 }) {
 	t.Helper()
 	store := openDispatchStore(t, time.Now)
@@ -696,6 +850,7 @@ func newTestTelegramBot(t *testing.T) (*TelegramBot, *fakeTelegramClient, interf
 		Store:    store,
 		Resolver: resolver,
 		Client:   client,
+		Channels: &ChannelManager{Channels: store, Resolver: resolver},
 		Users: []TelegramUser{
 			{ID: 1, Role: TelegramRoleAdmin, Language: "en"},
 			{ID: 2, Role: TelegramRoleUser, Language: "hu"},

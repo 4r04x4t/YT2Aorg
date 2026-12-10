@@ -216,7 +216,7 @@ func TestDepsAndPaths(t *testing.T) {
 	sys, home := testSystem(t)
 	d := Deps(sys, buildinfo.Info{Version: "test"})
 	if d.Paths == nil || d.NewRunner == nil || d.Checker == nil || d.Setup == nil || d.Prompt == nil ||
-		d.NewJobs == nil || d.Serve == nil {
+		d.NewJobs == nil || d.NewChannels == nil || d.Serve == nil {
 		t.Fatalf("deps not complete: %+v", d)
 	}
 	p, err := d.Paths()
@@ -225,6 +225,31 @@ func TestDepsAndPaths(t *testing.T) {
 	}
 	if OS().Getenv == nil {
 		t.Error("OS() incomplete")
+	}
+}
+
+func TestNewChannelServiceDoesNotNeedYtDlpForExistingChannels(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := w.newChannelService(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	direct := "https://www.youtube.com/channel/UC0000000000000000000001"
+	channel, err := service.Add(t.Context(), app.ChannelAdd{
+		URL: direct, Collection: "preservation", Auto: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	channels, err := service.List(t.Context(), domain.ChannelFilter{}, domain.ChannelPage{})
+	if err != nil || len(channels) != 1 || channels[0].ID != channel.ID {
+		t.Fatalf("channels = %+v %v", channels, err)
 	}
 }
 
@@ -394,7 +419,8 @@ func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	service, transport, err := w.telegram(t.Context(), cfg, paths, store)
+	service, transport, err := w.telegram(
+		t.Context(), cfg, paths, store, &sharedArchiver{w: w, cfg: cfg, paths: paths})
 	if err != nil {
 		t.Fatalf("telegram wiring: %v", err)
 	}
@@ -422,7 +448,8 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, _, err := w.telegram(t.Context(), cfg, paths, store); err == nil {
+	if _, _, err := w.telegram(
+		t.Context(), cfg, paths, store, &sharedArchiver{w: w, cfg: cfg, paths: paths}); err == nil {
 		t.Fatal("configured Telegram bot started without a token")
 	}
 }

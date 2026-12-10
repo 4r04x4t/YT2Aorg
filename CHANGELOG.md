@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A persistent channel registry and observer core with conditional YouTube Atom feeds, section
   backfill, interval/cron and quiet-hour schedules, publication delay, daily limits, archive dedupe
   and restart-safe availability-change observations.
+- `yt2aorg channels add|list|pause|resume|remove|set` and `/channels` manage watched sources, and
+  `yt2aorg serve` runs the observer on the same shared archiver and SQLite registry.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.

@@ -9,18 +9,25 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/rss"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths config.Paths) (cli.JobService, error) {
 	return w.openJobs(ctx, cfg, paths)
+}
+
+func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths}
+	return shared.runner
 }
 
 func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
@@ -49,12 +56,13 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 
-	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store)
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths}
+	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, shared)
 	if err != nil {
 		return err
 	}
 	workers := max(cfg.Threads.Downloads, 1)
-	components := workers
+	components := workers + 1
 	if telegramTransport != nil {
 		components++
 	}
@@ -74,7 +82,7 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 		dispatcher := &app.Dispatcher{
 			Store:          store,
 			Owner:          owner,
-			RunnerFactory:  w.jobRunner(cfg, paths),
+			RunnerFactory:  shared.runner,
 			Notifier:       telegramBot,
 			Cooldown:       cooldown,
 			LeaseTTL:       cfg.Server.Lease.Std(),
@@ -84,6 +92,24 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 			BackoffMax:     cfg.Server.BackoffMax.Std(),
 			MaxAttempts:    cfg.Server.MaxAttempts,
 		}
+		observer := &app.Observer{
+			Channels: store,
+			Jobs:     store,
+			Feed:     rss.New("https://www.youtube.com"),
+			Resolver: shared,
+			Archive:  shared,
+			Fetch: domain.FetchOptions{
+				CookiesFile:   cfg.Cookies,
+				Proxy:         cfg.Proxy,
+				Streams:       domain.StreamMode(cfg.Streams),
+				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+			},
+			Now: w.sys.Now,
+			OnErr: func(err error) {
+				_, _ = fmt.Fprintln(os.Stderr, "yt2aorg observer:", err)
+			},
+		}
+		go func() { results <- observer.Run(runCtx, 30*time.Second) }()
 		go func() { results <- dispatcher.Run(runCtx) }()
 	}
 	if telegramTransport != nil {
@@ -106,25 +132,12 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	return runErr
 }
 
-func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
-	var (
-		once   sync.Once
-		runner app.ArchiveJobRunner
-		runErr error
-	)
-	return func(ctx context.Context, _ domain.Job, _ func(app.Event)) (app.ArchiveJobRunner, error) {
-		once.Do(func() {
-			runner, runErr = w.newRunner(ctx, cfg, paths, true, nil)
-		})
-		return runner, runErr
-	}
-}
-
 func (w *wiring) telegram(
-	ctx context.Context,
+	_ context.Context,
 	cfg config.Config,
 	paths config.Paths,
 	store *sqlstore.Store,
+	resolver ports.Resolver,
 ) (*app.TelegramBot, *telegramadapter.Transport, error) {
 	if len(cfg.Telegram.Users) == 0 {
 		return nil, nil, nil
@@ -142,10 +155,6 @@ func (w *wiring) telegram(
 	if err != nil {
 		return nil, nil, err
 	}
-	resolver, err := w.newYtDlp(ctx, cfg, paths)
-	if err != nil {
-		return nil, nil, err
-	}
 	users := make([]app.TelegramUser, len(cfg.Telegram.Users))
 	for i, user := range cfg.Telegram.Users {
 		users[i] = app.TelegramUser{ID: user.ID, Role: user.Role, Language: user.Language}
@@ -155,6 +164,17 @@ func (w *wiring) telegram(
 		Resolver: resolver,
 		Client:   transport.Client(),
 		Users:    users,
+		Channels: &app.ChannelManager{
+			Channels: store,
+			Resolver: resolver,
+			Fetch: domain.FetchOptions{
+				CookiesFile:   cfg.Cookies,
+				Proxy:         cfg.Proxy,
+				Streams:       domain.StreamMode(cfg.Streams),
+				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+			},
+			Now: w.sys.Now,
+		},
 		DefaultOptions: domain.JobOptions{
 			Collection: cfg.Collection,
 			Fetch: domain.FetchOptions{

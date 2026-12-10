@@ -56,13 +56,14 @@ func OS() System {
 func Deps(sys System, info buildinfo.Info) cli.Deps {
 	w := &wiring{sys: sys, info: info}
 	return cli.Deps{
-		Paths:     w.paths,
-		NewRunner: w.newRunner,
-		Checker:   w,
-		Setup:     w,
-		Prompt:    terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
-		NewJobs:   w.newJobService,
-		Serve:     w.serve,
+		Paths:       w.paths,
+		NewRunner:   w.newRunner,
+		Checker:     w,
+		Setup:       w,
+		Prompt:      terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+		NewJobs:     w.newJobService,
+		NewChannels: w.newChannelService,
+		Serve:       w.serve,
 	}
 }
 
