@@ -55,8 +55,13 @@ func (m *Manager) checksum(ctx context.Context, base, sumsFile, asset string) (s
 
 // parseChecksums finds asset in a sha256sum-style file ("<hex>  <name>" or
 // "<hex> *<name>" per line). A line with only a hash matches any asset, as
-// in single-file .sha256sum files.
+// in single-file .sha256sum files. It also reads PowerShell Get-FileHash
+// list output ("Algorithm : SHA256", "Hash : <HEX>", "Path : <file>"),
+// which is what Deno's Windows releases ship as their .sha256sum files.
 func parseChecksums(file []byte, asset string) (string, error) {
+	if fields, ok := getFileHashFields(file); ok {
+		return parseGetFileHash(fields, asset)
+	}
 	for line := range strings.Lines(string(file)) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 || (len(fields) >= 2 && strings.TrimPrefix(fields[1], "*") != asset) {
@@ -69,6 +74,44 @@ func parseChecksums(file []byte, asset string) (string, error) {
 		return h, nil
 	}
 	return "", fmt.Errorf("tools: %w: no SHA-256 listed for %s", ErrChecksum, asset)
+}
+
+// getFileHashFields reads "Key : Value" lines of Get-FileHash list output.
+// It reports false when the file has no "Hash" field, so that sha256sum
+// files are parsed as such.
+func getFileHashFields(file []byte) (map[string]string, bool) {
+	fields := map[string]string{}
+	for line := range strings.Lines(string(file)) {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if _, seen := fields[key]; !seen {
+			fields[key] = strings.TrimSpace(value)
+		}
+	}
+	_, ok := fields["Hash"]
+	return fields, ok
+}
+
+// parseGetFileHash returns the SHA-256 of Get-FileHash output for asset. The
+// algorithm must be SHA256 and, when a Path is listed, its base name must be
+// asset; Path uses Windows or Unix separators.
+func parseGetFileHash(fields map[string]string, asset string) (string, error) {
+	if alg, ok := fields["Algorithm"]; ok && !strings.EqualFold(alg, "SHA256") {
+		return "", fmt.Errorf("tools: %w: %s lists a %s hash, want SHA256", ErrChecksum, asset, alg)
+	}
+	if p, ok := fields["Path"]; ok {
+		if base := p[strings.LastIndexAny(p, `\/`)+1:]; base != asset {
+			return "", fmt.Errorf("tools: %w: no SHA-256 listed for %s (file lists %s)", ErrChecksum, asset, base)
+		}
+	}
+	h := strings.ToLower(fields["Hash"])
+	if b, err := hex.DecodeString(h); err != nil || len(b) != sha256.Size {
+		return "", fmt.Errorf("tools: %w: malformed SHA-256 for %s", ErrChecksum, asset)
+	}
+	return h, nil
 }
 
 // download streams asset into a temporary file in the bin directory, bounded

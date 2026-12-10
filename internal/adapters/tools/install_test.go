@@ -443,10 +443,23 @@ func makeZip(t *testing.T, entries ...zipEntry) []byte {
 	return b.Bytes()
 }
 
-// serveDeno serves a Deno zip and its .sha256sum file in the real format.
+// getFileHashSum renders a checksum file the way Deno's Windows releases
+// ship it: PowerShell Get-FileHash list output with CRLF line endings and an
+// uppercase hash, laid out like deno-x86_64-pc-windows-msvc.zip.sha256sum.
+func getFileHashSum(hash, name string) []byte {
+	return fmt.Appendf(nil, "\r\nAlgorithm : SHA256\r\nHash      : %s\r\nPath      : C:\\a\\deno\\deno\\target\\release\\%s\r\n\r\n",
+		strings.ToUpper(hash), name)
+}
+
+// serveDeno serves a Deno zip and its .sha256sum file in the real format:
+// sha256sum output on Linux and macOS, Get-FileHash output on Windows.
 func serveDeno(f *fakeRelease, name string, zipBody []byte) {
 	f.serve("/deno/"+name, zipBody)
-	f.serve("/deno/"+name+".sha256sum", fmt.Appendf(nil, "%s  %s\n", sum(zipBody), name))
+	sumFile := fmt.Appendf(nil, "%s  %s\n", sum(zipBody), name)
+	if strings.Contains(name, "windows") {
+		sumFile = getFileHashSum(sum(zipBody), name)
+	}
+	f.serve("/deno/"+name+".sha256sum", sumFile)
 }
 
 func TestInstallDeno(t *testing.T) {
@@ -461,6 +474,7 @@ func TestInstallDeno(t *testing.T) {
 		{name: "linux amd64", goos: "linux", goarch: "amd64", zipName: "deno-x86_64-unknown-linux-gnu.zip", entry: "deno", wantFile: "deno"},
 		{name: "macOS arm64", goos: "darwin", goarch: "arm64", zipName: "deno-aarch64-apple-darwin.zip", entry: "deno", wantFile: "deno"},
 		{name: "windows amd64", goos: "windows", goarch: "amd64", zipName: "deno-x86_64-pc-windows-msvc.zip", entry: "deno.exe", wantFile: "deno.exe"},
+		{name: "windows arm64", goos: "windows", goarch: "arm64", zipName: "deno-aarch64-pc-windows-msvc.zip", entry: "deno.exe", wantFile: "deno.exe"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -624,6 +638,12 @@ func TestParseChecksums(t *testing.T) {
 		{name: "missing", file: h + "  other\n", asset: "a", wantErr: true},
 		{name: "short hash", file: "abcd  a\n", asset: "a", wantErr: true},
 		{name: "empty", file: "", asset: "a", wantErr: true},
+		{name: "get-filehash", file: string(getFileHashSum(h, "deno-x86_64-pc-windows-msvc.zip")), asset: "deno-x86_64-pc-windows-msvc.zip", want: h},
+		{name: "get-filehash slash path", file: "Algorithm : SHA256\nHash : " + strings.ToUpper(h) + "\nPath : /tmp/a.zip\n", asset: "a.zip", want: h},
+		{name: "get-filehash without path", file: "Algorithm : SHA256\r\nHash      : " + h + "\r\n", asset: "a.zip", want: h},
+		{name: "get-filehash other asset", file: string(getFileHashSum(h, "deno-aarch64-pc-windows-msvc.zip")), asset: "deno-x86_64-pc-windows-msvc.zip", wantErr: true},
+		{name: "get-filehash other algorithm", file: "Algorithm : SHA1\r\nHash : " + h + "\r\nPath : C:\\a.zip\r\n", asset: "a.zip", wantErr: true},
+		{name: "get-filehash short hash", file: "Algorithm : SHA256\r\nHash : ABCD\r\nPath : C:\\a.zip\r\n", asset: "a.zip", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
