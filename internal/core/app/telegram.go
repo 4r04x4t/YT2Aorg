@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
@@ -29,7 +30,8 @@ const (
 	defaultTelegramEditInterval = time.Second
 	maxTelegramDocumentBytes    = 1 << 20
 	maxTelegramLinks            = 50
-	maxTelegramText             = 8_000
+	maxTelegramTextRunes        = 200
+	maxTelegramMessageUTF16     = 4_096
 )
 
 // TelegramUser is one configured Telegram identity.
@@ -199,15 +201,13 @@ func (b *TelegramBot) handleLinks(
 			if errors.Is(err, domain.ErrBotCheck) {
 				key = "bot.preview_blocked"
 			}
-			_, sendErr := b.client.Send(ctx, update.ChatID, ports.TelegramMessage{
-				Text: b.t(lang, key, map[string]string{"url": botText(raw)}),
-			})
-			if sendErr != nil {
+			if sendErr := b.sendText(ctx, update.ChatID,
+				b.t(lang, key, map[string]string{"url": botText(raw)})); sendErr != nil {
 				return sendErr
 			}
 			continue
 		}
-		message := b.previewMessage(lang, preview)
+		message := telegramBoundedMessage(b.previewMessage(lang, preview))
 		messageID, err := b.client.Send(ctx, update.ChatID, message)
 		if err != nil {
 			return err
@@ -491,7 +491,7 @@ func (b *TelegramBot) commandCheck(ctx context.Context, chatID int64, lang strin
 	if err != nil {
 		return err
 	}
-	return b.sendText(ctx, chatID, botText(text))
+	return b.sendText(ctx, chatID, text)
 }
 
 func (b *TelegramBot) commandUsers(ctx context.Context, user TelegramUser, chatID int64, lang string) error {
@@ -564,7 +564,7 @@ func (b *TelegramBot) callbackArchive(
 	}
 	b.deletePreview(token)
 	text := b.t(lang, "bot.queued", map[string]string{"count": strconv.Itoa(queued)})
-	return b.client.Edit(ctx, update.ChatID, update.CallbackMessageID,
+	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID,
 		ports.TelegramMessage{Text: text})
 }
 
@@ -579,7 +579,7 @@ func (b *TelegramBot) callbackQuality(
 	if !ok {
 		return nil
 	}
-	return b.client.Edit(ctx, update.ChatID, update.CallbackMessageID, ports.TelegramMessage{
+	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID, ports.TelegramMessage{
 		Text: b.t(lang, "bot.quality"),
 		Buttons: [][]ports.TelegramButton{{
 			{Text: b.t(lang, "bot.quality_mux"), CallbackData: "streams:mux:" + preview.Token},
@@ -607,7 +607,7 @@ func (b *TelegramBot) callbackStreams(
 	}
 	b.mu.Unlock()
 	preview.Options.Fetch.Streams = mode
-	return b.client.Edit(ctx, update.ChatID, update.CallbackMessageID, b.previewMessage(lang, preview))
+	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID, b.previewMessage(lang, preview))
 }
 
 func (b *TelegramBot) callbackCollection(
@@ -639,7 +639,7 @@ func (b *TelegramBot) callbackCancel(
 		return nil
 	}
 	b.deletePreview(preview.Token)
-	return b.client.Edit(ctx, update.ChatID, update.CallbackMessageID,
+	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID,
 		ports.TelegramMessage{Text: b.t(lang, "bot.cancelled")})
 }
 
@@ -667,7 +667,7 @@ func (b *TelegramBot) handleCollectionReply(
 	delete(b.awaiting, telegramUserChat(user.ID, update.ChatID))
 	b.mu.Unlock()
 	preview.Options.Collection = collection
-	return b.client.Edit(ctx, update.ChatID, preview.MessageID, b.previewMessage(lang, preview))
+	return b.editMessage(ctx, update.ChatID, preview.MessageID, b.previewMessage(lang, preview))
 }
 
 // Progress implements ports.Notifier and sends or throttles one editable
@@ -709,6 +709,7 @@ func (b *TelegramBot) Complete(ctx context.Context, job *domain.Job) error {
 }
 
 func (b *TelegramBot) sendOrEdit(ctx context.Context, job *domain.Job, message ports.TelegramMessage) error {
+	message = telegramBoundedMessage(message)
 	if job.MessageID == 0 {
 		id, err := b.client.Send(ctx, job.ChatID, message)
 		if err != nil {
@@ -819,8 +820,20 @@ func (b *TelegramBot) jobAccessError(ctx context.Context, chatID int64, lang str
 }
 
 func (b *TelegramBot) sendText(ctx context.Context, chatID int64, text string) error {
-	_, err := b.client.Send(ctx, chatID, ports.TelegramMessage{Text: botText(text)})
-	return err
+	for _, page := range telegramTextPages(text) {
+		if _, err := b.client.Send(ctx, chatID, ports.TelegramMessage{Text: page}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *TelegramBot) editMessage(
+	ctx context.Context,
+	chatID, messageID int64,
+	message ports.TelegramMessage,
+) error {
+	return b.client.Edit(ctx, chatID, messageID, telegramBoundedMessage(message))
 }
 
 func (b *TelegramBot) t(lang, key string, args ...map[string]string) string {
@@ -952,10 +965,64 @@ func botText(value string) string {
 	}, value)
 	value = strings.Join(strings.Fields(value), " ")
 	runes := []rune(value)
-	if len(runes) > maxTelegramText {
-		return string(runes[:maxTelegramText])
+	if len(runes) > maxTelegramTextRunes {
+		return string(runes[:maxTelegramTextRunes])
 	}
 	return value
+}
+
+func telegramBoundedMessage(message ports.TelegramMessage) ports.TelegramMessage {
+	text := telegramMessageText(message.Text)
+	var bounded strings.Builder
+	units := 0
+	for _, r := range text {
+		length := utf16.RuneLen(r)
+		if units+length > maxTelegramMessageUTF16 {
+			break
+		}
+		bounded.WriteRune(r)
+		units += length
+	}
+	message.Text = bounded.String()
+	return message
+}
+
+func telegramTextPages(value string) []string {
+	value = telegramMessageText(value)
+	if value == "" {
+		return []string{""}
+	}
+	pages := make([]string, 0, 1+telegramUTF16Units(value)/maxTelegramMessageUTF16)
+	var page strings.Builder
+	units := 0
+	for _, r := range value {
+		length := utf16.RuneLen(r)
+		if units+length > maxTelegramMessageUTF16 && page.Len() > 0 {
+			pages = append(pages, page.String())
+			page.Reset()
+			units = 0
+		}
+		page.WriteRune(r)
+		units += length
+	}
+	return append(pages, page.String())
+}
+
+func telegramMessageText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || !unicode.IsControl(r) && (r < 0x80 || r > 0x9f) {
+			return r
+		}
+		return -1
+	}, value)
+}
+
+func telegramUTF16Units(value string) int {
+	units := 0
+	for _, r := range value {
+		units += utf16.RuneLen(r)
+	}
+	return units
 }
 
 func humanBytes(size int64) string {

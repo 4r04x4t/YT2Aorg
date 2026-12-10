@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -539,6 +540,67 @@ func TestTelegramBotReportsInvalidJobTransitions(t *testing.T) {
 			t.Fatalf("transition replies %q lack %q", combined, want)
 		}
 	}
+}
+
+func TestTelegramBotBoundsAndPaginatesMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("external fields and UTF-16 pages", func(t *testing.T) {
+		bot, client, _ := newTestTelegramBot(t)
+		field := strings.Repeat("😀", 300)
+		if units := testTelegramUTF16Units(botText(field)); units > 400 {
+			t.Fatalf("external field uses %d UTF-16 units", units)
+		}
+		text := strings.Repeat("😀", 2_049) + "\nsecond line"
+		if err := bot.sendText(t.Context(), 100, text); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if len(sent) < 2 {
+			t.Fatalf("long message was not paginated: %d page(s)", len(sent))
+		}
+		combined := strings.Builder{}
+		for _, outgoing := range sent {
+			if units := testTelegramUTF16Units(outgoing.message.Text); units > 4_096 {
+				t.Fatalf("page uses %d UTF-16 units: %q", units, outgoing.message.Text)
+			}
+			combined.WriteString(outgoing.message.Text)
+		}
+		if combined.String() != text {
+			t.Fatalf("paginated text = %q, want exact input", combined.String())
+		}
+	})
+
+	t.Run("queue list", func(t *testing.T) {
+		bot, client, store := newTestTelegramBot(t)
+		for i := range 20 {
+			mustDispatchEnqueue(t, store, domain.Job{
+				ID:     fmt.Sprintf("job-%02d", i),
+				URL:    "https://example.test/" + fmt.Sprintf("%02d-", i) + strings.Repeat("x", 700),
+				UserID: 1, ChatID: 100,
+			})
+		}
+		if err := bot.Handle(t.Context(), telegramUserUpdate("/queue")); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if len(sent) < 2 {
+			t.Fatalf("queue list was not paginated: %d page(s)", len(sent))
+		}
+		for _, outgoing := range sent {
+			if units := testTelegramUTF16Units(outgoing.message.Text); units > 4_096 {
+				t.Fatalf("queue page uses %d UTF-16 units", units)
+			}
+		}
+	})
+}
+
+func testTelegramUTF16Units(value string) int {
+	units := 0
+	for _, r := range value {
+		units += utf16.RuneLen(r)
+	}
+	return units
 }
 
 func TestTelegramBotCallbackEdgeCases(t *testing.T) {

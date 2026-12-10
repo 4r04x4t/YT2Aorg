@@ -77,10 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   states receive specific replies.
 - Server logging is structured and configurable as text or JSON; job state records include the job
   ID, site and identifier without message text, tokens, proxy credentials or cookie paths.
+- Telegram output now caps interpolated fields, paginates long lists at Telegram's 4,096-unit
+  UTF-16 message limit and preserves intended line breaks.
 
-<!-- Development handoff: F3 changed internal/config/config.go and config_test.go,
-internal/core/app/dispatcher.go and dispatcher_test.go, internal/wire/{server,wire,logging}.go and
-wire_test.go, docs/config.md, and CHANGELOG.md. Next pending M1 review fix: T4 Telegram message
-length limits. -->
+<!-- Development handoff: T4 changed internal/core/app/telegram.go and telegram_test.go plus
+CHANGELOG.md. Next pending M1 review fix: T5 Telegram abuse and queue caps. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
