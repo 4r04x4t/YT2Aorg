@@ -72,5 +72,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
   outcome is already known; notification failures are best-effort and logged with the job ID.
+- One invalid Telegram update no longer stops polling or webhook dispatch; handler failures are
+  logged without update data and receive a localized generic reply, while invalid retry and cancel
+  states receive specific replies.
+
+<!-- Development handoff: T1 changed internal/adapters/telegram/transport.go and telegram_test.go,
+internal/core/app/telegram.go and telegram_test.go, and internal/core/i18n/locales/{en,hu}.json.
+Next pending review fix: T3 channel authorization and conflict ownership. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

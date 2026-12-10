@@ -160,19 +160,25 @@ func (b *TelegramBot) Handle(ctx context.Context, update ports.TelegramUpdate) e
 		return nil
 	}
 	lang := b.language(user, update.LanguageCode)
+	var err error
 	if update.CallbackData != "" {
-		return b.handleCallback(ctx, user, update, lang)
+		err = b.handleCallback(ctx, user, update, lang)
+	} else if token := b.awaitingToken(user.ID, update.ChatID); token != "" {
+		err = b.handleCollectionReply(ctx, user, update, token, lang)
+	} else if strings.HasPrefix(strings.TrimSpace(update.Text), "/") {
+		err = b.handleCommand(ctx, user, update, lang)
+	} else if update.Document != nil {
+		err = b.handleDocument(ctx, user, update, lang)
+	} else {
+		err = b.handleLinks(ctx, user, update, lang)
 	}
-	if token := b.awaitingToken(user.ID, update.ChatID); token != "" {
-		return b.handleCollectionReply(ctx, user, update, token, lang)
+	if err == nil {
+		return nil
 	}
-	if strings.HasPrefix(strings.TrimSpace(update.Text), "/") {
-		return b.handleCommand(ctx, user, update, lang)
+	if replyErr := b.sendText(ctx, update.ChatID, b.t(lang, "bot.update_error")); replyErr != nil {
+		return errors.Join(err, replyErr)
 	}
-	if update.Document != nil {
-		return b.handleDocument(ctx, user, update, lang)
-	}
-	return b.handleLinks(ctx, user, update, lang)
+	return err
 }
 
 func (b *TelegramBot) handleLinks(
@@ -395,8 +401,14 @@ func (b *TelegramBot) commandRetry(
 	if err != nil {
 		return b.jobAccessError(ctx, update.ChatID, lang, err)
 	}
+	switch job.State {
+	case domain.JobDone, domain.JobSkipped, domain.JobQueued, domain.JobLeased,
+		domain.JobDownloading, domain.JobUploading, domain.JobVerifying:
+		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_not_retryable",
+			map[string]string{"id": botText(job.ID)}))
+	}
 	if err := b.store.Retry(ctx, job.ID, b.now()); err != nil {
-		return err
+		return b.jobAccessError(ctx, update.ChatID, lang, err)
 	}
 	return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_retried", map[string]string{"id": botText(job.ID)}))
 }
@@ -415,8 +427,16 @@ func (b *TelegramBot) commandCancel(
 	if err != nil {
 		return b.jobAccessError(ctx, update.ChatID, lang, err)
 	}
+	switch job.State {
+	case domain.JobCancelled:
+		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_already_cancelled",
+			map[string]string{"id": botText(job.ID)}))
+	case domain.JobDone, domain.JobSkipped:
+		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_not_cancellable",
+			map[string]string{"id": botText(job.ID)}))
+	}
 	if err := b.store.Cancel(ctx, job.ID); err != nil {
-		return err
+		return b.jobAccessError(ctx, update.ChatID, lang, err)
 	}
 	return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_cancelled", map[string]string{"id": botText(job.ID)}))
 }

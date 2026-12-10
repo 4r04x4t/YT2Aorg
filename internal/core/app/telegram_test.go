@@ -506,9 +506,38 @@ func TestTelegramBotReportsCommandAndOwnershipErrors(t *testing.T) {
 	if err := bot.Handle(t.Context(), telegramUserUpdate("/check")); !errors.Is(err, checkErr) {
 		t.Fatalf("check error = %v", err)
 	}
+	sent, _, _ = client.snapshot()
+	if !strings.Contains(sent[len(sent)-1].message.Text, "Something went wrong") {
+		t.Fatalf("generic update error reply = %q", sent[len(sent)-1].message.Text)
+	}
 	bot.check = nil
 	if err := bot.Handle(t.Context(), telegramUserUpdate("/check")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTelegramBotReportsInvalidJobTransitions(t *testing.T) {
+	t.Parallel()
+
+	bot, client, store := newTestTelegramBot(t)
+	queued := mustDispatchEnqueue(t, store, domain.Job{
+		ID: "queued", URL: "https://example.test/queued", UserID: 1, ChatID: 100,
+	})
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/retry "+queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/cancel "+queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/cancel "+queued.ID)); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, _ := client.snapshot()
+	combined := strings.Join(messageTexts(sent), "\n")
+	for _, want := range []string{"cannot be retried", "cancelled", "already cancelled"} {
+		if !strings.Contains(strings.ToLower(combined), want) {
+			t.Fatalf("transition replies %q lack %q", combined, want)
+		}
 	}
 }
 

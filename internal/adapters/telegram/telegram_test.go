@@ -1,15 +1,18 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -445,25 +448,36 @@ func TestTransportHandlesStartupFailuresAndUpdates(t *testing.T) {
 	t.Run("handler failure", func(t *testing.T) {
 		backend := newFakeBackend()
 		transport := newTransport(backend, fakeToken)
+		var logs bytes.Buffer
+		transport.logger = slog.New(slog.NewTextHandler(&logs, nil))
+		handler := &failOnceUpdateHandler{}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() {
-			done <- transport.Run(ctx, errorUpdateHandler{}, RunOptions{})
+			done <- transport.Run(ctx, handler, RunOptions{})
 		}()
 		<-backend.pollStarted
-		transport.handleUpdate(ctx, nil, &models.Update{Message: &models.Message{
+		update := &models.Update{Message: &models.Message{
 			From: &models.User{ID: 1}, Chat: models.Chat{ID: 2}, Text: "x",
-		}})
+		}}
+		transport.handleUpdate(ctx, nil, update)
 		select {
 		case err := <-done:
-			if err == nil {
-				t.Fatal("handler failure was ignored")
-			}
-		case <-time.After(time.Second):
-			cancel()
-			t.Fatal("handler failure did not stop transport")
+			t.Fatalf("handler failure stopped transport: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		transport.handleUpdate(ctx, nil, update)
+		if calls := handler.calls.Load(); calls != 2 {
+			t.Fatalf("handler calls = %d, want 2", calls)
+		}
+		if !strings.Contains(logs.String(), "telegram update failed") ||
+			strings.Contains(logs.String(), fakeToken) {
+			t.Fatalf("unsafe or missing handler log: %s", logs.String())
 		}
 		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	})
 
 	t.Run("invalid webhook", func(t *testing.T) {
@@ -551,10 +565,15 @@ type fakeUpdateHandler struct{}
 
 func (fakeUpdateHandler) Handle(context.Context, ports.TelegramUpdate) error { return nil }
 
-type errorUpdateHandler struct{}
+type failOnceUpdateHandler struct {
+	calls atomic.Int32
+}
 
-func (errorUpdateHandler) Handle(context.Context, ports.TelegramUpdate) error {
-	return errors.New("handler failed")
+func (h *failOnceUpdateHandler) Handle(context.Context, ports.TelegramUpdate) error {
+	if h.calls.Add(1) == 1 {
+		return errors.New("handler failed with " + fakeToken)
+	}
+	return nil
 }
 
 var _ ports.TelegramClient = (*telegramClient)(nil)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,6 +32,7 @@ type RunOptions struct {
 
 type newOptions struct {
 	serverURL string
+	logger    *slog.Logger
 }
 
 // Option configures the Telegram Bot API transport.
@@ -42,16 +44,21 @@ func WithServerURL(serverURL string) Option {
 	return func(options *newOptions) { options.serverURL = serverURL }
 }
 
+// WithLogger configures structured logging for transport and update failures.
+func WithLogger(logger *slog.Logger) Option {
+	return func(options *newOptions) { options.logger = logger }
+}
+
 // Transport owns the Telegram client, long-poll/webhook runtime and webhook
 // secret verification.
 type Transport struct {
 	backend telegramBackend
 	client  ports.TelegramClient
 	token   string
+	logger  *slog.Logger
 
-	mu       sync.Mutex
-	handler  UpdateHandler
-	failures chan error
+	mu      sync.Mutex
+	handler UpdateHandler
 }
 
 // New creates a Telegram transport. The bot token is held only in process
@@ -65,9 +72,10 @@ func New(token string, options ...Option) (*Transport, error) {
 		option(&settings)
 	}
 	transport := &Transport{
-		token:    token,
-		failures: make(chan error, 1),
+		token:  token,
+		logger: settings.logger,
 	}
+	transport.ensureLogger()
 	botOptions := []tgbot.Option{
 		tgbot.WithWebhookSecretToken(WebhookSecret(token)),
 		tgbot.WithDefaultHandler(transport.handleUpdate),
@@ -127,10 +135,6 @@ func (t *Transport) runPolling(ctx context.Context) error {
 		cancel()
 		<-done
 		return nil
-	case err := <-t.failures:
-		cancel()
-		<-done
-		return err
 	case <-done:
 		cancel()
 		if ctx.Err() == nil {
@@ -199,7 +203,6 @@ func (t *Transport) waitWebhook(ctx context.Context, server *http.Server, listen
 	var runErr error
 	select {
 	case <-ctx.Done():
-	case runErr = <-t.failures:
 	case <-botDone:
 		if ctx.Err() == nil {
 			runErr = errors.New("telegram webhook worker stopped")
@@ -231,10 +234,11 @@ func (t *Transport) handleUpdate(ctx context.Context, _ *tgbot.Bot, update *mode
 		return
 	}
 	if err := handler.Handle(ctx, converted); err != nil {
-		select {
-		case t.failures <- err:
-		default:
-		}
+		t.ensureLogger().ErrorContext(
+			ctx,
+			"telegram update failed",
+			"error_type", fmt.Sprintf("%T", err),
+		)
 	}
 }
 
@@ -243,10 +247,19 @@ func (t *Transport) safeError(operation string, err error) error {
 }
 
 func newTransport(backend telegramBackend, token string) *Transport {
-	return &Transport{
-		backend:  backend,
-		client:   newTelegramClient(backend, token, &http.Client{Timeout: 5 * time.Second}, defaultMaxDocument),
-		token:    token,
-		failures: make(chan error, 1),
+	transport := &Transport{
+		backend: backend,
+		client:  newTelegramClient(backend, token, &http.Client{Timeout: 5 * time.Second}, defaultMaxDocument),
+		token:   token,
 	}
+	return transport
+}
+
+func (t *Transport) ensureLogger() *slog.Logger {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.logger == nil {
+		t.logger = slog.Default()
+	}
+	return t.logger
 }
