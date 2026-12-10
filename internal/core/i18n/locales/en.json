@@ -94,5 +94,11 @@
   "cli.setup.secret_prompt": "Secret key (not shown): ",
   "cli.setup.keys_saved": "Keys saved to {path} (readable only by you).",
   "cli.setup.checking": "Checking everything:",
+  "cli.serve.start": "Starting the self-hosted server…",
+  "cli.jobs.empty": "No jobs.",
+  "cli.jobs.header": "ID\tState\tAttempts\tNext run\tURL",
+  "cli.jobs.detail": "ID: {id}\nURL: {url}\nState: {state}\nAttempts: {attempts}\nNext run: {not_before}\nIdentifier: {identifier}\nItem URL: {item_url}\nError kind: {error_kind}\nError: {error}\nUser ID: {user_id}\nChat ID: {chat_id}\nCreated: {created_at}\nUpdated: {updated_at}\nFinished: {finished_at}",
+  "cli.jobs.retried": "Job {id} was queued for retry.",
+  "cli.jobs.cancelled": "Job {id} was cancelled.",
   "cli.hint.incomplete": "the item exists on archive.org but holds no video file (an interrupted upload?); if it is your item, rerun with --fill-incomplete"
 }

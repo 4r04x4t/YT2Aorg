@@ -33,6 +33,14 @@ type ArchiveJobRunner interface {
 // job. It is called again after retries and process restarts.
 type JobRunnerFactory func(ctx context.Context, job domain.Job, onEvent func(Event)) (ArchiveJobRunner, error)
 
+// SiteCooldown is a concurrency-safe pause shared by all local dispatchers.
+// A bot check from one worker therefore stops the rest of the pool from
+// contacting the same site.
+type SiteCooldown struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
 // Dispatcher leases durable jobs, runs the archiving pipeline, renews leases
 // and persists retry or terminal outcomes.
 type Dispatcher struct {
@@ -40,6 +48,8 @@ type Dispatcher struct {
 	RunnerFactory JobRunnerFactory
 	Notifier      ports.Notifier
 	Recovery      ports.BotCheckRecovery
+	// Cooldown shares a site-wide bot-check pause across a worker pool.
+	Cooldown *SiteCooldown
 	// Owner uniquely identifies this dispatcher process. It must remain
 	// stable for a run and differ after a restart.
 	Owner string
@@ -75,7 +85,7 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 			continue
 		}
 		if err := d.wait(ctx, d.pollInterval()); err != nil {
-			if errors.Is(err, context.Canceled) {
+			if ctx.Err() != nil {
 				return nil
 			}
 			return fmt.Errorf("dispatcher wait: %w", err)
@@ -94,6 +104,9 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 	}
 	job, ok, err := d.Store.Lease(ctx, d.Owner, d.leaseTTL())
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, nil
+		}
 		return false, fmt.Errorf("lease job: %w", err)
 	}
 	if !ok {
@@ -133,7 +146,9 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
 		factoryErr = errors.New("dispatcher runner factory returned nil")
 	}
 	if factoryErr == nil {
-		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, jobOptions(job.Options))
+		options := jobOptions(job.Options)
+		options.OnEvent = onEvent
+		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, options)
 	}
 	cancel()
 	heartbeatErr := <-heartbeatDone
@@ -184,7 +199,7 @@ func (d *Dispatcher) startHeartbeat(
 		defer close(done)
 		for {
 			if err := d.wait(ctx, interval); err != nil {
-				if errors.Is(err, context.Canceled) {
+				if ctx.Err() != nil {
 					done <- nil
 					return
 				}
@@ -338,6 +353,10 @@ func (d *Dispatcher) validate() error {
 }
 
 func (d *Dispatcher) pauseSite(raw string, until time.Time) {
+	if d.Cooldown != nil {
+		d.Cooldown.pause(siteKey(raw), until)
+		return
+	}
 	key := siteKey(raw)
 	d.siteMu.Lock()
 	defer d.siteMu.Unlock()
@@ -350,9 +369,30 @@ func (d *Dispatcher) pauseSite(raw string, until time.Time) {
 }
 
 func (d *Dispatcher) pausedUntil(raw string) (time.Time, bool) {
+	if d.Cooldown != nil {
+		return d.Cooldown.paused(siteKey(raw))
+	}
 	d.siteMu.Lock()
 	defer d.siteMu.Unlock()
 	until, ok := d.sitePaused[siteKey(raw)]
+	return until, ok
+}
+
+func (c *SiteCooldown) pause(site string, until time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.until == nil {
+		c.until = make(map[string]time.Time)
+	}
+	if current := c.until[site]; until.After(current) {
+		c.until[site] = until
+	}
+}
+
+func (c *SiteCooldown) paused(site string) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	until, ok := c.until[site]
 	return until, ok
 }
 

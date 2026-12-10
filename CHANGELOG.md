@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A durable, owner-only SQLite job ledger and dispatcher with atomic enqueue and lease operations,
   expired-lease recovery, heartbeats, exponential retry backoff, bot-check site pauses, cancellation,
   pagination and queue statistics.
+- `yt2aorg serve` runs the persistent job queue with a shared local worker pool and handles
+  shutdown by finishing or releasing its active leases. `yt2aorg jobs list|show|retry|cancel`
+  inspects and controls queued work. Server lease, heartbeat, polling, backoff and attempt limits
+  are configurable under `server` in `config.yaml`.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.

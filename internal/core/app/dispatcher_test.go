@@ -467,6 +467,19 @@ func TestDispatcherPausesOtherJobsForBlockedSite(t *testing.T) {
 	}
 }
 
+func TestDispatcherWorkersShareSiteCooldown(t *testing.T) {
+	t.Parallel()
+
+	cooldown := &SiteCooldown{}
+	first := Dispatcher{Cooldown: cooldown}
+	second := Dispatcher{Cooldown: cooldown}
+	until := time.Date(2026, time.December, 10, 13, 0, 0, 0, time.UTC)
+	first.pauseSite("https://www.youtube.com/watch?v=one", until)
+	if got, ok := second.pausedUntil("https://www.youtube.com/watch?v=two"); !ok || !got.Equal(until) {
+		t.Fatalf("shared cooldown = %s %t, want %s", got, ok, until)
+	}
+}
+
 func TestDispatcherHandlesHeartbeatFailure(t *testing.T) {
 	t.Parallel()
 

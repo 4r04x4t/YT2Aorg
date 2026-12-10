@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseByteSize(t *testing.T) {
@@ -79,6 +80,14 @@ proxy: socks5://127.0.0.1:9050
 cookies: /etc/yt2aorg/cookies.txt
 streams: separate
 include_members_only: true
+server:
+  database: /srv/yt2aorg/jobs.sqlite
+  lease: 3m
+  heartbeat: 20s
+  poll: 750ms
+  backoff_base: 15s
+  backoff_max: 10m
+  max_attempts: 7
 `, 0o600)
 	cfg, warn, err := Load(path)
 	if err != nil {
@@ -87,10 +96,26 @@ include_members_only: true
 	if warn != "" {
 		t.Errorf("unexpected warning %q", warn)
 	}
-	if cfg.Collection != "my_collection" || cfg.WorkDir != "/srv/yt2aorg/work" || cfg.Reserve != 2_000_000_000 ||
-		cfg.MaxWork != 9<<30 || cfg.DataCap.Limit != 100_000_000_000 || cfg.DataCap.Period != PeriodMonth ||
-		cfg.Proxy != "socks5://127.0.0.1:9050" || cfg.Cookies != "/etc/yt2aorg/cookies.txt" ||
-		cfg.Streams != "separate" || !cfg.IncludeMembersOnly {
+	want := Default()
+	want.Collection = "my_collection"
+	want.WorkDir = "/srv/yt2aorg/work"
+	want.Reserve = 2_000_000_000
+	want.MaxWork = 9 << 30
+	want.DataCap.Limit = 100_000_000_000
+	want.Proxy = "socks5://127.0.0.1:9050"
+	want.Cookies = "/etc/yt2aorg/cookies.txt"
+	want.Streams = "separate"
+	want.IncludeMembersOnly = true
+	want.Server = Server{
+		Database:    "/srv/yt2aorg/jobs.sqlite",
+		Lease:       Duration(3 * time.Minute),
+		Heartbeat:   Duration(20 * time.Second),
+		Poll:        Duration(750 * time.Millisecond),
+		BackoffBase: Duration(15 * time.Second),
+		BackoffMax:  Duration(10 * time.Minute),
+		MaxAttempts: 7,
+	}
+	if cfg != want {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
@@ -205,6 +230,37 @@ func TestThreadAndRateLimitDefaults(t *testing.T) {
 	if d.RateLimit.Download != 0 || d.RateLimit.SleepRequests.String() != "1s" ||
 		d.RateLimit.SleepMin.String() != "5s" || d.RateLimit.SleepMax.String() != "15s" {
 		t.Errorf("rate_limit defaults = %+v", d.RateLimit)
+	}
+}
+
+func TestServerDefaults(t *testing.T) {
+	server := Default().Server
+	if server.Database != "" || server.Lease.String() != "2m0s" ||
+		server.Heartbeat.String() != "30s" || server.Poll.String() != "1s" ||
+		server.BackoffBase.String() != "30s" || server.BackoffMax.String() != "30m0s" ||
+		server.MaxAttempts != 5 {
+		t.Fatalf("server defaults = %+v", server)
+	}
+}
+
+func TestLoadRejectsInvalidServerConfig(t *testing.T) {
+	tests := map[string]string{
+		"zero lease":        "server:\n  lease: 0s\n",
+		"heartbeat lease":   "server:\n  heartbeat: 2m\n",
+		"zero poll":         "server:\n  poll: 0s\n",
+		"zero base":         "server:\n  backoff_base: 0s\n",
+		"base above max":    "server:\n  backoff_base: 2m\n  backoff_max: 1m\n",
+		"zero attempts":     "server:\n  max_attempts: 0\n",
+		"too many attempts": "server:\n  max_attempts: 101\n",
+		"bad duration":      "server:\n  lease: later\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Load(writeConfig(t, content, 0o600))
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
 	}
 }
 

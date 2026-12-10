@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,6 +93,44 @@ func TestArchiveUploadsNewVideo(t *testing.T) {
 	}
 	if rep.Results[0].ItemURL != "https://archive.org/details/youtube-aaaaaaaaaaa" {
 		t.Errorf("ItemURL = %q", rep.Results[0].ItemURL)
+	}
+}
+
+func TestArchiveOptionsKeepConcurrentEventsIsolated(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv()
+	archiver := e.archiver(t)
+	var (
+		mu     sync.Mutex
+		events = map[string][]Event{}
+		wg     sync.WaitGroup
+	)
+	wg.Add(2)
+	for _, url := range []string{videoURL, video2URL} {
+		go func() {
+			defer wg.Done()
+			opts := Options{DryRun: true, OnEvent: func(event Event) {
+				mu.Lock()
+				events[url] = append(events[url], event)
+				mu.Unlock()
+			}}
+			if _, err := archiver.Archive(t.Context(), url, opts); err != nil {
+				t.Errorf("archive %s: %v", url, err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, eventsForRun := range events {
+		if len(eventsForRun) == 0 {
+			t.Fatal("run received no events")
+		}
+		url := eventsForRun[0].URL
+		for _, event := range eventsForRun {
+			if event.URL != url {
+				t.Fatalf("event crossed runs: %q and %q", url, event.URL)
+			}
+		}
 	}
 }
 

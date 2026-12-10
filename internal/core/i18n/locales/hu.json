@@ -94,5 +94,11 @@
   "cli.setup.secret_prompt": "Titkos kulcs (secret key, nem jelenik meg): ",
   "cli.setup.keys_saved": "A kulcsok mentve ide: {path} (csak Ön olvashatja).",
   "cli.setup.checking": "Minden ellenőrzése:",
+  "cli.serve.start": "Az önállóan üzemeltetett kiszolgáló indítása…",
+  "cli.jobs.empty": "Nincs feladat.",
+  "cli.jobs.header": "Azonosító\tÁllapot\tKísérlet\tKövetkező futás\tURL",
+  "cli.jobs.detail": "Azonosító: {id}\nURL: {url}\nÁllapot: {state}\nKísérletek: {attempts}\nKövetkező futás: {not_before}\nElem azonosítója: {identifier}\nElem URL-je: {item_url}\nHiba típusa: {error_kind}\nHiba: {error}\nFelhasználóazonosító: {user_id}\nCsevegésazonosító: {chat_id}\nLétrehozva: {created_at}\nFrissítve: {updated_at}\nBefejezve: {finished_at}",
+  "cli.jobs.retried": "A(z) {id} feladat újrapróbálásra vár.",
+  "cli.jobs.cancelled": "A(z) {id} feladat megszakítva.",
   "cli.hint.incomplete": "az elem létezik az archive.org-on, de nincs benne videófájl (megszakadt feltöltés?); ha az Ön eleme, futtassa újra a --fill-incomplete kapcsolóval"
 }

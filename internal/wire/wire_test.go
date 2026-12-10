@@ -2,6 +2,7 @@ package wire
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -209,7 +210,8 @@ func TestNewRunnerBuildsArchiver(t *testing.T) {
 func TestDepsAndPaths(t *testing.T) {
 	sys, home := testSystem(t)
 	d := Deps(sys, buildinfo.Info{Version: "test"})
-	if d.Paths == nil || d.NewRunner == nil || d.Checker == nil || d.Setup == nil || d.Prompt == nil {
+	if d.Paths == nil || d.NewRunner == nil || d.Checker == nil || d.Setup == nil || d.Prompt == nil ||
+		d.NewJobs == nil || d.Serve == nil {
 		t.Fatalf("deps not complete: %+v", d)
 	}
 	p, err := d.Paths()
@@ -218,6 +220,152 @@ func TestDepsAndPaths(t *testing.T) {
 	}
 	if OS().Getenv == nil {
 		t.Error("OS() incomplete")
+	}
+}
+
+func TestOpenJobsUsesPrivateConfiguredDatabase(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Server.Database = "queue/state.sqlite"
+	service, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatalf("open jobs: %v", err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	path := filepath.Join(paths.Data, cfg.Server.Database)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat database: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("database mode = %o", info.Mode().Perm())
+	}
+	stored, err := service.Enqueue(t.Context(), domain.Job{URL: "https://example.test/video"})
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if got, err := service.Get(t.Context(), stored.ID); err != nil || got.ID != stored.ID {
+		t.Fatalf("get = %+v %v", got, err)
+	}
+}
+
+func TestNewJobServiceOpensAndClosesQueue(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := w.newJobService(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatalf("new job service: %v", err)
+	}
+	if _, err := service.Get(t.Context(), "missing"); !errors.Is(err, domain.ErrJobNotFound) {
+		t.Fatalf("get missing = %v", err)
+	}
+	if err := service.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Server.Poll = config.Duration(10 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := w.serve(ctx, cfg, paths); err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(paths.Data, "jobs.sqlite")); err != nil {
+		t.Fatalf("default database: %v", err)
+	}
+}
+
+func TestJobDatabasePathAndDispatcherOwner(t *testing.T) {
+	base := t.TempDir()
+	absolute := filepath.Join(t.TempDir(), "outside.sqlite")
+	tests := []struct {
+		name    string
+		setting string
+		want    string
+		wantErr bool
+	}{
+		{name: "default", want: filepath.Join(base, "jobs.sqlite")},
+		{name: "relative", setting: "queue/jobs.sqlite", want: filepath.Join(base, "queue", "jobs.sqlite")},
+		{name: "absolute", setting: absolute, want: absolute},
+		{name: "escape", setting: "../outside.sqlite", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := jobDatabasePath(tt.setting, base)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, tt.wantErr)
+			}
+			if !tt.wantErr && got != tt.want {
+				t.Fatalf("path = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	first, err := dispatcherOwner(1)
+	if err != nil {
+		t.Fatalf("first owner: %v", err)
+	}
+	second, err := dispatcherOwner(1)
+	if err != nil {
+		t.Fatalf("second owner: %v", err)
+	}
+	if first == second || !strings.Contains(first, "worker-1") {
+		t.Fatalf("owners = %q %q", first, second)
+	}
+}
+
+func TestJobRunnerBuildsUploadArchiver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := w.jobRunner(config.Default(), paths)(
+		t.Context(), domain.Job{URL: "https://example.test/video"}, nil)
+	if err != nil {
+		t.Fatalf("job runner: %v", err)
+	}
+	archiver, ok := runner.(*app.Archiver)
+	if !ok || archiver.WorkDir != paths.Work {
+		t.Fatalf("runner = %+v", runner)
+	}
+}
+
+func TestServeRejectsEscapingRelativeDatabase(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Server.Database = "../outside.sqlite"
+	if err := w.serve(t.Context(), cfg, paths); err == nil {
+		t.Fatal("escaping database accepted")
 	}
 }
 
