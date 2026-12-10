@@ -1,0 +1,160 @@
+# YT2Aorg — implementation plan
+
+Status: **draft v5, awaiting approval** · 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
+Research: [2023-article-and-old-repos.md](docs/research/2023-article-and-old-repos.md) · [serverless-hosting.md](docs/research/serverless-hosting.md) ·
+[telegram-serverless-and-spikes.md](docs/research/telegram-serverless-and-spikes.md)
+
+## 1. Product in one sentence
+
+YT2Aorg archives videos from **any site yt-dlp supports** to the Internet Archive, uploading each
+video as soon as it is downloaded. You drive it from a **Telegram bot**, a **web UI** or the **CLI**,
+and run it either on **any 24/7 computer or VPS** (one Go binary, install script, jails, Docker) or
+**fully serverless** (Telegram Serverless + Scaleway/Azure workers) for €0 in normal use.
+
+## 2. Priorities (in order)
+
+1. **Go first**: everything in Go; other languages only where a platform forces it (D2).
+2. **Easy to run anywhere**: install script, jails, containers, serverless.
+3. **Free / cheapest**: Oracle Always Free VM, Scaleway and Azure free tiers, Telegram Serverless.
+4. **Comprehensive Telegram bot + web UI** with the same features, **multi-language** (English + Hungarian).
+5. **Low storage**: at most one video on disk per worker.
+6. Clean, tested, documented code from the first commit (§8).
+
+## 3. Key decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Go 1.27**, `CGO_ENABLED=0`, Linux/macOS/FreeBSD/Windows, amd64 + arm64 | One binary for every 24/7 machine |
+| D2 | **Go first, JS only where unavoidable**: all logic in Go. The web front-end is HTML + JS by design (D11). Telegram Serverless layer, in order of preference decided by spike S3: (1) Go → WebAssembly inside Telegram Serverless, (2) thin JS adapter, (3) skip it and run the Go server (Track A) as the control plane on Scaleway Serverless Containers + Turso | Your Go mandate |
+| D3 | **Two tracks sharing one Go core** (§6): **A — self-hosted** (`yt2aorg serve`) and **B — serverless** (Telegram Serverless control plane + cloud workers) | Developed in parallel after the MVP |
+| D4 | **yt-dlp, Deno, ffmpeg** stay external; `yt2aorg setup` installs/updates them per OS/arch | Spike: works; no Go library keeps up with sites |
+| D5 | **Disk mode**: download + merge to the worker disk (never RAM-backed `/tmp` on Scaleway), upload right after, delete; side files upload during the download | Spike: merged size unknown in advance; IA-S3 refuses chunked uploads (HTTP 411) |
+| D6 | **Size guard**: before download the worker compares yt-dlp's size estimate with the free disk. If the best-quality video does not fit, the job is parked as `needs_space` and routed to a worker with a bigger disk (or reported) — it is **not** silently downgraded. A per-channel quality cap exists only as an explicit opt-in | Best quality is the default (D28); small disks and 4–10 GB serverless limits must fail safely |
+| D7 | **Native Go Internet Archive client** that writes items in **exactly tubeup's format** (read from tubeup's source): identifier `sanitize(<extractor>-<display_id or id>)` (e.g. `youtube-jNQXAC9IVRw`); files named `<id>.<ext>` (video, `.info.json`, `.description`, thumbnail, subtitles, `.annotations.xml`, `.live_chat.json`); metadata `mediatype` (movies, or audio for audio sites), `creator` (uploader → uploader_url → fallback), `collection`, `title`, `description` (newlines → `<br>`), `date` (YYYY-MM-DD), `year`, `subject` (`<Extractor>;video;<categories>;<tags>;` cut to 255 bytes), `originalurl`, `licenseurl`, `channel`, `scanner`. Golden tests compare our metadata with tubeup's for the same fixtures | Items look the same as the existing tubeup archive; existing items are detected and skipped (spike: works) |
+| D23 | **Live chat archive**: chat captured during the stream and from replays via yt-dlp (`live_chat`), saved as `<id>.live_chat.json` in the item. From each chat message we keep what the public chat showed: author name, channel ID/URL, badges (member, moderator, verified), and **profile image** — avatars downloaded once per author per item into `<id>.chat_avatars.zip`. A Go renderer builds `<id>.live_chat.html` (offline replay viewer using those avatars) and an optional `.ass` overlay. Per-channel `chat: off \| messages \| messages+avatars`. **Boundary:** only data visible in the public chat; no crawling of chatters' profile pages and no cross-stream database of people | Chat is part of the broadcast and disappears with the VOD; avatar URLs expire, so images must be saved with it. Building profiles of private chatters would go beyond archiving |
+| D24 | **Multi-proxy pool**: any number of HTTP/HTTPS/SOCKS5 proxies with optional labels (country, site). Strategies: round-robin, sticky per job, automatic failover on bot-check / HTTP 429 / timeout; health checks with cool-down; assignable per site or per channel (e.g. geo-blocked videos). Used for downloads (`yt-dlp --proxy`) and, optionally, uploads. Proxy credentials stored encrypted, shown masked | One blocked IP must not stop the queue; geo-restricted videos need a specific country |
+| D25 | **Cookie sessions**: the user supplies their own cookies as a Netscape `cookies.txt` (bot upload, web upload, CLI `--cookies`), or on a self-hosted machine `--cookies-from-browser`. Several named sessions per site; each can be pinned to one proxy so the session keeps the same IP; validity check on import, expiry and bot-check alerts, rotation between sessions; stored encrypted (AES-GCM), never logged or shown. Sessions are per YT2Aorg user and never shared between users | Logged-in sessions pass YouTube's bot-check and age gates; a session that hops IPs gets invalidated |
+| D26 | **Members-only content** (after cookie sessions, A3): detected from yt-dlp's `availability` (`subscriber_only`, `premium_only`, `needs_auth`). A channel can link a cookie session marked "member"; with it, members-only videos, posts' videos and **members-only live streams** are downloaded/recorded like any other (same observer, segments, chat). Destination per channel, `members_only:` **`skip`** (default) · **`keep-private`** → private storage target (local folder; S3-compatible / WebDAV later), same file layout and metadata as an IA item so it can be published later · **`publish`** → archive.org, only after the admin confirms once per channel that they own the content or have the creator's permission (recorded with date and user). Membership loss/expiry is detected and reported; items record `availability` at capture time | Members' own access is legitimate and VODs vanish; creators archiving their own members content is a real use. Public upload of someone else's paywalled content is not done silently |
+| D27 | **Age-restricted content**: detected from yt-dlp's `age_limit` (≥ 18) and the "sign in to confirm your age" error. Needs a cookie session from an age-verified account; the job picks one automatically (session flag `age_verified`), otherwise it is parked as `needs_session` and the bot asks for cookies instead of failing. Per channel / global `age_restricted: archive` (default when a session exists) or `skip`. Items keep `age_limit` in `info.json` and get the subject tag `age-restricted`; uploads still follow the Internet Archive's terms of use | Age-gated videos are removed more often than others and cannot be fetched anonymously |
+| D28 | **Original quality, no conversion**: always fetch the best available video and best available audio (`bv*+ba/b`, no resolution/codec preference that lowers quality). **Never transcode**: no re-encoding, no `--recode-video`, no audio conversion, no thumbnail conversion. The only processing is a lossless **mux** (ffmpeg stream copy) of the original video and audio streams into one container that can hold their codecs (WebM/MP4 when native, otherwise MKV), as tubeup does; live segments use `-c copy`. Option `streams: mux` (default) or `separate` (upload the untouched video and audio files as delivered by the site). Format IDs, codecs and bitrates are kept in `info.json` | An archive should hold what the site served, bit for bit where possible |
+| D8 | **Multi-site from v0.1**: YouTube, Twitch VODs, Vimeo, Niconico, Bilibili, SoundCloud (audio → `opensource_audio`) covered by fixture tests; any other yt-dlp site works best-effort | Not YouTube-only |
+| D9 | **i18n from the start**: all user-facing text (bot, web UI, CLI messages) in message catalogs (`go:embed`, one file per language); **English + Hungarian** shipped; language per user (Telegram `language_code`, overridable) | Translatable from day one |
+| D10 | **Go Telegram bot** (`github.com/go-telegram/bot`): long polling on a 24/7 machine, webhook with `secret_token` when exposed/serverless | Same Go bot in Track A and as Track B fallback |
+| D11 | **Web dashboard in HTML + JavaScript**: one front-end (`web/`, Vite + Svelte 5, plain JS with JSDoc types, small static bundle) used **both** as the browser dashboard and as the **Telegram Mini App**. Go serves it embedded (`go:embed`) plus a JSON + SSE API; in Track B Telegram Serverless hosts the same build. Go keeps all logic behind the API | Browser UI belongs in HTML/JS; one codebase for browser and Mini App |
+| D12 | **Pluggable workers** behind one `Worker` port: local (in-process), attached remote worker (`worker --poll`), **Scaleway Serverless Jobs**, **Azure Container Apps Jobs** | Scaleway: free tier, no per-GB egress, 24 h, 10 GB. Azure: free compute grant + 100 GB egress/month, 4–8 GB disk. Both verified |
+| D13 | **Job store**: SQLite (`modernc.org/sqlite`) self-hosted; Telegram Serverless DB or Turso serverless | Same schema where possible |
+| D14 | **Auth**: Telegram user-ID allowlist with roles; web login by one-time link from the bot; Mini App via signed `initData`; CSRF + secure cookies | One identity everywhere |
+| D15 | **Secrets** from env / `0600` file / provider secret stores; cookies.txt stored encrypted (AES-GCM); never in logs, git, DB plaintext or UI | Fixes the old leaks |
+| D16 | **Channel observer**: YouTube RSS feed (`/feeds/videos.xml?channel_id=…`, no API key, cheap, verified reachable) polled per channel, plus **WebSub push** (YouTube's PubSubHubbub hub) when the server has a public URL; `yt-dlp --flat-playlist` on `/videos` and `/streams` as backfill and for other sites (Twitch, Kick…). **Automatic archiving** per channel: `auto: on|off`, schedule (interval or cron, optional quiet hours), optional delay after publish (e.g. 6 h so titles/edits settle), daily limits (videos, GB) and a backfill switch for older videos | Detect new uploads and **scheduled/started live streams** within minutes, and archive them without anyone sending a link |
+| D20 | **Live recording is a core feature, not experimental**: the observer schedules a recorder for every upcoming/started stream (`--wait-for-video`, record from start while YouTube's DVR window allows). Recorder backends behind a port: **yt-dlp** (default, maintained), **streamlink** (Twitch/Kick), **ytarchive** (Go, MIT, but last release 2024-09 → optional). Live chat saved too | VODs often become **members-only, edited, or deleted after the stream**; recording live is the only way to keep them |
+| D21 | **Segmented live upload**: ffmpeg `-c copy` into 30–60 min segments; each closed segment uploads to the same IA item and is deleted → disk need = one segment, any stream length. When the stream ends: final metadata, and if a public VOD appears later it is added to the item | Low storage + Scaleway 10 GB disk + 24 h limit |
+| D22 | **What gets uploaded**: anything that is **public when captured** is recorded and uploaded — including **public live streams**, and their recordings **stay archived even if the creator later makes the VOD members-only**, edits or deletes it. Only content that is **paywalled at capture time** (members-only videos, members-only live streams, which need membership cookies to watch) is never auto-uploaded to the public archive: handled by the per-channel `members_only` setting (D26). Availability changes are detected (`availability` field) and logged | Public broadcasts are fair to preserve; redistributing paywalled content would breach creators' paid access and gets IA items removed |
+| D17 | Channel/playlist jobs require an explicit IA collection | IA abuse rules |
+| D18 | **GPL-3.0-or-later**; GitHub Actions for CI only; ghcr.io images; GoReleaser | Ports tubeup; Actions terms forbid runner use |
+| D19 | Only the project-local **`@tgcloud/cli`**, never bare `npx tgcloud` | Unscoped npm `tgcloud` is unrelated third-party code |
+
+## 4. Architecture
+
+```
+            Telegram ─┬─ long polling / webhook ─▶ Track A: yt2aorg serve (Go)
+                      │                              bot · web UI · SQLite · scheduler
+                      │                              └─ workers: local │ attached │ Scaleway │ Azure
+                      └─ Telegram Serverless ──────▶ Track B: control plane (Go→WASM or thin JS)
+                                                     DB · tasks · schedules · Mini App
+                                                     └─ workers: Scaleway │ Azure │ attached
+   every worker:  yt-dlp → disk → IA-S3 upload → verify → delete → report
+```
+
+Go layout (hexagonal, `depguard` enforced):
+
+```
+cmd/yt2aorg/            archive, serve, worker, check, setup, jobs, version, completion
+internal/core/          domain, ports, metadata (pure), app use cases, i18n catalogs
+internal/adapters/      ytdlp, iarchive, sqlstore, telegram (bot), web, workers/{local,remote,scaleway,azure}, disk, secretbox
+internal/cli/  config/
+bot/                    Track B Telegram Serverless project (Go→WASM glue or thin JS)
+web/                    dashboard + Mini App front-end (HTML, CSS, JS; Vite + Svelte), built into internal/adapters/web/dist
+deploy/                 install.sh, install.ps1, freebsd-jail/, nspawn/, systemd/, compose/, scaleway/, azure/, oracle-free-vm.md
+```
+
+Job lifecycle: `queued → leased → downloading → uploading → verifying → done`, or `failed`
+(retry with backoff), `skipped` (already on IA), `cancelled`.
+
+## 5. User-facing features (bot, web UI and Mini App share them)
+
+- Send link(s) or a `.txt` list → preview (title, site, duration, size estimate, collection) with
+  **Archive / Quality / Collection / Cancel** buttons; progress in one edited message → IA link.
+- **Automatic mode**: watched channels are archived on their schedule (new videos + live streams) with no user action; the bot reports each finished item.
+- `/queue` `/job` `/retry` `/cancel` `/history` `/stats` · `/channels` (add/remove/pause, auto on/off, schedule, daily limits, collection,
+  quality cap, interval, livestream mode, proxy) · `/cookies` (named sessions, encrypted; alert on bot-checks and expiry) · `/proxies` (add/remove/test, strategy) · `/check` ·
+  `/users` (admin) · `/settings` · `/lang` · `/web` (login link) · `/help`.
+- Web UI / Mini App: dashboard (queue, live progress, workers, disk, free-tier usage), add/bulk add,
+  job detail with timeline, channels, users, cookies, settings, searchable history; mobile-first.
+- CLI: `archive <url>... [--dry-run]`, `serve`, `worker [--poll]`, `jobs`, `check`, `setup`.
+
+## 6. Milestones
+
+Shared start, then **two tracks in parallel**. Live recording comes right after v0.1 (A2). Docs + changelog in every slice.
+
+| # | Slice | Done when |
+|---|---|---|
+| **M0** | **Skeleton & quality gate** (Go only): `go mod`, cobra `version`, golangci-lint (+depguard), lefthook, CI (lint, `-race`, coverage gate, Linux/macOS/Windows/FreeBSD build), GoReleaser snapshot, LICENSE, README, CHANGELOG, CONTRIBUTING, `docs/` skeleton, ADRs | CI green; first push to GitHub |
+| **M1** | **Go MVP**: `setup`, `check`, `archive <url> [--dry-run]`, metadata mapping, IA client, disk mode, **best-quality mux without transcoding** (D28), size guard, `--cookies` and `--proxy` (single), **multi-site fixtures**, **i18n catalogs (en, hu)** | Real videos from YouTube + one other site archived; re-run skips them |
+| **A1** | **Standalone server + Go bot**: `serve` with SQLite queue, local worker pool, Go Telegram bot (long polling) core flow (link → preview → archive → IA link, `/queue` `/job` `/cancel` `/history` `/lang`), **installer + guided setup**: `install.sh` / `install.ps1` (download, checksum, service) then an interactive `yt2aorg setup` wizard (installs yt-dlp/Deno/ffmpeg, asks for IA keys and bot token without echoing them, writes a `0600` config, runs `check`); both also work unattended with flags/env for scripts and containers | **v0.1.0 released: CLI + self-hosted Go bot, 100 % Go** |
+| A2 | **Channel observer + live recorder** (moved forward): `/channels` add/remove/pause, RSS + WebSub + backfill, upcoming-stream scheduling, segmented live recording + upload, **live chat with author names, badges and profile images + HTML replay viewer** (D23), finished-VOD pickup, availability-change detection (members-only/deleted), notifications in the bot | **v0.2.0**: a watched channel's live stream is captured from start, uploaded in segments while live, and kept even if the VOD later goes members-only |
+| A2b | **24/7 install paths**: FreeBSD jail (`jail.conf` + Bastille template), systemd-nspawn + hardened systemd, OpenRC/launchd/Windows service, Docker/Podman Compose, **Oracle Always Free VM guide** | Installer CI-tested on Debian, Alpine, Fedora, FreeBSD, macOS, Windows |
+| A3 | **Web dashboard** (HTML/JS front-end + Go API, embedded) + bot completed (channels, cookie sessions, **proxy pool**, **members-only handling + private storage target** (D26), **age-restricted handling** (D27), users, stats, settings) | All §5 features in bot and browser |
+| B1 | **Serverless workers**: `worker` mode, amd64/arm64 images, **Scaleway Jobs** and **Azure Container Apps Jobs** adapters + setup scripts; `serve` can dispatch to them | A video archived by each provider, started from the A1 server |
+| B2 | **Serverless control plane** (S3 decides: Go→WASM on Telegram Serverless, thin JS, or the Go server on Scaleway Containers + Turso); attached `worker --poll` | Send a link to the serverless bot → IA link; idle cost €0 |
+| B3 | **Telegram Mini App**: the same `web/` build, Telegram theme + `initData` auth | All §5 web features inside Telegram |
+| M2 | **Observer + live recording in serverless** (Track B): Telegram Serverless schedules run the observer; each live stream starts a Scaleway job (24 h limit) with segmented upload | 7-day run on a busy channel: no duplicates, no missed streams |
+
+Spikes (results become ADRs): **S1** IA multipart (IA keys, before M1) · **S3** Telegram Serverless
+pricing, limits, secrets, `WebAssembly` support, worker→endpoint (test bot + CLI token, before B2) ·
+**S4** Scaleway/Azure job start + YouTube bot-checks on their IPs (accounts, before B1) ·
+**S5** FreeBSD packages for yt-dlp, ffmpeg, Deno (before A2). Done locally: yt-dlp
+metadata/download/stdout, IA exists check, IA chunked upload refused, YouTube RSS reachable. **S6** live recording: yt-dlp vs streamlink vs ytarchive reliability on real streams, from-start window, segment uploads into one IA item, detecting members-only switches, live chat capture during long streams (before A2).
+
+## 7. Risks
+
+- **YouTube bot-checks on cloud IPs** → cookies, PO-token support, optional proxy; self-hosted
+  worker at home is the escape hatch.
+- **Telegram Serverless pricing/limits unpublished** → S3; Go control plane fallback is Track A itself.
+- **Deno on FreeBSD** may be missing → S5; fallback: jail runs a worker without YouTube JS support
+  only if yt-dlp allows, otherwise document Linux jails/VMs.
+- **Free tiers change** → workers and stores are ports; research docs re-checked each release.
+
+## 8. Definition of Done (every change, from M0)
+
+- **TDD**: failing test first; the commit contains both.
+- gofmt/goimports, `go vet`, golangci-lint (errcheck, govet, staticcheck, revive, gosec,
+  gocyclo ≤ 15, unparam, misspell, depguard), `go test -race`, **coverage ≥ 90 %** except `cmd/`
+  and thin adapters (integration-tested with `httptest`/fake processes). Front-end and any JS: ESLint, Prettier, Vitest unit tests, Playwright end-to-end tests, Lighthouse/axe accessibility checks,
+  `tsc --checkJs`, tests.
+- **Format compatibility**: golden tests prove metadata and file names match tubeup for every fixture site; chat parser/renderer tested with recorded `live_chat.json` fixtures.
+- Every user-facing string goes through the i18n catalog; CI fails on missing `en`/`hu` keys.
+- lefthook runs the fast checks before each commit; CI runs everything.
+- **CHANGELOG.md in [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) format**: entry under
+  `## [Unreleased]` (Added/Changed/Deprecated/Removed/Fixed/Security) for every user-visible change;
+  releases move it to `## [x.y.z] - YYYY-MM-DD`; SemVer; GoReleaser uses it as release notes; CI fails
+  without an entry (label `skip-changelog` for pure refactors/CI).
+- Conventional Commits.
+- **Documentation in the same change**: doc comments on exported code and the matching `docs/` page.
+- No secrets in code, logs, DB plaintext, fixtures or error messages.
+- Changes to §3 get an ADR.
+
+## 9. Documentation layout
+
+```
+README.md  CHANGELOG.md  CONTRIBUTING.md
+docs/
+  user/         getting started, bot commands, web UI, Mini App, FAQ, troubleshooting (en + hu)
+  deploy/       install script, FreeBSD jail, systemd-nspawn/systemd, Docker/Podman,
+                Oracle Always Free VM, Scaleway, Azure, Telegram Serverless
+  config.md  architecture.md  research/  adr/NNNN-title.md
+```
+
+## 10. Still open
+
+Nothing blocks M0. Accounts are needed later: IA S3 keys (S1/M1), a Telegram test bot (A1),
+Scaleway + Azure (S4/B1), Telegram Serverless CLI token (S3/B2). You enter all credentials yourself.
