@@ -26,7 +26,7 @@ data_cap:
   limit: 100GB                   # downloaded + uploaded bytes per period (default: none)
   period: month                  # day or month (default month)
 threads:
-  downloads: 1                   # videos downloaded in parallel, 1-16 (default 1)
+  downloads: 1                   # 1 = strictly sequential: download, upload, delete, next (default)
   uploads: 1                     # uploads in parallel, 1-8 (default 1)
   fragments: 1                   # yt-dlp concurrent fragments per video, 1-32 (default 1)
 rate_limit:

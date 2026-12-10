@@ -340,3 +340,67 @@ func TestArchiveRejectsFilesOutsideWorkDir(t *testing.T) {
 		t.Errorf("file outside the work dir was modified: %s", data)
 	}
 }
+
+// orderLog records the order of pipeline steps across fakes.
+type orderLog struct{ steps []string }
+
+type loggingDownloader struct {
+	*fakeDownloader
+	log *orderLog
+}
+
+func (d loggingDownloader) Download(ctx context.Context, url, dir string, o domain.FetchOptions) (ports.Download, error) {
+	d.log.steps = append(d.log.steps, "download "+url[len(url)-1:])
+	return d.fakeDownloader.Download(ctx, url, dir, o)
+}
+
+type loggingArchive struct {
+	*fakeArchive
+	log *orderLog
+}
+
+func (a loggingArchive) Upload(ctx context.Context, item domain.Item) error {
+	for _, f := range item.Files {
+		if _, err := os.Stat(f.Path); err != nil {
+			return err
+		}
+	}
+	a.log.steps = append(a.log.steps, "upload "+item.Identifier[len(item.Identifier)-1:])
+	return a.fakeArchive.Upload(ctx, item)
+}
+
+func (a loggingArchive) Verify(ctx context.Context, item domain.Item) error {
+	a.log.steps = append(a.log.steps, "verify "+item.Identifier[len(item.Identifier)-1:])
+	return a.fakeArchive.Verify(ctx, item)
+}
+
+// TestArchivePlaylistIsStrictlySequential proves the storage rule: a video is
+// uploaded and deleted before the next one starts downloading.
+func TestArchivePlaylistIsStrictlySequential(t *testing.T) {
+	e := newEnv()
+	log := &orderLog{}
+	a := e.archiver(t)
+	a.Downloader = loggingDownloader{e.downloader, log}
+	a.Store = loggingArchive{e.archive, log}
+	var dirs []string
+	a.OnEvent = func(ev Event) {
+		if ev.Kind == EventDownloading {
+			entries, _ := os.ReadDir(a.WorkDir)
+			for _, d := range entries {
+				dirs = append(dirs, d.Name())
+			}
+			log.steps = append(log.steps, "work dirs "+strings.Join(dirs, ","))
+			dirs = nil
+		}
+	}
+	if _, err := a.Archive(context.Background(), channelURL, Options{Collection: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "work dirs youtube-aaaaaaaaaaa|download a|upload a|verify a|work dirs youtube-bbbbbbbbbbb|download b|upload b|verify b"
+	if got := strings.Join(log.steps, "|"); got != want {
+		t.Errorf("order:\n got  %s\n want %s", got, want)
+	}
+	if left, _ := os.ReadDir(a.WorkDir); len(left) != 0 {
+		t.Errorf("work dir not empty after run: %v", left)
+	}
+}
