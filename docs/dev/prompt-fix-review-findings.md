@@ -9,7 +9,10 @@ on any task prompt until its section 8 says you may resume.
 reviewed at commit `e311022` (branch `feat/m2-observer`, 8 commits, about 14,400 lines on top of
 `main`). The code is mechanically sound: tests pass with the race detector, golangci-lint reports
 0 issues, it cross-builds, new packages are at or above 90 % coverage, and you did not weaken any
-gate. But the review found process failures and defects that must be fixed **before** any further
+gate. But the review found process failures and **43 confirmed defects, 16 of them high severity**:
+one bad Telegram message or one failed notification stops the whole server, an interrupted upload
+is never completed, a user can take over another user's channel, live recording cannot start, and
+the observer drops videos and ignores bot checks. They must be fixed **before** any further
 feature work, including the M9–M16 tasks you were also given.
 
 Do sections 1–7 in order. Section 8 says when and how to resume. Rules in section 9 apply to all
@@ -213,6 +216,220 @@ token variable right after reading it.
 plain users; the "awaiting collection" state swallows every message, including `/help`, with no
 timeout; `/retry` also re-queues `done` and `skipped` jobs, against the docs; titles keep bidi and
 zero-width characters and Telegram auto-links URLs, mentions and commands inside them.
+
+### Observer, live recorder and service files: confirmed by a review with probes (O1–O14)
+
+Probes ran against a copy of commit `e311022` with real yt-dlp 2026.10.26, ffmpeg, Deno 2.9.8 and
+systemd; nothing was sent to YouTube or archive.org. Unit tests pass, but **end to end these
+features do not work yet**.
+
+**O1 — Live recording can never start (high).** `internal/adapters/ytdlp/live.go:220-228` passes
+`--wait-for-video` without its value, so yt-dlp takes `--live-from-start` as the value and exits
+with "invalid time range to wait for video". The fake yt-dlp in the tests never parses arguments.
+- Fix: `--wait-for-video <min>-<max>`. Add a test that runs the **real** argument list through
+  yt-dlp's option parser (for example with `--simulate` on an invalid local URL, checking it gets
+  past parsing). Re-check the design: `-f bv*+ba/b -o -` with `--live-from-start` does not give one
+  muxed stream on stdout; let yt-dlp write files and segment them, or record video and audio
+  separately, and prove it with an integration test behind `-tags integration`.
+
+**O2 — The live segment store is never wired (high).** `internal/wire/server.go:59` builds
+`sharedArchiver{w, cfg, paths}` without `segments`; `LiveArchiver.validate()` then fails every
+live job with "live segment store is nil". Only a test sets it. Fix: wire it in `serve()` and add
+a server-level test that runs a live job through fakes.
+
+**O3 — Overnight quiet hours silence a channel forever (high).**
+`internal/core/app/schedule.go:152-163`: with `22:00-06:00` (the example in
+`docs/user/channels.md`), every time of day is "quiet". Fix: for a window that wraps midnight,
+quiet when `now >= start || now < end`; table tests for inside, outside, both edges and both
+daylight-saving days.
+
+**O4 — The systemd unit crashes Deno (high).** `deploy/systemd/yt2aorg.service:38`
+`MemoryDenyWriteExecute=true` is inherited by child processes and makes Deno abort (reproduced
+with `systemd-run`), so YouTube downloads fail under the service. Fix: remove that line and say
+why in a comment; keep the rest of the hardening. Add a CI job that starts the unit in a
+container or VM and runs `yt2aorg check` **and** `deno eval "1"` under the unit's sandbox.
+
+**O5 — The observer hammers the site and ignores bot checks (high, against D33).**
+`internal/core/app/observer.go:168, 230, 139-143`: `--backfill` is never cleared, so every scan
+lists every section again; yt-dlp probes every item **before** looking at the ledger (50 probes
+per scan, three scans in a row, in the probe); a bot-check error is only collected and the loop
+moves to the next item, with no cool-down. Fix: consult the ledger and unfinished jobs before
+any probe; store "backfill done" per channel and section; on `ErrBotCheck` abort the scan, pause
+the site through the shared cool-down and back off exponentially.
+
+**O6 — Videos are silently lost (high).** `observer.go:114-126, 277-279` saves the feed's
+`ETag`/`Last-Modified` before the items are handled. An item whose probe fails or that is over
+the daily limit gets no ledger entry; the next request answers 304 and it is never seen again.
+Fix: keep a `pending` ledger state for every seen item and process pending items on every scan,
+or save the validators only after every item is durably recorded. Tests: transient probe error
+then success; daily limit 1 with two new videos over two days.
+
+**O7 — Resuming a live recording corrupts it (high).**
+`internal/adapters/sqlstore/live_segments.go:117-127`, `internal/adapters/ytdlp/live.go:53-54,
+184-186, 220-241`: ffmpeg restarts at the lowest not-uploaded number with `-y` and overwrites an
+existing segment; the file ffmpeg is still writing is treated as closed and uploaded; a later
+real segment with the same number is deleted without upload; `--live-from-start` on resume
+records the beginning again; `live_from_start` is just "sequence is 1" and the first timestamp is
+the time the recording **ended**; gaps are not stored. Fix: never reuse a number that has a file
+or a row; upload leftovers before starting ffmpeg; a new run prefix per attempt; take
+from-start and the first timestamp from yt-dlp/ffprobe data; store gaps explicitly; tests with
+real ffmpeg on generated test input (`-f lavfi`), no network.
+
+**O8 — `install.ps1 -Service` very likely fails (high, not run: no PowerShell here).**
+`deploy/install.ps1:140, 147, 238` assigns to `$home`, PowerShell's read-only `$HOME`; the
+default install directory is the administrator's own profile, which the `LocalService` account
+cannot read. Fix: rename the variable, default to `$env:ProgramFiles\YT2Aorg` for services, and
+run the service path in the Windows CI job.
+
+**O9 — Whole-row upserts undo commands (medium).** `observer.go:123, 148`,
+`sqlstore/channels.go:35-52`, `channel_manager.go:57-62`: a `pause` or `remove` issued during a
+scan is undone when the scan writes its stale copy back; `channels add` on an existing channel
+resets the daily counters and the feed validators and changes the owner. Fix: column-scoped
+updates (scan state separately from policy); `Add` on an existing channel fails or merges.
+
+**O10 — One observer per download worker** (same as F1; confirmed).
+
+**O11 — Live recording has no disk bound and skips the guards (medium).** Uploads run inside the
+poll loop while ffmpeg keeps writing: when upload is slower than real time, closed segments pile
+up (against D21). The live path skips the policy check, the disk and data-cap claims, and the
+incomplete-item rule (it appends to an existing item without media, against D31). The job
+directory is never removed. Upcoming streams are queued with "run now", so with one worker a
+scheduled stream blocks the whole queue until it starts. Fix: pause recording with a recorded gap
+when more than one closed segment waits; reuse `claim`, `charge` and the policy checks; remove the
+directory at the end; schedule upcoming streams at their start time.
+
+**O12 — The OpenRC script loses its environment (medium).** `deploy/openrc/yt2aorg:12` sets
+`supervisor_args`, which OpenRC does not read (`supervise_daemon_args`, `respawn_delay`), so
+`YT2AORG_HOME` and `IA_CONFIG_FILE` are never set. `install.sh --service` needs `useradd` or `pw`
+and dies on stock Alpine. Fix both and test in an Alpine container.
+
+**O13 — The installer runs setup as root inside the service account's home (medium).**
+`deploy/install.sh:189-197, 342-349`, `deploy/install.ps1:238-244`: root runs
+`<service home>/bin/yt-dlp --version` and `deno --version`, files owned by the service user. A
+compromised service account gains root on the next upgrade. Fix: run setup as the service user
+(`runuser`, `su -m`, `daemon -u`), or keep the tools in a root-owned directory.
+
+**O14 — Feed and probe data is trusted (low).** `internal/adapters/rss/rss.go:157-170`,
+`observer.go:230, 280, 379-397`, `ytdlp/live.go:232`: the feed parser returns
+`http://169.254.169.254/…` and `file:///etc/passwd` as item links and `../../etc` as a video ID,
+the observer hands the link to yt-dlp, and the ID goes unescaped into the ffmpeg file pattern (a
+crafted ID writes outside the job directory). The client follows redirects to any host. The
+daily byte limit counts unknown sizes as 0 and overflows. Fix: build the watch URL yourself from a
+validated 11-character ID; refuse redirects away from YouTube; sanitize IDs before file names;
+saturating addition and a stated policy for unknown sizes.
+
+**Also:** `docs/deploy/server.md:58` tells users to put the bot token in the "service
+environment"; say `EnvironmentFile=` with mode `0600` (an `Environment=` line and the Windows
+registry are readable by local users). A daily cron at 02:30 is skipped or doubled on
+daylight-saving days. The FreeBSD `rc.d` script has no restart or log redirection.
+
+**Sound, keep:** `--` before URLs, no shell, the proxy kept out of arguments, process-group kill
+on Unix, stream copy only, the 2 MiB and 30 s limits on feeds, entity expansion refused, the rest
+of the systemd hardening.
+
+### Job queue and dispatcher: confirmed by a review with probes (Q1–Q12)
+
+The store itself is solid (see "Sound" below). The dispatcher's **failure policy** is the weak
+part: notifier errors, a lost lease and shutdown are turned into job failures or a server exit,
+and one `attempts` counter drives retries, the bot-check ladder and deferrals.
+
+**Q1 — An interrupted upload is never completed (high).**
+`internal/core/app/dispatcher.go:126-185` with `archive.go:195-199`, `report.go:43-55`: after a
+`kill -9`, a lease takeover or an upload error in the middle of an upload, the next attempt finds
+the job's **own** partial item on archive.org and stops: `skipped / already archived` when the
+media file went first (the item is left with one file), `blocked / incomplete item` when
+`info.json` went first. The dispatcher knows the job reached `uploading` with a recorded
+identifier and does not use it. Fix: when a job that reached `uploading` or `verifying` is
+leased again, resume into its own identifier: compare the expected file list with the item and
+upload what is missing. Report "already archived" only when the item is complete or was not
+created by this job. Test with a fake archive that accepts one PUT per file and a crash after
+each file.
+
+**Q2 — Notification errors are job failures and bypass the attempt cap (high).** Same as T2;
+additionally the probe showed six rounds with `MaxAttempts=2`, each re-running the job. The
+existing test `TestDispatcherRetriesNotifierAndRecoveryErrors` asserts this behaviour: replace
+it. Order must be: persist the final state, then notify best-effort.
+
+**Q3 — Cancelling a job just before it ends stops the server (high).**
+`dispatcher.go:314-316, 300-305, 118-120`: `ErrJobLeaseLost` returned by `Complete` or `Fail`
+propagates out of `Run` ("complete job: job lease lost") and the next queued job is never
+processed. The window is up to one heartbeat (30 s) at the end of every job. Fix: a lost lease
+is a normal outcome everywhere; **no per-job error may end `Run`**.
+
+**Q4 — Live jobs cannot run under `serve`** (same as O2).
+
+**Q5 — `attempts` counts leases, not attempts, and takeover has no cap (medium).**
+`dispatcher.go:105-123, 320-330`, `sqlstore.go:168`: a job deferred only because its site is
+paused reached 3 attempts without ever running, so its first real bot check skips ladder steps;
+a graceful release counts as an attempt; 50 crash-and-expire cycles gave `attempts=50` and the
+job was still leasable (a job that kills the process loops forever). Fix: check the site pause
+before leasing, or add a store "defer" that does not count; do not count releases; enforce the
+cap inside `Lease` (move the job to `failed` with a clear reason).
+
+**Q6 — The bot-check pause is far too short, forgotten on restart, and keyed by host name
+(medium, against D33).** `dispatcher.go:280-301, 362-386, 522-528`: the first pause is 30–60 s and
+the whole ladder is over in under 8 minutes; it lives in memory only; `youtu.be`,
+`m.youtube.com`, `music.youtube.com`, `youtube.com` and `www.youtube.com` are five different
+keys. Fix: a separate bot-check cool-down measured in hours and growing, stored in the database,
+keyed by yt-dlp extractor or registrable domain.
+
+**Q7 — A used-up data cap blocks the job forever (medium).** `dispatcher.go:264-266`,
+`report.go:62`: `ErrDataCap` becomes terminal `blocked` with no retry time; forty days later
+nothing happens, and enqueueing the same link returns the stuck job. Fix: fail with the retry
+time set to the start of the next period, not counted as an attempt, and pause the queue until
+then.
+
+**Q8 — The pause between videos is skipped in server mode (medium, against D36).**
+`dispatcher.go:75-93`: `rate_limit.sleep_min/max` only applies inside one `ArchiveMany` call;
+the dispatcher runs one video per call, so five queued jobs ran in 5 ms with no pause. Fix: apply
+the pause between consecutive jobs for the same site in `Dispatcher.Run`.
+
+**Q9 — Shutdown loses results and leaves leases held (medium).** `dispatcher.go:165-167,
+249-318`: when the context is cancelled just as a run succeeds, the `done` result is thrown away
+and the job is re-queued; the final write uses the cancelled context, so the lease stays held for
+its full time. Fix: when the result is in hand, finish with `context.WithoutCancel` and a short
+timeout. (Goroutine accounting: see F1.)
+
+**Q10 — Proxy password in plaintext in the database** (same as T6): store a reference such as
+"use configuration" and resolve it when the job runs; this also stops stale credentials from
+being frozen into queued jobs.
+
+**Q11 — The first error while building the runner is cached forever (low).**
+`internal/wire/shared_archiver.go:25-40`: `sync.Once` keeps the error, including a cancelled
+context from whoever called first; afterwards every job fails and burns its attempts. Fix: a
+mutex with retry on error, built with a context that is not tied to one request.
+
+**Q12 — Smaller verified issues (low).** Migration race on first open (the version is read
+outside the transaction: 121 of 300 concurrent first opens failed with "table jobs already
+exists"); `preparePath` changes the mode of an **existing** parent directory to `0700` (an
+absolute `server.database: /var/lib/x.sqlite` as root would lock `/var/lib`): only set the mode of
+directories you create; `jobs retry` of an old job while a newer one has the same link returns
+the raw "UNIQUE constraint failed"; `%` and `_` in `jobs list --query` are not escaped;
+`TestServeOpensQueueAndStopsOnContext` is flaky (failed 3 of 5 under `-race -count=5`); finished
+jobs are never pruned (add a retention setting).
+
+**Tests that assert wrong behaviour or prove nothing — rewrite them:**
+`TestDispatcherRetriesNotifierAndRecoveryErrors` (asserts Q2);
+`TestDispatcherRecoversEveryActiveStateWithoutDuplicateUpload` (the fake decides the outcome and
+no job is ever left in an active state); the concurrent-lease test (uses one connection: use
+several handles); the wire test that injects `segments` by hand (hides O2); the transport test
+"handler failure" (asserts T1).
+
+**Sound, keep:** leasing is one atomic `UPDATE … RETURNING` (6 handles × 300 jobs × 3 runs under
+`-race`: no duplicate, no busy error); `Heartbeat`, `Update`, `Complete` and `Fail` check owner
+and unexpired lease; all four active states can be leased again after expiry; SQL is fully
+parameterized; WAL, busy timeout, immediate transactions; database, `-wal` and `-shm` files are
+`0600`; migrations are transactional and versioned; `List` is bounded; backoff cannot overflow.
+
+### Order of repair
+
+1. **Server survives everything**: T1, T2/Q2, Q3 (no per-update, per-notification or per-job
+   error ends the process).
+2. **No lost or duplicated work**: Q1, Q9, O6, O7, Q5, Q7.
+3. **Authorization and data exposure**: T3, T7, T6/Q10, T8, O13, T11.
+4. **Do not hammer sites**: F1/O10, O5, Q6, Q8, T5.
+5. **Features that do not work at all**: O1, O2/Q4, O3, O4, O8, O12.
+6. Everything else, then F2–F7 and the audits in section 4.
 
 **Verified as fine, keep as is:** the allowlist is checked first and unknown senders get silence
 with nothing logged; callback tokens are 96-bit random and bound to the user; no `parse_mode` is
