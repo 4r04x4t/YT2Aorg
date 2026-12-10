@@ -116,7 +116,7 @@ func (r *Runner) failure(err error, stderr string, red redactor) error {
 	if errors.As(err, &exitErr) {
 		code = exitErr.ExitCode()
 	}
-	msg := red.redact(message(stderr))
+	msg := message(stderr, red)
 	if msg == "" {
 		msg = err.Error()
 	}

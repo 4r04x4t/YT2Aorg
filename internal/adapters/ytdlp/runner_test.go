@@ -79,6 +79,23 @@ func TestRunClassifiesAndRedacts(t *testing.T) {
 	}
 }
 
+// Redaction must happen before truncation, or a secret that straddles
+// maxMessage leaks its prefix.
+func TestFailureRedactsBeforeTruncating(t *testing.T) {
+	const proxy = "http://user:s3cretPassw0rd@proxy.example:8080" //nolint:gosec // G101: fake credentials under test
+	red := newRedactor(domain.FetchOptions{Proxy: proxy})
+	r := New(Options{})
+	for pad := maxMessage - 60; pad <= maxMessage; pad++ {
+		stderr := "ERROR: " + strings.Repeat("x", pad) + " proxy " + proxy + " failed; Cookie: SID=abcdef0123456789\n"
+		msg := r.failure(errors.New("exit status 1"), stderr, red).Error()
+		for _, leak := range []string{"s3cr", "user:", "SID=ab"} {
+			if strings.Contains(msg, leak) {
+				t.Fatalf("pad %d: message leaks %q: …%s", pad, leak, msg[max(0, len(msg)-80):])
+			}
+		}
+	}
+}
+
 func TestRunUnclassifiedFailure(t *testing.T) {
 	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stderr: "ERROR: weird\n", Exit: 2}}, Options{})
 	_, err := r.run(context.Background(), runCall{args: []string{"--", "u"}})

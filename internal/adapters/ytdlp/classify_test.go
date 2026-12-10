@@ -104,7 +104,7 @@ func TestMessage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := message(tt.stderr); got != tt.want {
+			if got := message(tt.stderr, redactor{}); got != tt.want {
 				t.Errorf("message() = %q, want %q", got, tt.want)
 			}
 		})
@@ -112,7 +112,7 @@ func TestMessage(t *testing.T) {
 }
 
 func TestMessageTruncates(t *testing.T) {
-	got := message("ERROR: " + strings.Repeat("x", 5000))
+	got := message("ERROR: "+strings.Repeat("x", 5000), redactor{})
 	if len(got) > maxMessage+len("…") {
 		t.Errorf("len = %d, want <= %d", len(got), maxMessage)
 	}

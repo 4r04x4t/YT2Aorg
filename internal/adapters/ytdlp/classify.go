@@ -117,8 +117,10 @@ var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 func stripANSI(s string) string { return ansiPattern.ReplaceAllString(s, "") }
 
 // message extracts the human-readable failure text from stderr: the ERROR
-// lines when there are any, otherwise the last three non-empty lines.
-func message(stderr string) string {
+// lines when there are any, otherwise the last three non-empty lines. Secrets
+// are redacted before the text is cut to maxMessage, so that a secret
+// straddling the cut cannot leave a prefix behind.
+func message(stderr string, red redactor) string {
 	var errLines, all []string
 	for _, line := range strings.Split(stripANSI(stderr), "\n") {
 		line = strings.TrimSpace(line)
@@ -134,7 +136,7 @@ func message(stderr string) string {
 	if len(lines) == 0 {
 		lines = all[max(0, len(all)-3):]
 	}
-	msg := strings.Join(lines, "\n")
+	msg := red.redact(strings.Join(lines, "\n"))
 	if len(msg) > maxMessage {
 		msg = msg[:maxMessage] + "…"
 	}
