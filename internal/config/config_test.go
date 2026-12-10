@@ -96,6 +96,7 @@ telegram:
   token_file: /srv/yt2aorg/telegram.token
   public_url: https://bot.example.test/telegram
   webhook_listen: 127.0.0.1:9090
+  allow_generic_urls: true
   max_pending_previews: 8
   max_queued_jobs: 120
   max_entries_per_link: 40
@@ -141,6 +142,7 @@ telegram:
 		TokenFile:             "/srv/yt2aorg/telegram.token",
 		PublicURL:             "https://bot.example.test/telegram",
 		WebhookListen:         "127.0.0.1:9090",
+		AllowGenericURLs:      true,
 		MaxPendingPreviews:    8,
 		MaxQueuedJobs:         120,
 		MaxEntriesPerLink:     40,

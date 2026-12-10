@@ -52,6 +52,11 @@ type TelegramUser struct {
 	Language string
 }
 
+// TelegramURLPolicy validates one resolved web link before yt-dlp sees it.
+type TelegramURLPolicy interface {
+	Validate(context.Context, string, bool) error
+}
+
 // TelegramBotOptions configures the transport-independent bot use case.
 type TelegramBotOptions struct {
 	Store          ports.JobStore
@@ -74,6 +79,7 @@ type TelegramBotOptions struct {
 	MaxConcurrentResolves int
 	ResolveTimeout        time.Duration
 	PreviewTTL            time.Duration
+	URLPolicy             TelegramURLPolicy
 }
 
 // TelegramBot handles updates, commands and callbacks, and implements
@@ -92,6 +98,7 @@ type TelegramBot struct {
 	resolveTimeout time.Duration
 	previewTTL     time.Duration
 	resolveSlots   chan struct{}
+	urlPolicy      TelegramURLPolicy
 
 	Now          func() time.Time
 	EditInterval time.Duration
@@ -183,6 +190,7 @@ func NewTelegramBot(options TelegramBotOptions) (*TelegramBot, error) {
 		resolveTimeout: resolveTimeout,
 		previewTTL:     previewTTL,
 		resolveSlots:   make(chan struct{}, maxResolves),
+		urlPolicy:      options.URLPolicy,
 		Now:            now,
 		EditInterval:   interval,
 		languages:      make(map[int64]string),
@@ -252,6 +260,10 @@ func (b *TelegramBot) handleLinks(
 				key = "bot.entries_limit"
 			case errors.Is(err, context.DeadlineExceeded):
 				key = "bot.preview_timeout"
+			case errors.Is(err, domain.ErrLinkNotAllowed):
+				key = "bot.link_not_allowed"
+			case errors.Is(err, domain.ErrUnsafeLink):
+				key = "bot.link_unsafe"
 			}
 			if sendErr := b.sendText(ctx, update.ChatID,
 				b.t(lang, key, map[string]string{"url": botText(raw)})); sendErr != nil {
@@ -288,6 +300,11 @@ func (b *TelegramBot) preview(
 		defer func() { <-b.resolveSlots }()
 	case <-resolveCtx.Done():
 		return nil, resolveCtx.Err()
+	}
+	if b.urlPolicy != nil {
+		if err := b.urlPolicy.Validate(resolveCtx, sourceURL, user.Role == TelegramRoleAdmin); err != nil {
+			return nil, err
+		}
 	}
 	entries, err := b.resolver.Entries(resolveCtx, sourceURL, b.defaultOptions.Fetch)
 	if err != nil {

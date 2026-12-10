@@ -15,6 +15,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/urlcheck"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
@@ -295,6 +296,7 @@ func (w *wiring) telegram(
 		MaxConcurrentResolves: cfg.Telegram.MaxConcurrentResolves,
 		ResolveTimeout:        cfg.Telegram.ResolveTimeout.Std(),
 		PreviewTTL:            cfg.Telegram.PreviewTTL.Std(),
+		URLPolicy:             urlcheck.New(urlcheck.WithAllowGeneric(cfg.Telegram.AllowGenericURLs)),
 		Check: func(ctx context.Context) (string, error) {
 			return w.telegramCheck(ctx, paths)
 		},

@@ -29,6 +29,10 @@ var (
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.
 	ErrUnsupportedURL = errors.New("unsupported URL")
+	// ErrLinkNotAllowed reports a generic site restricted to administrators.
+	ErrLinkNotAllowed = errors.New("link requires administrator access")
+	// ErrUnsafeLink reports a URL that resolves to a non-public network target.
+	ErrUnsafeLink = errors.New("link target is unsafe")
 	// ErrJobNotFound reports an unknown persisted job ID.
 	ErrJobNotFound = errors.New("job not found")
 	// ErrJobLeaseLost reports a heartbeat or update by a stale or cancelled

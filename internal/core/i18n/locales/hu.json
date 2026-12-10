@@ -147,6 +147,8 @@
   "bot.entries_limit": "Ez a link túl sok videót tartalmaz.",
   "bot.preview_timeout": "Az előnézet lekérése túllépte az időkorlátot. Próbálja újra később.",
   "bot.queue_limit": "Elérte a várólista-korlátot. Várja meg, amíg egy futó feladat befejeződik.",
+  "bot.link_not_allowed": "Az általános linkeket csak rendszergazdák használhatják.",
+  "bot.link_unsafe": "Ez a link nem biztonságos vagy helyi hálózati címre mutat.",
   "bot.job_line": "{state} {id}\nURL: {url}\nElem: {item_url}\nHiba: {error}",
   "bot.stats": "Összesen: {total}\nVárakozik: {queued}\nFut: {active}\nKész: {done}\nFigyelmet igényel: {blocked}\nSikertelen: {failed}\nKihagyva: {skipped}\nMegszakítva: {cancelled}",
   "bot.language_usage": "Használat: /lang en vagy /lang hu",

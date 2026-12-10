@@ -732,12 +732,78 @@ func TestTelegramBotLimitsAbuse(t *testing.T) {
 	})
 }
 
+func TestTelegramBotEnforcesURLPolicy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		userID    int64
+		chatID    int64
+		policyErr error
+		want      string
+		wantAdmin bool
+	}{
+		{
+			name:   "generic site needs admin",
+			userID: 2, chatID: 101, policyErr: domain.ErrLinkNotAllowed,
+			want: "administrator",
+		},
+		{
+			name:   "unsafe target",
+			userID: 1, chatID: 100, policyErr: domain.ErrUnsafeLink,
+			want: "unsafe", wantAdmin: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			policy := &fakeTelegramURLPolicy{err: test.policyErr}
+			resolver := previewResolver()
+			bot, client, _ := telegramBotWithLimits(t, resolver, func(options *TelegramBotOptions) {
+				options.URLPolicy = policy
+				options.Users = []TelegramUser{
+					{ID: 1, Role: TelegramRoleAdmin, Language: "en"},
+					{ID: 2, Role: TelegramRoleUser, Language: "en"},
+				}
+			})
+			if err := bot.Handle(t.Context(), ports.TelegramUpdate{
+				UserID: test.userID, ChatID: test.chatID, LanguageCode: "en",
+				Text: "https://public.example/video",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if policy.admin != test.wantAdmin {
+				t.Fatalf("policy admin = %t, want %t", policy.admin, test.wantAdmin)
+			}
+			resolver.mu.Lock()
+			resolved := len(resolver.probed)
+			resolver.mu.Unlock()
+			if resolved != 0 {
+				t.Fatal("resolver ran before URL policy succeeded")
+			}
+			sent, _, _ := client.snapshot()
+			if len(sent) != 1 || !strings.Contains(sent[0].message.Text, test.want) {
+				t.Fatalf("URL policy reply = %+v", sent)
+			}
+		})
+	}
+}
+
 func testTelegramUTF16Units(value string) int {
 	units := 0
 	for _, r := range value {
 		units += utf16.RuneLen(r)
 	}
 	return units
+}
+
+type fakeTelegramURLPolicy struct {
+	err   error
+	admin bool
+}
+
+func (p *fakeTelegramURLPolicy) Validate(_ context.Context, _ string, admin bool) error {
+	p.admin = admin
+	return p.err
 }
 
 type gatedTelegramResolver struct {

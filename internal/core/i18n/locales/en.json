@@ -147,6 +147,8 @@
   "bot.entries_limit": "This link contains too many videos.",
   "bot.preview_timeout": "Preview lookup timed out. Please try again later.",
   "bot.queue_limit": "Your queue limit has been reached. Wait for active jobs to finish.",
+  "bot.link_not_allowed": "Generic links are available to administrators only.",
+  "bot.link_unsafe": "This link points to an unsafe or private network address.",
   "bot.job_line": "{state} {id}\nURL: {url}\nItem: {item_url}\nError: {error}",
   "bot.stats": "Total: {total}\nQueued: {queued}\nActive: {active}\nDone: {done}\nBlocked: {blocked}\nFailed: {failed}\nSkipped: {skipped}\nCancelled: {cancelled}",
   "bot.language_usage": "Usage: /lang en or /lang hu",

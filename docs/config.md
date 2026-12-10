@@ -62,6 +62,7 @@ telegram:
   max_concurrent_resolves: 2     # bounded yt-dlp preview lookups
   resolve_timeout: 30s           # timeout for one preview lookup
   preview_ttl: 15m               # callback state expiry
+  allow_generic_urls: false      # public generic sites for non-admin users; admins always may
   users:
     - id: 123456789
       role: admin                # admin or user; at least one admin
@@ -84,6 +85,10 @@ created with owner-only permissions.
 Telegram abuse limits are per local server process and apply independently to every allowlisted
 user. Expired previews release their capacity, and resolver calls beyond the concurrency limit wait
 inside the configured timeout instead of starting extra yt-dlp processes.
+
+Known video sites continue to resolve normally. Other sites are administrator-only unless
+`allow_generic_urls` is enabled. Generic hosts, redirects and dial-time DNS results are checked and
+loopback, private, link-local, unspecified and reserved targets are refused before yt-dlp runs.
 
 For `telegram.token_file`, an environment token in `YT2AORG_TELEGRAM_TOKEN` takes precedence.
 Otherwise the file and its directory must be private (`0600` file, `0700` directory on Unix).

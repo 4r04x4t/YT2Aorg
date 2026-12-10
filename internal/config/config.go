@@ -103,6 +103,8 @@ type Telegram struct {
 	PublicURL string `yaml:"public_url"`
 	// WebhookListen is the local HTTP address served behind a reverse proxy.
 	WebhookListen string `yaml:"webhook_listen"`
+	// AllowGenericURLs permits public generic sites for regular bot users.
+	AllowGenericURLs bool `yaml:"allow_generic_urls"`
 	// MaxPendingPreviews bounds unresolved and active previews per user.
 	MaxPendingPreviews int `yaml:"max_pending_previews"`
 	// MaxQueuedJobs bounds active jobs submitted by each bot user.

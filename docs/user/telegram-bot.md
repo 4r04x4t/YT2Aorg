@@ -50,6 +50,11 @@ Each allowlisted user has bounded pending previews and active jobs. Link expansi
 concurrency and preview time are capped independently; expired previews stop consuming capacity.
 Defaults and overrides are documented in `docs/config.md`.
 
+Known video sites use the normal yt-dlp flow. Other web links are administrator-only by default and
+are preflighted for public DNS and redirect targets; loopback, private, link-local and reserved
+addresses are refused. Set `telegram.allow_generic_urls` only to permit those same checked public
+generic links for ordinary users.
+
 ## Archive
 
 Send one or more links, or a `.txt` document with one link per line. YT2Aorg resolves each link and

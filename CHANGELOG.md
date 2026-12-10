@@ -85,9 +85,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   machine-local fetch settings only for each archive run and redacts them from persisted errors.
 - Telegram processing is restricted to private sender-owned chats and ignores edited messages,
   groups, supergroups and channels.
+- Generic Telegram links are protected by public-host, redirect and dial-time DNS checks, are
+  administrator-only by default, and can be enabled for normal users explicitly.
 
-<!-- Development handoff: T7 changed internal/adapters/telegram/update.go and telegram_test.go,
-docs/user/telegram-bot.md and CHANGELOG.md. Next pending M1 review fix: T8 SSRF and generic-link
-host validation. -->
+<!-- Development handoff: T8 added internal/adapters/urlcheck, bot URL policy injection, config and
+localized failures, and tests/docs. Next pending M1 review fix: T9 preserve newline formatting and
+sanitize interpolated values. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
