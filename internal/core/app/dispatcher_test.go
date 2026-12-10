@@ -316,7 +316,7 @@ func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 	}
 
 	first := dispatch()
-	requireRetryAt(t, first, now.Add(time.Minute+time.Second))
+	requireRetryAt(t, first, now.Add(time.Hour+time.Second))
 	if first.Options.Fetch.SleepRequests != 2*time.Second {
 		t.Fatalf("first retry request sleep = %s, want 2s", first.Options.Fetch.SleepRequests)
 	}
@@ -326,7 +326,7 @@ func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 
 	now = first.NotBefore
 	second := dispatch()
-	wantSecond := now.Add(2*time.Minute + time.Second)
+	wantSecond := now.Add(2*time.Hour + time.Second)
 	requireRetryAt(t, second, wantSecond)
 	if recovery.calls != 1 || second.Options.Fetch.Proxy != "" {
 		t.Fatalf("recovery calls=%d proxy=%q", recovery.calls, second.Options.Fetch.Proxy)
@@ -477,6 +477,57 @@ func TestDispatcherRunStopsAndReportsWaitErrors(t *testing.T) {
 	})
 }
 
+func TestDispatcherRunContinuesAfterPerJobFailure(t *testing.T) {
+	t.Parallel()
+
+	base := openDispatchStore(t, time.Now)
+	for i := range 2 {
+		mustDispatchEnqueue(t, base, domain.Job{
+			URL: fmt.Sprintf("https://example.test/per-job/%d", i),
+		})
+	}
+	store := &failFirstCompleteStore{JobStore: base}
+	ctx, cancel := context.WithCancel(t.Context())
+	runs := 0
+	d := Dispatcher{
+		Store: store,
+		Owner: "worker",
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(_ context.Context, urls []string, _ Options) (Report, error) {
+				runs++
+				if runs == 2 {
+					cancel()
+				}
+				return Report{Results: []Result{{
+					URL: urls[0], Status: StatusDone,
+				}}}, nil
+			}), nil
+		},
+	}
+	if err := d.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !store.failed {
+		t.Fatal("per-job complete was not exercised")
+	}
+	if runs != 2 {
+		t.Fatalf("runner calls = %d, want 2", runs)
+	}
+}
+
+type failFirstCompleteStore struct {
+	ports.JobStore
+	failed bool
+}
+
+func (s *failFirstCompleteStore) Complete(ctx context.Context, job domain.Job) error {
+	if !s.failed {
+		s.failed = true
+		return fmt.Errorf("persist first result: %w", domain.ErrJobLeaseLost)
+	}
+	return s.JobStore.Complete(ctx, job)
+}
+
 func TestDispatcherValidatesDependencies(t *testing.T) {
 	t.Parallel()
 
@@ -549,8 +600,11 @@ func TestDispatcherPausesOtherJobsForBlockedSite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get second: %v", err)
 	}
-	if stored.State != domain.JobQueued || !stored.NotBefore.Equal(now.Add(time.Minute)) {
+	if stored.State != domain.JobQueued || !stored.NotBefore.Equal(now.Add(time.Hour)) {
 		t.Fatalf("second job = state %q at %s", stored.State, stored.NotBefore)
+	}
+	if stored.Attempts != 0 {
+		t.Fatalf("paused lease counted as attempt: %d", stored.Attempts)
 	}
 	if runs != 1 {
 		t.Fatalf("runner calls = %d, want 1 while site is paused", runs)
@@ -564,9 +618,24 @@ func TestDispatcherWorkersShareSiteCooldown(t *testing.T) {
 	first := Dispatcher{Cooldown: cooldown}
 	second := Dispatcher{Cooldown: cooldown}
 	until := time.Date(2026, time.December, 10, 13, 0, 0, 0, time.UTC)
-	first.pauseSite("https://www.youtube.com/watch?v=one", until)
+	first.pauseSite(t.Context(), "https://www.youtube.com/watch?v=one", until)
 	if got, ok := second.pausedUntil("https://www.youtube.com/watch?v=two"); !ok || !got.Equal(until) {
 		t.Fatalf("shared cooldown = %s %t, want %s", got, ok, until)
+	}
+}
+
+func TestDispatcherReloadsPersistedSiteCooldown(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	first := Dispatcher{Store: store, Cooldown: &SiteCooldown{}}
+	until := now.Add(2 * time.Hour)
+	first.pauseSite(t.Context(), "https://www.youtube.com/watch?v=one", until)
+
+	second := Dispatcher{Store: store, Cooldown: &SiteCooldown{}}
+	got, paused, err := second.durablePausedUntil(
+		t.Context(), "https://music.youtube.com/watch?v=two")
+	if err != nil || !paused || !got.Equal(until) {
+		t.Fatalf("reloaded cooldown = %s %t %v", got, paused, err)
 	}
 }
 
@@ -638,8 +707,138 @@ func TestDispatcherReleasesCancelledJob(t *testing.T) {
 		t.Fatalf("get: %v", err)
 	}
 	if stored.State != domain.JobQueued || stored.ErrorKind != "cancelled" ||
-		!stored.NotBefore.Equal(now) {
+		!stored.NotBefore.Equal(now) || stored.Attempts != 0 {
 		t.Fatalf("released job = %+v", stored)
+	}
+}
+
+func TestDispatcherCapsCrashTakeoversWithoutRunning(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 15, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/crash-loop"})
+	for attempt := 1; attempt <= 2; attempt++ {
+		job, ok, err := store.Lease(t.Context(), fmt.Sprintf("crash-%d", attempt), time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("lease %d: ok=%t err=%v", attempt, ok, err)
+		}
+		job.ErrorKind = "cancelled"
+		if err := store.Fail(t.Context(), job, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := 0
+	d := Dispatcher{
+		Store: store, Owner: "worker", LeaseTTL: time.Minute, MaxAttempts: 2,
+		Now: func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			runs++
+			return nil, errors.New("must not run")
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 || stored.State != domain.JobFailed || stored.Attempts != 3 {
+		t.Fatalf("crash cap: runs=%d job=%+v", runs, stored)
+	}
+}
+
+func TestDispatcherFinalizesCompletedResultDuringShutdown(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/final"})
+	ctx, cancel := context.WithCancel(t.Context())
+	d := Dispatcher{
+		Store: store, Owner: "worker", LeaseTTL: time.Minute,
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				cancel()
+				return Report{Results: []Result{{
+					URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/final",
+				}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(ctx)
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobDone || stored.ItemURL == "" {
+		t.Fatalf("shutdown result = %+v", stored)
+	}
+}
+
+func TestDispatcherDefersDataCapUntilReset(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/data-cap"})
+	resetAt := now.Add(12 * time.Hour)
+	d := Dispatcher{
+		Store: store, Owner: "worker", LeaseTTL: time.Minute,
+		Now: func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				return Report{Results: []Result{{
+					URL: queued.URL, Status: StatusBlocked,
+					Err: &dataCapRetryError{retryAt: resetAt, message: "data cap reached"},
+				}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued || stored.Attempts != 0 ||
+		!stored.NotBefore.Equal(resetAt) || stored.ErrorKind != "data_cap" {
+		t.Fatalf("data-cap deferral = %+v", stored)
+	}
+}
+
+func TestDispatcherPausesBetweenSameSiteJobs(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	for i, raw := range []string{
+		"https://www.youtube.com/watch?v=one",
+		"https://m.youtube.com/watch?v=two",
+		"https://vimeo.com/three",
+	} {
+		mustDispatchEnqueue(t, store, domain.Job{URL: raw})
+		now = now.Add(time.Duration(i+1) * time.Second)
+	}
+	pauses := 0
+	d := Dispatcher{
+		Store: store, Owner: "worker", LeaseTTL: time.Minute,
+		Pause: func(context.Context) error {
+			pauses++
+			return nil
+		},
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(_ context.Context, urls []string, _ Options) (Report, error) {
+				return Report{Results: []Result{{URL: urls[0], Status: StatusDone}}}, nil
+			}), nil
+		},
+	}
+	for range 3 {
+		handled, err := d.DispatchNext(t.Context())
+		if err != nil || !handled {
+			t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+		}
+	}
+	if pauses != 1 {
+		t.Fatalf("same-site pauses = %d, want 1", pauses)
 	}
 }
 
@@ -876,7 +1075,8 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 
 	store := openDispatchStore(t, time.Now)
 	queued := mustDispatchEnqueue(t, store, domain.Job{
-		URL: "https://example.test/runtime-fetch",
+		URL:        "https://example.test/runtime-fetch",
+		Identifier: "persisted-item",
 		Options: domain.JobOptions{Fetch: domain.FetchOptions{
 			Proxy:       "socks5://stored:stored-secret@example.test:1080",
 			CookiesFile: "/stored/cookie-secret.txt",
@@ -898,7 +1098,8 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 			factorySawSecrets = job.Options.Fetch.Proxy != "" || job.Options.Fetch.CookiesFile != ""
 			return dispatchRunnerFunc(func(_ context.Context, _ []string, options Options) (Report, error) {
 				runnerSawRuntime = options.Fetch.Proxy == runtimeFetch.Proxy &&
-					options.Fetch.CookiesFile == runtimeFetch.CookiesFile
+					options.Fetch.CookiesFile == runtimeFetch.CookiesFile &&
+					options.ResumeIdentifier == "persisted-item"
 				return Report{Results: []Result{{URL: queued.URL, Status: StatusDone}}}, nil
 			}), nil
 		},
@@ -961,6 +1162,16 @@ func TestDispatcherDefaultsAndResultHelpers(t *testing.T) {
 	}
 	if siteKey("not a URL") != "not a URL" {
 		t.Fatal("invalid URL changed")
+	}
+	for _, raw := range []string{
+		"https://youtu.be/x", "https://music.youtube.com/watch?v=x", "https://m.youtube.com/watch?v=x",
+	} {
+		if got := siteKey(raw); got != "youtube.com" {
+			t.Fatalf("siteKey(%q) = %q", raw, got)
+		}
+	}
+	if got := siteKey("https://media.example.co.uk/video"); got != "example.co.uk" {
+		t.Fatalf("registrable site key = %q", got)
 	}
 	if _, ok := progressState(EventDone); ok {
 		t.Fatal("done event mapped to an active state")

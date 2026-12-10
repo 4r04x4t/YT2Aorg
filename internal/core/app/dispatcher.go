@@ -23,6 +23,9 @@ const (
 	defaultBackoffMax      = 30 * time.Minute
 	defaultMaxAttempts     = 5
 	maxRequestSleepOnRetry = time.Minute
+	defaultSiteCooldown    = time.Hour
+	maxSiteCooldown        = 24 * time.Hour
+	shutdownPersistTimeout = 5 * time.Second
 )
 
 // ArchiveJobRunner archives the video behind one job URL.
@@ -42,6 +45,11 @@ type SiteCooldown struct {
 	until map[string]time.Time
 }
 
+type siteCooldownStore interface {
+	PauseSite(context.Context, string, time.Time) error
+	PausedUntil(context.Context, string) (time.Time, bool, error)
+}
+
 // Dispatcher leases durable jobs, runs the archiving pipeline, renews leases
 // and persists retry or terminal outcomes.
 type Dispatcher struct {
@@ -50,6 +58,8 @@ type Dispatcher struct {
 	Notifier      ports.Notifier
 	Recovery      ports.BotCheckRecovery
 	Logger        *slog.Logger
+	// Pause runs between consecutive jobs for the same site.
+	Pause func(context.Context) error
 	// RuntimeFetch supplies machine-local proxy and cookie settings. They are
 	// intentionally absent from persisted jobs.
 	RuntimeFetch domain.FetchOptions
@@ -73,6 +83,7 @@ type Dispatcher struct {
 
 	siteMu     sync.Mutex
 	sitePaused map[string]time.Time
+	lastSite   string
 }
 
 // Run dispatches jobs until ctx is cancelled. A cancelled serve process
@@ -81,6 +92,9 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 	for {
 		handled, err := d.DispatchNext(ctx)
 		if err != nil {
+			if handled {
+				continue
+			}
 			return err
 		}
 		if ctx.Err() != nil {
@@ -117,16 +131,38 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	if job.Attempts > d.maxAttempts() {
+		job.State = domain.JobFailed
+		job.ErrorKind = "attempts_exhausted"
+		job.ErrorMessage = "job exhausted its lease attempts"
+		return true, d.complete(ctx, &job)
+	}
 	d.logJobState(job, domain.JobLeased)
-	if until, paused := d.pausedUntil(job.URL); paused && until.After(d.now()) {
+	until, paused, err := d.durablePausedUntil(ctx, job.URL)
+	if err != nil {
+		return true, fmt.Errorf("read site cooldown: %w", err)
+	}
+	if paused && until.After(d.now()) {
 		job.ErrorKind = "bot_check"
 		job.ErrorMessage = "site requests are paused"
-		if err := d.failAt(ctx, job, until); err != nil {
+		if err := d.deferJob(ctx, job, until); err != nil {
 			return true, fmt.Errorf("defer paused job: %w", err)
 		}
 		return true, nil
 	}
-	return true, d.process(ctx, job)
+	site := siteKey(job.URL)
+	err = d.process(ctx, job)
+	d.siteMu.Lock()
+	shouldPause := d.lastSite == site
+	d.lastSite = site
+	d.siteMu.Unlock()
+	if shouldPause && d.Pause != nil && ctx.Err() == nil {
+		err = errors.Join(err, d.Pause(ctx))
+	}
+	if err != nil {
+		d.logJobFailure(job, err)
+	}
+	return true, err
 }
 
 func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
@@ -155,6 +191,9 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
 		options := jobOptions(job.Options)
 		options.Fetch.Proxy = d.RuntimeFetch.Proxy
 		options.Fetch.CookiesFile = d.RuntimeFetch.CookiesFile
+		if job.ItemURL == "" {
+			options.ResumeIdentifier = job.Identifier
+		}
 		options.OnEvent = onEvent
 		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, options)
 	}
@@ -163,7 +202,19 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
 	eventMu.Lock()
 	err := errors.Join(factoryErr, runErr, progressErr)
 	eventMu.Unlock()
+	return d.finishProcess(ctx, job, report, heartbeatErr, err, factoryErr, runErr, progressErr)
+}
 
+func (d *Dispatcher) finishProcess(
+	ctx context.Context,
+	job domain.Job,
+	report Report,
+	heartbeatErr error,
+	combinedErr error,
+	factoryErr error,
+	runErr error,
+	progressErr error,
+) error {
 	if errors.Is(heartbeatErr, domain.ErrJobLeaseLost) {
 		return nil
 	}
@@ -171,9 +222,12 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
 		return fmt.Errorf("renew job lease: %w", heartbeatErr)
 	}
 	if ctx.Err() != nil {
+		if factoryErr == nil && runErr == nil && progressErr == nil {
+			return d.finishShutdownResult(ctx, job, report)
+		}
 		return d.releaseCancelled(ctx, job)
 	}
-	if errors.Is(err, domain.ErrJobLeaseLost) {
+	if errors.Is(combinedErr, domain.ErrJobLeaseLost) {
 		return nil
 	}
 	if factoryErr != nil {
@@ -190,6 +244,20 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
 		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: err})
 	}
 	return d.finish(ctx, job, result)
+}
+
+func (d *Dispatcher) finishShutdownResult(
+	ctx context.Context,
+	job domain.Job,
+	report Report,
+) error {
+	result, err := oneResult(job.URL, report)
+	if err != nil {
+		result = Result{URL: job.URL, Status: StatusFailed, Err: err}
+	}
+	finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownPersistTimeout)
+	defer cancel()
+	return d.finish(finalCtx, job, result)
 }
 
 func (d *Dispatcher) startHeartbeat(
@@ -267,6 +335,13 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusSkipped:
 		job.State = domain.JobSkipped
 		return d.complete(ctx, &job)
+	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrDataCap):
+		var retry *dataCapRetryError
+		if errors.As(result.Err, &retry) && retry.retryAt.After(d.now()) {
+			return d.deferJob(ctx, job, retry.retryAt)
+		}
+		job.State = domain.JobBlocked
+		return d.complete(ctx, &job)
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrBotCheck):
 		return d.handleBotCheck(ctx, job)
 	case result.Status == StatusBlocked:
@@ -286,9 +361,10 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 }
 
 func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
+	until := d.botCheckRetryAt(job.Attempts)
 	if job.Attempts >= d.maxAttempts() {
 		job.State = domain.JobBlocked
-		d.pauseSite(job.URL, d.retryAt(job.Attempts))
+		d.pauseSite(ctx, job.URL, until)
 		return d.complete(ctx, &job)
 	}
 	if job.Attempts == 1 {
@@ -296,16 +372,16 @@ func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
 	} else if d.Recovery != nil {
 		options, changed, err := d.Recovery.Prepare(ctx, job)
 		if err != nil {
-			failErr := d.failAt(ctx, job, d.retryAt(job.Attempts))
+			d.pauseSite(ctx, job.URL, until)
+			failErr := d.failAt(ctx, job, until)
 			return errors.Join(fmt.Errorf("prepare bot-check recovery: %w", err), failErr)
 		}
 		if changed {
 			job.Options = options.Durable()
 		}
 	}
-	delay := d.retryAt(job.Attempts)
-	d.pauseSite(job.URL, delay)
-	return d.failAt(ctx, job, delay)
+	d.pauseSite(ctx, job.URL, until)
+	return d.failAt(ctx, job, until)
 }
 
 func (d *Dispatcher) retry(ctx context.Context, job domain.Job) error {
@@ -314,6 +390,14 @@ func (d *Dispatcher) retry(ctx context.Context, job domain.Job) error {
 
 func (d *Dispatcher) failAt(ctx context.Context, job domain.Job, retryAt time.Time) error {
 	if err := d.Store.Fail(ctx, job, retryAt); err != nil {
+		return err
+	}
+	d.logJobState(job, domain.JobQueued)
+	return nil
+}
+
+func (d *Dispatcher) deferJob(ctx context.Context, job domain.Job, notBefore time.Time) error {
+	if err := d.Store.Defer(ctx, job, notBefore); err != nil {
 		return err
 	}
 	d.logJobState(job, domain.JobQueued)
@@ -362,13 +446,31 @@ func (d *Dispatcher) logJobState(job domain.Job, state domain.JobState) {
 	)
 }
 
+func (d *Dispatcher) logJobFailure(job domain.Job, err error) {
+	if d.Logger == nil {
+		return
+	}
+	site := "unknown"
+	parsed, parseErr := url.Parse(job.URL)
+	if parseErr == nil && parsed.Hostname() != "" {
+		site = strings.ToLower(parsed.Hostname())
+	}
+	d.Logger.Warn(
+		"job processing failed",
+		"job_id", job.ID,
+		"site", site,
+		"identifier", job.Identifier,
+		"error_type", fmt.Sprintf("%T", err),
+	)
+}
+
 func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error {
 	now := d.now()
 	job.ErrorKind = "cancelled"
 	job.ErrorMessage = context.Canceled.Error()
 	job.State = domain.JobQueued
 	releaseCtx := context.WithoutCancel(ctx)
-	if err := d.Store.Fail(releaseCtx, job, now); err != nil {
+	if err := d.Store.Defer(releaseCtx, job, now); err != nil {
 		if errors.Is(err, domain.ErrJobLeaseLost) {
 			return nil
 		}
@@ -380,6 +482,18 @@ func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error
 
 func (d *Dispatcher) retryAt(attempt int) time.Time {
 	return d.now().Add(d.backoff(attempt))
+}
+
+func (d *Dispatcher) botCheckRetryAt(attempt int) time.Time {
+	delay := defaultSiteCooldown
+	for i := 1; i < attempt && delay < maxSiteCooldown; i++ {
+		if delay > maxSiteCooldown/2 {
+			delay = maxSiteCooldown
+		} else {
+			delay *= 2
+		}
+	}
+	return d.now().Add(min(delay+d.jitter(delay), maxSiteCooldown))
 }
 
 func (d *Dispatcher) backoff(attempt int) time.Duration {
@@ -408,19 +522,24 @@ func (d *Dispatcher) validate() error {
 	}
 }
 
-func (d *Dispatcher) pauseSite(raw string, until time.Time) {
-	if d.Cooldown != nil {
-		d.Cooldown.pause(siteKey(raw), until)
-		return
-	}
+func (d *Dispatcher) pauseSite(ctx context.Context, raw string, until time.Time) {
 	key := siteKey(raw)
-	d.siteMu.Lock()
-	defer d.siteMu.Unlock()
-	if d.sitePaused == nil {
-		d.sitePaused = make(map[string]time.Time)
+	if d.Cooldown != nil {
+		d.Cooldown.pause(key, until)
+	} else {
+		d.siteMu.Lock()
+		if d.sitePaused == nil {
+			d.sitePaused = make(map[string]time.Time)
+		}
+		if current := d.sitePaused[key]; until.After(current) {
+			d.sitePaused[key] = until
+		}
+		d.siteMu.Unlock()
 	}
-	if current := d.sitePaused[key]; until.After(current) {
-		d.sitePaused[key] = until
+	if store, ok := d.Store.(siteCooldownStore); ok {
+		if err := store.PauseSite(ctx, key, until); err != nil && d.Logger != nil {
+			d.Logger.Warn("site cooldown persistence failed", "site", key, "error_type", fmt.Sprintf("%T", err))
+		}
 	}
 }
 
@@ -432,6 +551,26 @@ func (d *Dispatcher) pausedUntil(raw string) (time.Time, bool) {
 	defer d.siteMu.Unlock()
 	until, ok := d.sitePaused[siteKey(raw)]
 	return until, ok
+}
+
+func (d *Dispatcher) durablePausedUntil(
+	ctx context.Context,
+	raw string,
+) (time.Time, bool, error) {
+	until, ok := d.pausedUntil(raw)
+	if ok {
+		return until, true, nil
+	}
+	store, ok := d.Store.(siteCooldownStore)
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	until, ok, err := store.PausedUntil(ctx, siteKey(raw))
+	if err != nil || !ok {
+		return until, ok, err
+	}
+	d.pauseSite(ctx, raw, until)
+	return until, true, nil
 }
 
 func (c *SiteCooldown) pause(site string, until time.Time) {
@@ -571,7 +710,23 @@ func slowerRequestSleep(current time.Duration) time.Duration {
 func siteKey(raw string) string {
 	u, err := url.Parse(raw)
 	if err == nil && u.Hostname() != "" {
-		return strings.ToLower(u.Hostname())
+		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		switch host {
+		case "youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com":
+			return "youtube.com"
+		}
+		labels := strings.Split(host, ".")
+		if len(labels) <= 2 {
+			return host
+		}
+		multiLabel := map[string]bool{
+			"co.uk": true, "org.uk": true, "com.au": true,
+			"co.jp": true, "co.nz": true, "com.br": true,
+		}
+		if multiLabel[strings.Join(labels[len(labels)-2:], ".")] && len(labels) >= 3 {
+			return strings.Join(labels[len(labels)-3:], ".")
+		}
+		return strings.Join(labels[len(labels)-2:], ".")
 	}
 	return raw
 }
