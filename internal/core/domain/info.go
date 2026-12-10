@@ -35,8 +35,13 @@ type Info struct {
 	Duration       float64  `json:"duration"`
 	Filesize       int64    `json:"filesize"`
 	FilesizeApprox int64    `json:"filesize_approx"`
-	Ext            string   `json:"ext"`
-	Type           string   `json:"_type"`
+	// Tbr is the total bitrate in kbit/s.
+	Tbr float64 `json:"tbr"`
+	// RequestedFormats are the formats yt-dlp selected to merge (video and
+	// audio); empty when a single format was selected.
+	RequestedFormats []Format `json:"requested_formats"`
+	Ext              string   `json:"ext"`
+	Type             string   `json:"_type"`
 
 	// Raw is the complete info.json document as read.
 	Raw json.RawMessage `json:"-"`
@@ -61,11 +66,52 @@ func ParseInfo(data []byte) (Info, error) {
 	return info, nil
 }
 
-// EstimatedSize returns the exact or approximate size in bytes, or 0 when
-// yt-dlp reported neither.
+// Format is one media format yt-dlp selected.
+type Format struct {
+	FormatID       string  `json:"format_id"`
+	Filesize       int64   `json:"filesize"`
+	FilesizeApprox int64   `json:"filesize_approx"`
+	Tbr            float64 `json:"tbr"`
+}
+
+// size returns the format's size in bytes: exact, approximate, or bitrate
+// times duration; 0 when unknown.
+func (f Format) size(duration float64) int64 {
+	return sizeOf(f.Filesize, f.FilesizeApprox, f.Tbr, duration)
+}
+
+// EstimatedSize returns the expected download size in bytes: the sum of the
+// selected formats (each from its exact size, approximate size, or bitrate
+// times duration), or 0 when any part is unknown.
 func (i Info) EstimatedSize() int64 {
-	if i.Filesize > 0 {
-		return i.Filesize
+	if len(i.RequestedFormats) == 0 {
+		return sizeOf(i.Filesize, i.FilesizeApprox, i.Tbr, i.Duration)
 	}
-	return i.FilesizeApprox
+	var total int64
+	for _, f := range i.RequestedFormats {
+		n := f.size(i.Duration)
+		if n <= 0 {
+			return 0
+		}
+		total += n
+	}
+	return total
+}
+
+// Streams reports how many media streams the download consists of.
+func (i Info) Streams() int {
+	return max(len(i.RequestedFormats), 1)
+}
+
+// sizeOf picks the best available size; kbit/s × seconds ÷ 8 × 1000 bytes.
+func sizeOf(exact, approx int64, tbr, duration float64) int64 {
+	switch {
+	case exact > 0:
+		return exact
+	case approx > 0:
+		return approx
+	case tbr > 0 && duration > 0:
+		return int64(tbr * duration * 1000 / 8)
+	}
+	return 0
 }

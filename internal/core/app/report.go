@@ -37,7 +37,8 @@ type Result struct {
 	Err error
 }
 
-// skip marks the result as already archived.
+// skip marks the result as already archived, or as blocked when the existing
+// item holds no media file (the user decides with FillIncomplete).
 func (r *Result) skip(existing domain.ExistingItem) Result {
 	r.Status = StatusSkipped
 	r.Identifier = existing.Identifier
@@ -46,6 +47,10 @@ func (r *Result) skip(existing domain.ExistingItem) Result {
 		r.ItemURL = itemURL(existing.Identifier)
 	}
 	r.Err = domain.ErrAlreadyArchived
+	if !existing.HasMedia {
+		r.Status = StatusBlocked
+		r.Err = domain.ErrIncompleteItem
+	}
 	return *r
 }
 

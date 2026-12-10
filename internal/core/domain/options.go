@@ -19,6 +19,9 @@ type FetchOptions struct {
 	Proxy string
 	// Streams selects muxing or separate streams; "" means StreamsMux.
 	Streams StreamMode
+	// MaxFilesize, when positive, makes the downloader refuse media larger
+	// than this many bytes (used when the size is not known in advance).
+	MaxFilesize int64
 }
 
 // Mode returns the effective stream mode.

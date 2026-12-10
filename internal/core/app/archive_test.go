@@ -38,6 +38,7 @@ func newEnv() *env {
 		resolver: &fakeResolver{
 			entries: map[string][]ports.Entry{
 				videoURL:   {{ID: a.ID, Extractor: "youtube", URL: videoURL}},
+				video2URL:  {{ID: b.ID, Extractor: "youtube", URL: video2URL}},
 				channelURL: {{ID: a.ID, Extractor: "youtube", URL: videoURL}, {ID: b.ID, Extractor: "youtube", URL: video2URL}},
 			},
 			infos: map[string]domain.Info{videoURL: a, video2URL: b},
@@ -112,7 +113,7 @@ func TestArchiveSkipsExistingWithoutProbeOrDownload(t *testing.T) {
 
 func TestArchiveChannelProcessesEachVideoInTurn(t *testing.T) {
 	e := newEnv()
-	e.archive.existing["youtube-bbbbbbbbbbb"] = domain.ExistingItem{Identifier: "youtube-bbbbbbbbbbb"}
+	e.archive.existing["youtube-bbbbbbbbbbb"] = domain.ExistingItem{Identifier: "youtube-bbbbbbbbbbb", HasMedia: true}
 	rep, err := e.archiver(t).Archive(context.Background(), channelURL, Options{Collection: "my_collection"})
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +288,9 @@ func TestArchiveDataAndStorageCaps(t *testing.T) {
 		wantErr    error
 		wantRecord int64
 	}{
-		{name: "no cap", budget: &fakeBudget{}, wantStatus: StatusDone, wantRecord: 2 * int64(5+len(`{"scrubbed":true}`))},
+		// Download: media + original info.json; upload: media + scrubbed info.json.
+		{name: "no cap", budget: &fakeBudget{}, wantStatus: StatusDone,
+			wantRecord: int64(5+len(testInfo("aaaaaaaaaaa", videoURL).Raw)) + int64(5+len(`{"scrubbed":true}`))},
 		{name: "cap with room", budget: &fakeBudget{remaining: 1000, limited: true}, wantStatus: StatusDone},
 		{name: "cap exhausted", budget: &fakeBudget{remaining: 150, limited: true}, wantStatus: StatusBlocked, wantErr: domain.ErrDataCap},
 		{name: "budget error", budget: &fakeBudget{err: errors.New("db")}, wantStatus: StatusFailed},
@@ -469,5 +472,66 @@ func TestResultFor(t *testing.T) {
 	}
 	if r := ResultFor("u", domain.ErrUnavailable); r.Status != StatusFailed {
 		t.Errorf("r = %+v", r)
+	}
+}
+
+func TestArchiveIncompleteItem(t *testing.T) {
+	for _, fill := range []bool{false, true} {
+		e := newEnv()
+		e.archive.existing["youtube-aaaaaaaaaaa"] = domain.ExistingItem{Identifier: "youtube-aaaaaaaaaaa", HasMedia: false}
+		rep, err := e.archiver(t).Archive(context.Background(), videoURL, Options{FillIncomplete: fill})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := rep.Results[0]
+		if !fill && (r.Status != StatusBlocked || !errors.Is(r.Err, domain.ErrIncompleteItem)) {
+			t.Errorf("without fill: %+v", r)
+		}
+		if fill && (r.Status != StatusDone || len(e.archive.uploaded) != 1) {
+			t.Errorf("with fill: %+v uploads=%d", r, len(e.archive.uploaded))
+		}
+	}
+}
+
+func TestArchiveChargesFailedTransfers(t *testing.T) {
+	e := newEnv()
+	e.archive.uploadErr = errors.New("connection reset")
+	b := &fakeBudget{remaining: 1 << 30, limited: true}
+	a := e.archiver(t)
+	a.Budget = b
+	rep, _ := a.Archive(context.Background(), videoURL, Options{})
+	if rep.Results[0].Status != StatusFailed || b.recorded == 0 {
+		t.Fatalf("status %s recorded %d", rep.Results[0].Status, b.recorded)
+	}
+	e2 := newEnv()
+	e2.downloader.err = map[string]error{videoURL: domain.ErrUnavailable}
+	b2 := &fakeBudget{remaining: 1 << 30, limited: true}
+	a2 := e2.archiver(t)
+	a2.Budget = b2
+	_, _ = a2.Archive(context.Background(), videoURL, Options{})
+	if b2.recorded != 0 {
+		t.Errorf("nothing was written, recorded = %d", b2.recorded)
+	}
+}
+
+func TestNeedFor(t *testing.T) {
+	a := &Archiver{}
+	two := domain.Info{RequestedFormats: []domain.Format{{Filesize: 100}, {Filesize: 50}}}
+	if n := a.needFor(two, domain.StreamsMux); n.disk != 300 || n.data != 300 || !n.known {
+		t.Errorf("mux of two streams: %+v", n)
+	}
+	if n := a.needFor(two, domain.StreamsSeparate); n.disk != 150 {
+		t.Errorf("separate: %+v", n)
+	}
+	if n := a.needFor(domain.Info{}, domain.StreamsMux); n.known || n.disk != uint64(DefaultUnknownSize) || n.maxFilesize != DefaultUnknownSize {
+		t.Errorf("unknown: %+v", n)
+	}
+	capped := &Archiver{MaxWorkBytes: 1000}
+	if n := capped.needFor(domain.Info{RequestedFormats: []domain.Format{{}, {}}}, domain.StreamsMux); n.disk != 1000 || n.maxFilesize != 500 {
+		t.Errorf("unknown under cap: %+v", n)
+	}
+	custom := &Archiver{UnknownSize: 10}
+	if n := custom.needFor(domain.Info{}, domain.StreamsSeparate); n.disk != 10 || n.data != 20 {
+		t.Errorf("custom unknown: %+v", n)
 	}
 }

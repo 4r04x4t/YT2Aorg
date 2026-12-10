@@ -9,6 +9,10 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
+// DefaultUnknownSize is assumed for a video whose size yt-dlp cannot tell in
+// advance, so caps and free-space checks stay conservative.
+const DefaultUnknownSize int64 = 2_000_000_000
+
 // claims tracks disk space and data budget promised to videos in progress,
 // so parallel workers never overbook the disk, the storage cap or the data
 // cap. A video that would fit once other downloads finish waits for them.
@@ -25,18 +29,58 @@ type claim struct {
 	dir  string
 	disk uint64
 	data int64
+	// maxFilesize limits a download whose size was unknown (0 = no limit).
+	maxFilesize int64
+}
+
+// need describes the room one video requires.
+type need struct {
+	// disk is the working space: merging keeps the separate streams and the
+	// merged file on disk at the same time, so it is twice the media size.
+	disk uint64
+	// data is the traffic: downloaded once and uploaded once.
+	data int64
+	// known reports whether yt-dlp told the size.
+	known bool
+	// maxFilesize limits the download when the size is not known.
+	maxFilesize int64
 }
 
 // errWait means the claim fits only after other claims are released.
 var errWait = errors.New("wait for other downloads")
 
-// claim chooses the directory for info's download and reserves its estimated
-// size there and against the caps, waiting while other downloads hold the
-// needed room. Release it with a.release.
-func (a *Archiver) claim(ctx context.Context, info domain.Info) (claim, error) {
-	size := max(info.EstimatedSize(), 0)
+// needFor computes the room info needs in the given stream mode.
+func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) need {
+	size, known := info.EstimatedSize(), true
+	var maxFile int64
+	if size <= 0 {
+		known = false
+		size = a.UnknownSize
+		if size <= 0 {
+			size = DefaultUnknownSize
+		}
+		if a.MaxWorkBytes > 0 && uint64(size) > a.MaxWorkBytes {
+			size = int64(min(a.MaxWorkBytes, 1<<62)) // #nosec G115 -- capped below MaxInt64
+		}
+		maxFile = size
+	}
+	work := uint64(size) // #nosec G115 -- size is positive
+	if mode == domain.StreamsMux && info.Streams() > 1 {
+		work *= 2
+	}
+	if !known && mode == domain.StreamsMux && a.MaxWorkBytes > 0 {
+		work = uint64(size) // #nosec G115 -- the cap bounds the merged output
+		maxFile = size / 2
+	}
+	return need{disk: work, data: 2 * size, known: known, maxFilesize: maxFile}
+}
+
+// claim reserves room for info's download, waiting while other downloads
+// hold it. Release it with a.release.
+func (a *Archiver) claim(ctx context.Context, info domain.Info, mode domain.StreamMode) (claim, error) {
+	n := a.needFor(info, mode)
 	for {
-		cl, wait, err := a.tryClaim(ctx, size)
+		cl, wait, err := a.tryClaim(ctx, n)
 		if !errors.Is(err, errWait) {
 			return cl, err
 		}
@@ -50,9 +94,7 @@ func (a *Archiver) claim(ctx context.Context, info domain.Info) (claim, error) {
 
 // tryClaim makes one attempt. It returns errWait with a channel that closes on
 // the next release when the video fits only after other claims are released.
-func (a *Archiver) tryClaim(ctx context.Context, estimate int64) (claim, <-chan struct{}, error) {
-	size := uint64(estimate) // #nosec G115 -- estimate is never negative
-	data := 2 * estimate     // downloaded once, uploaded once
+func (a *Archiver) tryClaim(ctx context.Context, n need) (claim, <-chan struct{}, error) {
 	c := &a.claims
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -60,13 +102,13 @@ func (a *Archiver) tryClaim(ctx context.Context, estimate int64) (claim, <-chan 
 		c.disk = map[string]uint64{}
 		c.changed = make(chan struct{})
 	}
-	err := a.checkStorageCap(size, c.total)
+	err := a.checkStorageCap(n.disk, c.total)
 	if err == nil {
-		err = a.checkBudget(ctx, data, c.data)
+		err = a.checkBudget(ctx, n.data, c.data)
 	}
 	var dir string
 	if err == nil {
-		dir, err = a.chooseDir(size, c.disk)
+		dir, err = a.chooseDir(n, c.disk)
 	}
 	if errors.Is(err, errWait) {
 		return claim{}, c.changed, err
@@ -74,10 +116,10 @@ func (a *Archiver) tryClaim(ctx context.Context, estimate int64) (claim, <-chan 
 	if err != nil {
 		return claim{}, nil, err
 	}
-	c.disk[dir] += size
-	c.total += size
-	c.data += data
-	return claim{dir: dir, disk: size, data: data}, nil, nil
+	c.disk[dir] += n.disk
+	c.total += n.disk
+	c.data += n.data
+	return claim{dir: dir, disk: n.disk, data: n.data, maxFilesize: n.maxFilesize}, nil, nil
 }
 
 // release returns a claim's reservations and wakes waiting workers.
@@ -97,19 +139,20 @@ func (a *Archiver) checkStorageCap(size, inUse uint64) error {
 	if a.MaxWorkBytes == 0 || inUse+size <= a.MaxWorkBytes {
 		return nil
 	}
-	if size <= a.MaxWorkBytes {
+	if size <= a.MaxWorkBytes && inUse > 0 {
 		return errWait
 	}
-	return fmt.Errorf("%w: video needs %d bytes, storage cap is %d", domain.ErrNeedsSpace, size, a.MaxWorkBytes)
+	return fmt.Errorf("%w: video needs %d bytes of working space, storage cap is %d", domain.ErrNeedsSpace, size, a.MaxWorkBytes)
 }
 
 // chooseDir returns RAMDir when the video's known size fits there, otherwise
-// WorkDir when it fits, errWait when it fits after other downloads finish,
-// otherwise ErrNeedsSpace.
-func (a *Archiver) chooseDir(size uint64, claimed map[string]uint64) (string, error) {
-	need := a.ReserveBytes + size
-	if a.RAMDir != "" && size > 0 {
-		if free, err := a.Disk.Free(a.RAMDir); err == nil && free >= need+claimed[a.RAMDir] {
+// WorkDir when it fits, errWait while other downloads use the room it needs,
+// otherwise ErrNeedsSpace. Free space already shrinks while other downloads
+// write, so any claim in progress means "wait", never "fail".
+func (a *Archiver) chooseDir(n need, claimed map[string]uint64) (string, error) {
+	want := a.ReserveBytes + n.disk
+	if a.RAMDir != "" && n.known {
+		if free, err := a.Disk.Free(a.RAMDir); err == nil && free >= want+claimed[a.RAMDir] {
 			return a.RAMDir, nil
 		}
 	}
@@ -118,12 +161,12 @@ func (a *Archiver) chooseDir(size uint64, claimed map[string]uint64) (string, er
 		return "", fmt.Errorf("check free space: %w", err)
 	}
 	switch {
-	case free >= need+claimed[a.WorkDir]:
+	case free >= want+claimed[a.WorkDir]:
 		return a.WorkDir, nil
-	case free >= need:
+	case claimed[a.WorkDir] > 0:
 		return "", errWait
 	}
-	return "", fmt.Errorf("%w: need %d bytes, %d free", domain.ErrNeedsSpace, need, free)
+	return "", fmt.Errorf("%w: need %d bytes, %d free", domain.ErrNeedsSpace, want, free)
 }
 
 // checkBudget fails when the data cap cannot cover need bytes; it returns
@@ -139,7 +182,7 @@ func (a *Archiver) checkBudget(ctx context.Context, need, pending int64) error {
 	switch {
 	case !limited || remaining-pending >= need:
 		return nil
-	case remaining >= need:
+	case pending > 0:
 		return errWait
 	}
 	return fmt.Errorf("%w: need %d bytes, %d left", domain.ErrDataCap, need, remaining)

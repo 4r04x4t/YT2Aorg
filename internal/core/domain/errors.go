@@ -22,6 +22,9 @@ var (
 	ErrIncompleteDownload = errors.New("download incomplete")
 	// ErrDataCap reports that the configured data cap for the period is used up.
 	ErrDataCap = errors.New("data cap reached")
+	// ErrIncompleteItem reports an existing item that holds no video or audio
+	// file, for example after an interrupted upload.
+	ErrIncompleteItem = errors.New("item exists but has no media file")
 	// ErrInvalidInfo reports yt-dlp metadata that lacks required fields.
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.

@@ -11,76 +11,110 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
-// runAll processes entries with a.Workers workers (at least one) and returns
-// the results in entry order. A bot check stops new work: entries not yet
+// job is one unit of a run: a video to archive, or a link that already has
+// its result (it could not be resolved).
+type job struct {
+	entry ports.Entry
+	done  *Result
+}
+
+// runAll processes entries with a.Workers workers (at least one).
+func (a *Archiver) runAll(ctx context.Context, entries []ports.Entry, opts Options) (Report, error) {
+	jobs := make([]job, len(entries))
+	for i, e := range entries {
+		jobs[i] = job{entry: e}
+	}
+	return a.runJobs(ctx, jobs, opts)
+}
+
+// runJobs processes jobs with a.Workers workers (at least one) and returns
+// the results in job order. A bot check stops new work: videos not yet
 // started are reported as blocked. A failing Pause (cancelled context) stops
 // new work and is returned.
-func (a *Archiver) runAll(ctx context.Context, entries []ports.Entry, opts Options) (Report, error) {
-	results := make([]*Result, len(entries))
-	var (
-		blocked  atomic.Bool
-		stopErr  error
-		stopOnce sync.Once
-		stopped  = make(chan struct{})
-		wg       sync.WaitGroup
-	)
-	stop := func(err error) {
-		stopOnce.Do(func() { stopErr = err; close(stopped) })
-	}
-	jobs := make(chan int)
-	for range min(max(a.Workers, 1), len(entries)) {
+func (a *Archiver) runJobs(ctx context.Context, jobs []job, opts Options) (Report, error) {
+	r := &run{a: a, jobs: jobs, opts: opts, results: make([]*Result, len(jobs)), stopped: make(chan struct{})}
+	queue := make(chan int)
+	var wg sync.WaitGroup
+	for range min(max(a.Workers, 1), max(len(jobs), 1)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			started := 0
-			for i := range jobs {
-				if blocked.Load() {
-					results[i] = notAttempted(entries[i])
-					continue
-				}
-				if started > 0 && a.Pause != nil {
-					if err := a.Pause(ctx); err != nil {
-						stop(err)
-						continue
-					}
-				}
-				started++
-				res := a.archiveOne(ctx, entries[i], opts)
-				results[i] = &res
-				// A bot check applies to the whole address: stop instead of hammering.
-				if errors.Is(res.Err, domain.ErrBotCheck) {
-					blocked.Store(true)
-				}
-			}
+			r.work(ctx, queue)
 		}()
 	}
 feed:
-	for i := range entries {
+	for i := range jobs {
 		select {
-		case jobs <- i:
+		case queue <- i:
 		case <-ctx.Done():
 			break feed
-		case <-stopped:
+		case <-r.stopped:
 			break feed
 		}
 	}
-	close(jobs)
+	close(queue)
 	wg.Wait()
 
 	var rep Report
-	for _, r := range results {
-		if r != nil {
-			rep.Results = append(rep.Results, *r)
+	for _, res := range r.results {
+		if res != nil {
+			rep.Results = append(rep.Results, *res)
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return rep, err
 	}
-	return rep, stopErr
+	return rep, r.stopErr
 }
 
-// notAttempted reports an entry skipped because an earlier video hit a bot check.
-func notAttempted(e ports.Entry) *Result {
-	return &Result{URL: e.URL, Status: StatusBlocked,
+// run is the shared state of one runJobs call.
+type run struct {
+	a        *Archiver
+	jobs     []job
+	opts     Options
+	results  []*Result
+	blocked  atomic.Bool
+	stopErr  error
+	stopOnce sync.Once
+	stopped  chan struct{}
+}
+
+// stop ends the run early with err.
+func (r *run) stop(err error) {
+	r.stopOnce.Do(func() { r.stopErr = err; close(r.stopped) })
+}
+
+// work is one worker: it takes job indices from queue until it is closed.
+func (r *run) work(ctx context.Context, queue <-chan int) {
+	started := 0
+	for i := range queue {
+		switch {
+		case r.jobs[i].done != nil:
+			r.results[i] = r.jobs[i].done
+			continue
+		case r.blocked.Load():
+			r.results[i] = notAttempted(r.jobs[i].entry.URL)
+			continue
+		}
+		if started > 0 && r.a.Pause != nil {
+			if err := r.a.Pause(ctx); err != nil {
+				r.stop(err)
+				continue
+			}
+		}
+		started++
+		res := r.a.archiveOne(ctx, r.jobs[i].entry, r.opts)
+		r.results[i] = &res
+		// A bot check applies to the whole address: stop instead of hammering.
+		if errors.Is(res.Err, domain.ErrBotCheck) {
+			r.blocked.Store(true)
+		}
+	}
+}
+
+// notAttempted reports a video or link skipped because an earlier one hit a
+// bot check.
+func notAttempted(url string) *Result {
+	return &Result{URL: url, Status: StatusBlocked,
 		Err: fmt.Errorf("not attempted after an earlier block: %w", domain.ErrBotCheck)}
 }

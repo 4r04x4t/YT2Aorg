@@ -179,6 +179,7 @@ func TestArchiveUsesRAMDirWhenItFits(t *testing.T) {
 			a := e.archiver(t)
 			a.RAMDir = t.TempDir()
 			a.ReserveBytes = 50
+			a.UnknownSize = 100
 			e.disk.perDir = map[string]uint64{a.RAMDir: tt.ramFree}
 			a.Disk = e.disk
 			rep, err := a.Archive(context.Background(), videoURL, Options{})

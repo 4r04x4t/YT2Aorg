@@ -54,6 +54,10 @@ func TestEstimatedSize(t *testing.T) {
 		{Info{Filesize: 10, FilesizeApprox: 20}, 10},
 		{Info{FilesizeApprox: 20}, 20},
 		{Info{}, 0},
+		{Info{Tbr: 800, Duration: 10}, 1_000_000},
+		{Info{Filesize: 5, RequestedFormats: []Format{{Filesize: 100}, {FilesizeApprox: 50}}}, 150},
+		{Info{Duration: 10, RequestedFormats: []Format{{Filesize: 100}, {Tbr: 128}}}, 100 + 160_000},
+		{Info{FilesizeApprox: 999, RequestedFormats: []Format{{Filesize: 100}, {}}}, 0},
 	}
 	for _, tt := range tests {
 		if got := tt.info.EstimatedSize(); got != tt.want {
@@ -91,5 +95,11 @@ func TestFetchOptionsMode(t *testing.T) {
 	}
 	if got := (FetchOptions{Streams: StreamsSeparate}).Mode(); got != StreamsSeparate {
 		t.Errorf("mode = %q", got)
+	}
+}
+
+func TestStreams(t *testing.T) {
+	if (Info{}).Streams() != 1 || (Info{RequestedFormats: make([]Format, 2)}).Streams() != 2 {
+		t.Error("Streams")
 	}
 }
