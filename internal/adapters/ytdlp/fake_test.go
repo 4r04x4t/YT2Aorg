@@ -1,0 +1,187 @@
+package ytdlp
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The test binary doubles as a fake yt-dlp: when fakeEnv names a config
+// file, TestMain behaves like yt-dlp instead of running the tests. This works
+// the same on Linux, macOS, FreeBSD and Windows.
+const (
+	fakeEnv      = "YT2AORG_FAKE_YTDLP"
+	fakeChildEnv = "YT2AORG_FAKE_YTDLP_CHILD"
+)
+
+// fakeResponse is what the fake yt-dlp does for one call.
+type fakeResponse struct {
+	Stdout  string            `json:"stdout"`
+	Stderr  string            `json:"stderr"`
+	Exit    int               `json:"exit"`
+	Files   map[string]string `json:"files"`   // written into the -P directory
+	Remove  []string          `json:"remove"`  // removed from the -P directory
+	Sleep   string            `json:"sleep"`   // time.Duration to sleep before exiting
+	PidFile string            `json:"pidFile"` // start a sleeping child, write its pid here
+	EchoEnv string            `json:"echoEnv"` // print this environment variable to stdout
+}
+
+// fakeConfig selects a response by the URL (the argument after "--").
+type fakeConfig struct {
+	Log     string                  `json:"log"` // one JSON array of arguments per line
+	Default fakeResponse            `json:"default"`
+	ByURL   map[string]fakeResponse `json:"byURL"`
+}
+
+func TestMain(m *testing.M) {
+	if pidFile := os.Getenv(fakeChildEnv); pidFile != "" {
+		_ = os.WriteFile(pidFile, []byte(fmt.Sprint(os.Getpid())), 0o600) //nolint:gosec // test helper, path from the test
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	if cfg := os.Getenv(fakeEnv); cfg != "" {
+		os.Exit(fakeMain(cfg, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func fakeMain(cfgPath string, args []string) int {
+	data, err := os.ReadFile(cfgPath) //nolint:gosec // test helper reads its own config
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
+	var cfg fakeConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
+	if err := fakeLog(cfg.Log, args); err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
+	resp, ok := cfg.ByURL[args[len(args)-1]]
+	if !ok {
+		resp = cfg.Default
+	}
+	if err := fakeAct(resp, argValue(args, "-P")); err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
+	return resp.Exit
+}
+
+func fakeLog(path string, args []string) error {
+	if path == "" {
+		return nil
+	}
+	line, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // test helper
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func fakeAct(resp fakeResponse, dir string) error {
+	for name, content := range resp.Files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil { //nolint:gosec // test helper, names from the test
+			return err
+		}
+	}
+	for _, name := range resp.Remove {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil { //nolint:gosec // test helper, names from the test
+			return err
+		}
+	}
+	if resp.PidFile != "" {
+		child := exec.Command(os.Args[0]) //nolint:gosec // test helper starts itself
+		child.Env = append(os.Environ(), fakeChildEnv+"="+resp.PidFile)
+		if err := child.Start(); err != nil {
+			return err
+		}
+	}
+	fmt.Fprint(os.Stdout, resp.Stdout)
+	if resp.EchoEnv != "" {
+		fmt.Fprint(os.Stdout, os.Getenv(resp.EchoEnv))
+	}
+	fmt.Fprint(os.Stderr, resp.Stderr)
+	if resp.Sleep != "" {
+		d, err := time.ParseDuration(resp.Sleep)
+		if err != nil {
+			return err
+		}
+		time.Sleep(d)
+	}
+	return nil
+}
+
+// argValue returns the value after flag, or "".
+func argValue(args []string, flag string) string {
+	for i, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// fake is a configured fake yt-dlp for one test.
+type fake struct {
+	t   *testing.T
+	log string
+}
+
+// newFake writes cfg and returns a Runner that runs the fake yt-dlp.
+func newFake(t *testing.T, cfg fakeConfig, opts Options) (*Runner, *fake) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg.Log = filepath.Join(dir, "calls.jsonl")
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "fake.json")
+	if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.Binary = os.Args[0]
+	opts.Env = append(opts.Env, fakeEnv+"="+cfgPath)
+	return New(opts), &fake{t: t, log: cfg.Log}
+}
+
+// calls returns the arguments of every call made so far.
+func (f *fake) calls() [][]string {
+	f.t.Helper()
+	data, err := os.ReadFile(f.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out [][]string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var args []string
+		if err := json.Unmarshal([]byte(line), &args); err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, args)
+	}
+	return out
+}
