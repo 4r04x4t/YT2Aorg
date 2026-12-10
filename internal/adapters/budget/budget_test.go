@@ -144,3 +144,15 @@ func TestSaveIntoReadOnlyDirectory(t *testing.T) {
 		t.Error("Record into a read-only directory should fail")
 	}
 }
+
+func TestResetAtUsesNextUTCPeriod(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 16, 30, 0, 0, time.UTC)
+	day := New("", 1, Day, WithClock(func() time.Time { return now })).ResetAt()
+	if want := time.Date(2026, time.December, 11, 0, 0, 0, 0, time.UTC); !day.Equal(want) {
+		t.Fatalf("day reset = %s, want %s", day, want)
+	}
+	month := New("", 1, Month, WithClock(func() time.Time { return now })).ResetAt()
+	if want := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC); !month.Equal(want) {
+		t.Fatalf("month reset = %s, want %s", month, want)
+	}
+}

@@ -32,6 +32,17 @@ type File struct {
 	mu     sync.Mutex
 }
 
+// ResetAt returns the next UTC period boundary used by this cap.
+func (f *File) ResetAt() time.Time {
+	now := f.now().UTC()
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if f.period == Month {
+		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		return start.AddDate(0, 1, 0)
+	}
+	return start.AddDate(0, 0, 1)
+}
+
 // Option configures a File.
 type Option func(*File)
 
