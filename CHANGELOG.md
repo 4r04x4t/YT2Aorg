@@ -91,9 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   characters with safe spacing instead of joining adjacent words.
 - Telegram webhooks now use constant-time secret checks, reject unsupported methods, oversized or
   malformed bodies, and route library failures through payload-free structured logging.
+- yt-dlp, Deno and ffmpeg now receive an allowlisted child environment; Telegram and Internet
+  Archive credentials are no longer inherited from the server process.
 
-<!-- Development handoff: T10 changed internal/adapters/telegram/transport.go and telegram_test.go,
-docs/user/telegram-bot.md and CHANGELOG.md. Next pending M1 review fix: T11 child-process
-environment allowlist / bot-token removal. -->
+<!-- Development handoff: T11 added internal/childenv, updated ytdlp/tools process launching and
+focused tests/docs. Next pending M1 review fix: T12 smaller bot localization, visibility,
+awaiting-state and retry-policy gaps. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

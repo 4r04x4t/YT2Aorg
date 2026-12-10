@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/childenv"
 )
 
 // Names of the tools this package knows.
@@ -78,6 +81,7 @@ type Manager struct {
 	lookPath  func(string) (string, error)
 	run       Runner
 	musl      func() bool
+	envKeys   []string
 }
 
 // Option configures a Manager.
@@ -125,11 +129,15 @@ func New(dataDir string, opts ...Option) *Manager {
 		denoBase:  DefaultDenoBaseURL,
 		maxSize:   DefaultMaxDownloadSize,
 		lookPath:  exec.LookPath,
-		run:       runCommand,
 		musl:      detectMusl,
 	}
 	for _, o := range opts {
 		o(m)
+	}
+	if m.run == nil {
+		m.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
+			return runCommand(ctx, path, m.envKeys, args...)
+		}
 	}
 	return m
 }
@@ -164,10 +172,17 @@ func detectMusl() bool {
 // On timeout or cancellation the tool (and, on Unix, its process group) is
 // killed and the call returns within versionWaitDelay, even when a process
 // the tool started still holds stdout open.
-func runCommand(ctx context.Context, path string, args ...string) ([]byte, error) {
+func runCommand(ctx context.Context, path string, envKeys []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: fixed tool path, no shell
+	extra := make([]string, 0, len(envKeys))
+	for _, key := range envKeys {
+		if value, ok := os.LookupEnv(key); ok {
+			extra = append(extra, key+"="+value)
+		}
+	}
+	cmd.Env = childenv.Environment(extra)
 	cmd.WaitDelay = versionWaitDelay
 	killProcessGroupOnCancel(cmd)
 	return cmd.Output()

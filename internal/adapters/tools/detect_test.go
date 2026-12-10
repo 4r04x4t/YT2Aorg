@@ -25,6 +25,12 @@ const pidFileEnv = "YT2AORG_TOOLS_PIDFILE"
 // test waits.
 const helperSleep = 60 * time.Second
 
+func withToolHelperEnvironment() Option {
+	return func(manager *Manager) {
+		manager.envKeys = []string{helperEnv, pidFileEnv}
+	}
+}
+
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
 	case "":
@@ -38,6 +44,13 @@ func TestMain(m *testing.M) {
 		hangWithGrandchild()
 	case "sleep":
 		time.Sleep(helperSleep)
+		os.Exit(0)
+	case "secrets":
+		fmt.Printf("%s|%s|%s",
+			os.Getenv("YT2AORG_TELEGRAM_TOKEN"),
+			os.Getenv("IA_ACCESS_KEY_ID"),
+			os.Getenv("IA_SECRET_ACCESS_KEY"),
+		)
 		os.Exit(0)
 	default:
 		fmt.Fprintln(os.Stderr, "boom")
@@ -211,12 +224,33 @@ func TestDetectErrors(t *testing.T) {
 	}
 }
 
+func TestRunCommandDoesNotInheritApplicationSecrets(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(helperEnv, "secrets")
+	t.Setenv("YT2AORG_TELEGRAM_TOKEN", "bot-secret")
+	t.Setenv("IA_ACCESS_KEY_ID", "archive-access")
+	t.Setenv("IA_SECRET_ACCESS_KEY", "archive-secret")
+	output, err := runCommand(t.Context(), self, []string{helperEnv}, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(output) != "||" {
+		t.Fatalf("child inherited application secrets: %q", output)
+	}
+}
+
 func TestDetectRunsRealProcess(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(t.TempDir(), WithLookPath(func(string) (string, error) { return self, nil }))
+	m := New(t.TempDir(),
+		WithLookPath(func(string) (string, error) { return self, nil }),
+		withToolHelperEnvironment(),
+	)
 
 	t.Setenv(helperEnv, "version")
 	got, err := m.Detect(context.Background(), Deno)
@@ -244,7 +278,10 @@ func detectHanging(t *testing.T) (pid int, elapsed time.Duration) {
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 	t.Setenv(helperEnv, "hang")
 	t.Setenv(pidFileEnv, pidFile)
-	m := New(t.TempDir(), WithLookPath(func(string) (string, error) { return self, nil }))
+	m := New(t.TempDir(),
+		WithLookPath(func(string) (string, error) { return self, nil }),
+		withToolHelperEnvironment(),
+	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()

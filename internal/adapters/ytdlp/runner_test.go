@@ -46,6 +46,24 @@ func TestRunPassesEnvironment(t *testing.T) {
 	}
 }
 
+func TestRunDoesNotInheritApplicationSecrets(t *testing.T) {
+	t.Setenv("YT2AORG_TELEGRAM_TOKEN", "telegram-secret")
+	t.Setenv("IA_ACCESS_KEY_ID", "archive-access")
+	t.Setenv("IA_SECRET_ACCESS_KEY", "archive-secret")
+	for _, key := range []string{
+		"YT2AORG_TELEGRAM_TOKEN", "IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY",
+	} {
+		r, _ := newFake(t, fakeConfig{Default: fakeResponse{EchoEnv: key}}, Options{})
+		out, err := r.run(context.Background(), runCall{args: []string{"--", "u"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out) != 0 {
+			t.Fatalf("child inherited %s", key)
+		}
+	}
+}
+
 func TestRunMissingBinary(t *testing.T) {
 	r := New(Options{Binary: "/nonexistent/yt-dlp-missing"})
 	_, err := r.run(context.Background(), runCall{args: []string{"--", "u"}})

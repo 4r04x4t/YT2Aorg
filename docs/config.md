@@ -79,6 +79,10 @@ The configured `proxy` and `cookies` paths are machine-local runtime settings. T
 omitted from SQLite job options and are injected into each archive run from the active server
 configuration.
 
+yt-dlp, Deno and ffmpeg receive an allowlisted child environment containing only runtime paths,
+locale, temporary-directory and certificate settings. Bot tokens and Internet Archive keys are never
+inherited by tool processes.
+
 Relative `server.database` paths stay inside the data directory. The parent and database are
 created with owner-only permissions.
 

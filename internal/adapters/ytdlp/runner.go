@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/childenv"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -78,7 +78,7 @@ type runCall struct {
 func (r *Runner) run(ctx context.Context, c runCall) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, r.opts.Binary, c.args...) //nolint:gosec // G204: operator-configured binary, arguments never pass through a shell
 	cmd.Dir = c.dir
-	cmd.Env = append(os.Environ(), r.opts.Env...)
+	cmd.Env = childenv.Environment(r.opts.Env)
 	cmd.WaitDelay = waitDelay
 	setProcessGroup(cmd)
 
