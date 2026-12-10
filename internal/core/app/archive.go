@@ -28,8 +28,9 @@ var (
 type ItemFactory interface {
 	// Identifier returns the item identifier for the video.
 	Identifier(info domain.Info) string
-	// Metadata returns the item metadata; collection "" selects the default.
-	Metadata(info domain.Info, collection string) domain.Metadata
+	// Metadata returns the item metadata; collection "" selects the default
+	// and custom values override the generated ones.
+	Metadata(info domain.Info, collection string, custom map[string][]string) domain.Metadata
 	// Scrub removes private data from a raw info.json document.
 	Scrub(raw []byte) ([]byte, error)
 }
@@ -69,6 +70,8 @@ type Options struct {
 	Fetch domain.FetchOptions
 	// DryRun resolves and plans items without downloading or uploading.
 	DryRun bool
+	// Meta holds custom metadata that overrides the generated values.
+	Meta map[string][]string
 	// IncludeMembersOnly archives members-only videos instead of skipping
 	// them. Only for content the user may publish.
 	IncludeMembersOnly bool
@@ -142,7 +145,7 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	}
 	if opts.DryRun {
 		res.Status = StatusPlanned
-		res.Metadata = a.Items.Metadata(info, opts.Collection)
+		res.Metadata = a.Items.Metadata(info, opts.Collection, opts.Meta)
 		return res
 	}
 	if err := a.checkSpace(info); err != nil {
@@ -221,7 +224,7 @@ func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options) Resu
 	if err := a.scrubInfoFiles(dir, dl.Files); err != nil {
 		return res.fail(err)
 	}
-	item := domain.Item{Identifier: res.Identifier, Metadata: a.Items.Metadata(dl.Info, opts.Collection), Files: dl.Files}
+	item := domain.Item{Identifier: res.Identifier, Metadata: a.Items.Metadata(dl.Info, opts.Collection, opts.Meta), Files: dl.Files}
 	res.Metadata = item.Metadata
 
 	a.emit(EventUploading, res)

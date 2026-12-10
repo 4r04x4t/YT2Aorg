@@ -125,10 +125,13 @@ func testIdentifier(info domain.Info) string { return info.Extractor + "-" + inf
 
 func (fakeItems) Identifier(info domain.Info) string { return testIdentifier(info) }
 
-func (fakeItems) Metadata(info domain.Info, collection string) domain.Metadata {
+func (fakeItems) Metadata(info domain.Info, collection string, custom map[string][]string) domain.Metadata {
 	m := domain.Metadata{}
 	m.Set("title", info.Title)
 	m.Set("collection", collection)
+	for k, v := range custom {
+		m.Set(k, v...)
+	}
 	return m
 }
 

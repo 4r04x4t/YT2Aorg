@@ -452,3 +452,13 @@ func TestRandomPause(t *testing.T) {
 		t.Fatalf("max below min: %v", err)
 	}
 }
+
+func TestArchiveCustomMetadata(t *testing.T) {
+	e := newEnv()
+	if _, err := e.archiver(t).Archive(context.Background(), videoURL, Options{Meta: map[string][]string{"subject": {"zoo"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.archive.uploaded[0].Metadata.Get("subject"); got != "zoo" {
+		t.Errorf("subject = %q", got)
+	}
+}
