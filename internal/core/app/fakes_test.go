@@ -13,6 +13,7 @@ import (
 
 // fakeResolver returns fixed entries and infos keyed by URL.
 type fakeResolver struct {
+	mu         sync.Mutex
 	entries    map[string][]ports.Entry
 	entriesErr error
 	infos      map[string]domain.Info
@@ -28,6 +29,8 @@ func (f *fakeResolver) Entries(_ context.Context, url string, _ domain.FetchOpti
 }
 
 func (f *fakeResolver) Probe(_ context.Context, url string, _ domain.FetchOptions) (domain.Info, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.probed = append(f.probed, url)
 	if err := f.probeErr[url]; err != nil {
 		return domain.Info{}, err
@@ -41,13 +44,18 @@ func (f *fakeResolver) Probe(_ context.Context, url string, _ domain.FetchOption
 
 // fakeDownloader writes a media file and an info.json into dir.
 type fakeDownloader struct {
+	mu         sync.Mutex
 	infos      map[string]domain.Info
 	err        map[string]error
 	downloaded []string
+	dirs       []string
 }
 
 func (f *fakeDownloader) Download(_ context.Context, url, dir string, _ domain.FetchOptions) (ports.Download, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.downloaded = append(f.downloaded, url)
+	f.dirs = append(f.dirs, dir)
 	if err := f.err[url]; err != nil {
 		return ports.Download{}, err
 	}
@@ -110,13 +118,19 @@ func (f *fakeArchive) Upload(_ context.Context, item domain.Item) error {
 
 func (f *fakeArchive) Verify(context.Context, domain.Item) error { return f.verifyErr }
 
-// fakeDisk reports a fixed amount of free space.
+// fakeDisk reports a fixed amount of free space, optionally per directory.
 type fakeDisk struct {
-	free uint64
-	err  error
+	free   uint64
+	err    error
+	perDir map[string]uint64
 }
 
-func (f fakeDisk) Free(string) (uint64, error) { return f.free, f.err }
+func (f fakeDisk) Free(dir string) (uint64, error) {
+	if v, ok := f.perDir[dir]; ok {
+		return v, nil
+	}
+	return f.free, f.err
+}
 
 // fakeItems is a minimal ItemFactory.
 type fakeItems struct{ scrubErr error }

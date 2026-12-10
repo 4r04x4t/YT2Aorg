@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -54,11 +55,24 @@ type Archiver struct {
 	MaxWorkBytes uint64
 	// Budget enforces a data cap; nil means no cap.
 	Budget ports.DataBudget
-	// OnEvent, when set, receives progress events.
+	// OnEvent, when set, receives progress events. Calls are serialized, so
+	// the handler never runs concurrently with itself.
 	OnEvent func(Event)
-	// Pause, when set, runs between two videos (rate limiting, D36). It
-	// returns an error when ctx is cancelled while waiting.
+	// Pause, when set, runs between two videos of the same worker (rate
+	// limiting, D36). It returns an error when ctx is cancelled while waiting.
 	Pause func(ctx context.Context) error
+	// Workers is how many videos are processed at the same time. 0 or 1
+	// means strictly sequential (D5): each video is downloaded, uploaded,
+	// verified and deleted before the next starts. Every worker follows the
+	// same rule for its own video.
+	Workers int
+	// RAMDir, when set, is a RAM-backed directory (e.g. /dev/shm) used
+	// instead of WorkDir for videos of known size that fit in it with
+	// ReserveBytes to spare.
+	RAMDir string
+
+	claims  claims
+	eventMu sync.Mutex
 }
 
 // Options controls one archive run.
@@ -91,28 +105,7 @@ func (a *Archiver) Archive(ctx context.Context, url string, opts Options) (Repor
 	if len(entries) > 1 && opts.Collection == "" {
 		return Report{}, ErrCollectionRequired
 	}
-	var rep Report
-	blocked := false
-	for i, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return rep, err
-		}
-		if i > 0 && a.Pause != nil && !blocked {
-			if err := a.Pause(ctx); err != nil {
-				return rep, err
-			}
-		}
-		if blocked {
-			rep.Results = append(rep.Results, Result{URL: entry.URL, Status: StatusBlocked,
-				Err: fmt.Errorf("not attempted after an earlier block: %w", domain.ErrBotCheck)})
-			continue
-		}
-		res := a.archiveOne(ctx, entry, opts)
-		rep.Results = append(rep.Results, res)
-		// A bot check applies to the whole address: stop instead of hammering.
-		blocked = errors.Is(res.Err, domain.ErrBotCheck)
-	}
-	return rep, nil
+	return a.runAll(ctx, entries, opts)
 }
 
 // archiveOne runs the full pipeline for one video.
@@ -148,13 +141,12 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 		res.Metadata = a.Items.Metadata(info, opts.Collection, opts.Meta)
 		return res
 	}
-	if err := a.checkSpace(info); err != nil {
+	claim, err := a.claim(ctx, info)
+	if err != nil {
 		return res.fail(err)
 	}
-	if err := a.checkBudget(ctx, info); err != nil {
-		return res.fail(err)
-	}
-	return a.transfer(ctx, &res, opts)
+	defer a.release(claim)
+	return a.transfer(ctx, &res, opts, claim.dir)
 }
 
 // checkPolicy applies the archiving rules that depend on the video's state.
@@ -175,42 +167,9 @@ func checkPolicy(info domain.Info, opts Options) error {
 	return nil
 }
 
-// checkSpace fails when the estimated size does not fit the free space.
-func (a *Archiver) checkSpace(info domain.Info) error {
-	free, err := a.Disk.Free(a.WorkDir)
-	if err != nil {
-		return fmt.Errorf("check free space: %w", err)
-	}
-	size := uint64(max(info.EstimatedSize(), 0))
-	if a.MaxWorkBytes > 0 && size > a.MaxWorkBytes {
-		return fmt.Errorf("%w: video needs %d bytes, storage cap is %d", domain.ErrNeedsSpace, size, a.MaxWorkBytes)
-	}
-	need := a.ReserveBytes + size
-	if free < need {
-		return fmt.Errorf("%w: need %d bytes, %d free", domain.ErrNeedsSpace, need, free)
-	}
-	return nil
-}
-
-// checkBudget fails when the data cap cannot cover downloading and uploading
-// the video (its size counts twice).
-func (a *Archiver) checkBudget(ctx context.Context, info domain.Info) error {
-	if a.Budget == nil {
-		return nil
-	}
-	remaining, limited, err := a.Budget.Remaining(ctx)
-	if err != nil {
-		return fmt.Errorf("check data cap: %w", err)
-	}
-	if need := 2 * max(info.EstimatedSize(), 0); limited && remaining < need {
-		return fmt.Errorf("%w: need %d bytes, %d left", domain.ErrDataCap, need, remaining)
-	}
-	return nil
-}
-
 // transfer downloads, scrubs, uploads, verifies and deletes one video.
-func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options) Result {
-	dir := filepath.Join(a.WorkDir, res.Identifier)
+func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options, base string) Result {
+	dir := filepath.Join(base, res.Identifier)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return res.fail(fmt.Errorf("create work directory: %w", err))
 	}
@@ -290,6 +249,8 @@ func (a *Archiver) record(ctx context.Context, files []domain.File) {
 // emit sends an event when a handler is set.
 func (a *Archiver) emit(kind EventKind, res *Result) {
 	if a.OnEvent != nil {
+		a.eventMu.Lock()
+		defer a.eventMu.Unlock()
 		a.OnEvent(Event{Kind: kind, URL: res.URL, Identifier: res.Identifier, Title: res.Title})
 	}
 }

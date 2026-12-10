@@ -225,3 +225,41 @@ func TestLoadRejectsBadThreadsAndRateLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestRAMDisk(t *testing.T) {
+	if Default().RAMDisk != "off" {
+		t.Errorf("default ramdisk = %q", Default().RAMDisk)
+	}
+	for _, ok := range []string{"off", "auto", "/dev/shm"} {
+		if _, _, err := Load(writeConfig(t, "ramdisk: "+ok+"\n", 0o600)); err != nil {
+			t.Errorf("ramdisk %q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"yes", "relative/dir"} {
+		if _, _, err := Load(writeConfig(t, "ramdisk: "+bad+"\n", 0o600)); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ramdisk %q: err = %v", bad, err)
+		}
+	}
+}
+
+func TestResolveRAMDisk(t *testing.T) {
+	exists := func(string) bool { return true }
+	missing := func(string) bool { return false }
+	tests := []struct {
+		setting, goos string
+		exists        func(string) bool
+		want          string
+	}{
+		{"off", "linux", exists, ""},
+		{"auto", "linux", exists, "/dev/shm/yt2aorg"},
+		{"auto", "linux", missing, ""},
+		{"auto", "darwin", exists, ""},
+		{"auto", "windows", exists, ""},
+		{"/mnt/ram", "freebsd", missing, "/mnt/ram"},
+	}
+	for _, tt := range tests {
+		if got := ResolveRAMDisk(tt.setting, tt.goos, tt.exists); got != tt.want {
+			t.Errorf("ResolveRAMDisk(%q, %q) = %q, want %q", tt.setting, tt.goos, got, tt.want)
+		}
+	}
+}

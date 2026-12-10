@@ -26,7 +26,8 @@ data_cap:
   limit: 100GB                   # downloaded + uploaded bytes per period (default: none)
   period: month                  # day or month (default month)
 threads:
-  downloads: 1                   # 1 = strictly sequential: download, upload, delete, next (default)
+  downloads: 1                   # 1 = strictly sequential (default); >1 = parallel workers, each
+                                 # still download, upload, delete; space and caps are never overbooked
   uploads: 1                     # uploads in parallel, 1-8 (default 1)
   fragments: 1                   # yt-dlp concurrent fragments per video, 1-32 (default 1)
 rate_limit:
@@ -39,6 +40,7 @@ proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h
 cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session
 streams: mux                     # mux (join best video+audio losslessly) or separate
 include_members_only: false      # archive members-only videos instead of skipping them
+ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
 ```
 
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`

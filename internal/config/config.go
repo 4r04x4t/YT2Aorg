@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -79,6 +80,9 @@ type Config struct {
 	Streams string `yaml:"streams"`
 	// IncludeMembersOnly archives members-only videos instead of skipping them.
 	IncludeMembersOnly bool `yaml:"include_members_only"`
+	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
+	// of a RAM-backed directory used for videos that fit in it.
+	RAMDisk string `yaml:"ramdisk"`
 }
 
 // Default returns the configuration used when no file exists.
@@ -87,6 +91,7 @@ func Default() Config {
 		Reserve: 1_000_000_000,
 		DataCap: DataCap{Period: PeriodMonth},
 		Streams: "mux",
+		RAMDisk: "off",
 		Threads: Threads{Downloads: 1, Uploads: 1, Fragments: 1},
 		RateLimit: RateLimit{
 			SleepRequests: Duration(1e9),
@@ -131,6 +136,9 @@ func (c Config) Validate() error {
 	}
 	if c.Streams != "mux" && c.Streams != "separate" {
 		return fmt.Errorf("%w: streams must be mux or separate", ErrInvalid)
+	}
+	if c.RAMDisk != "off" && c.RAMDisk != "auto" && !filepath.IsAbs(c.RAMDisk) {
+		return fmt.Errorf("%w: ramdisk must be off, auto or an absolute path", ErrInvalid)
 	}
 	if err := c.Threads.validate(); err != nil {
 		return err
@@ -203,4 +211,20 @@ func RedactURL(raw string) string {
 	}
 	// url.Redacted writes "xxxxx" for the password; use the project's "****".
 	return strings.Replace(u.Redacted(), ":xxxxx@", ":****@", 1)
+}
+
+// ResolveRAMDisk turns the ramdisk setting into a directory, or "" for none.
+// "auto" means /dev/shm/yt2aorg on Linux when /dev/shm exists; other systems
+// have no RAM-backed directory by default.
+func ResolveRAMDisk(setting, goos string, exists func(string) bool) string {
+	switch setting {
+	case "off", "":
+		return ""
+	case "auto":
+		if goos == "linux" && exists("/dev/shm") {
+			return "/dev/shm/" + appName
+		}
+		return ""
+	}
+	return setting
 }
