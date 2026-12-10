@@ -28,12 +28,18 @@ type Options struct {
 	// Binary is the yt-dlp executable: a path, or a name looked up in PATH.
 	// Empty means "yt-dlp".
 	Binary string
+	// FFmpegBinary is used for segmented live recording. Empty means
+	// "ffmpeg" on PATH.
+	FFmpegBinary string
 	// ExtraArgs are added to every call after YT2Aorg's own options and
 	// before the "--" that precedes the URL.
 	ExtraArgs []string
 	// Env holds extra "KEY=value" entries added to the inherited environment,
 	// e.g. a PATH that contains Deno and ffmpeg.
 	Env []string
+	// FFmpegEnv holds extra environment entries only for the live ffmpeg
+	// process. It is primarily useful to isolate process tests.
+	FFmpegEnv []string
 	// TempDir is where the private yt-dlp config file that carries the
 	// proxy is written for the length of one call. Empty means os.TempDir().
 	TempDir string
@@ -58,8 +64,12 @@ func New(opts Options) *Runner {
 	if opts.Binary == "" {
 		opts.Binary = defaultBinary
 	}
+	if opts.FFmpegBinary == "" {
+		opts.FFmpegBinary = "ffmpeg"
+	}
 	opts.ExtraArgs = append([]string(nil), opts.ExtraArgs...)
 	opts.Env = append([]string(nil), opts.Env...)
+	opts.FFmpegEnv = append([]string(nil), opts.FFmpegEnv...)
 	return &Runner{opts: opts}
 }
 

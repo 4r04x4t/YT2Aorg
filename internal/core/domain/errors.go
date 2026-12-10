@@ -45,4 +45,6 @@ var (
 	// ErrObservationNotFound reports a video not previously observed for a
 	// registered channel.
 	ErrObservationNotFound = errors.New("channel observation not found")
+	// ErrLiveSegmentNotFound reports an unknown live fragment sequence.
+	ErrLiveSegmentNotFound = errors.New("live segment not found")
 )

@@ -3,6 +3,7 @@ package ytdlp
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +16,9 @@ import (
 // file, TestMain behaves like yt-dlp instead of running the tests. This works
 // the same on Linux, macOS, FreeBSD and Windows.
 const (
-	fakeEnv      = "YT2AORG_FAKE_YTDLP"
-	fakeChildEnv = "YT2AORG_FAKE_YTDLP_CHILD"
+	fakeEnv       = "YT2AORG_FAKE_YTDLP"
+	fakeChildEnv  = "YT2AORG_FAKE_YTDLP_CHILD"
+	fakeFFmpegEnv = "YT2AORG_FAKE_FFMPEG"
 )
 
 // fakeResponse is what the fake yt-dlp does for one call.
@@ -44,10 +46,56 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
+	if cfg := os.Getenv(fakeFFmpegEnv); cfg != "" {
+		os.Exit(fakeFFmpegMain(cfg, os.Args[1:]))
+	}
 	if cfg := os.Getenv(fakeEnv); cfg != "" {
 		os.Exit(fakeMain(cfg, os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+type fakeFFmpegConfig struct {
+	Log      string `json:"log"`
+	Segments int    `json:"segments"`
+	Exit     int    `json:"exit"`
+	Stderr   string `json:"stderr"`
+	Sleep    string `json:"sleep"`
+}
+
+func fakeFFmpegMain(cfgPath string, args []string) int {
+	data, err := os.ReadFile(cfgPath) //nolint:gosec // test helper reads its own config
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake ffmpeg:", err)
+		return 99
+	}
+	var cfg fakeFFmpegConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		fmt.Fprintln(os.Stderr, "fake ffmpeg:", err)
+		return 99
+	}
+	if err := fakeLog(cfg.Log, args); err != nil {
+		return 99
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	if len(args) > 0 && cfg.Segments > 0 {
+		pattern := args[len(args)-1]
+		for sequence := 1; sequence <= cfg.Segments; sequence++ {
+			path := fmt.Sprintf(pattern, sequence)
+			if err := os.WriteFile(path, []byte(fmt.Sprintf("segment-%d", sequence)), 0o600); err != nil { //nolint:gosec // test path
+				return 99
+			}
+		}
+	}
+	fmt.Fprint(os.Stderr, cfg.Stderr)
+	if cfg.Sleep != "" {
+		duration, err := time.ParseDuration(cfg.Sleep)
+		if err != nil {
+			return 99
+		}
+		time.Sleep(duration)
+	}
+	return cfg.Exit
 }
 
 func fakeMain(cfgPath string, args []string) int {

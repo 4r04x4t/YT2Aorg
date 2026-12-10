@@ -157,7 +157,7 @@ func (w *wiring) buildDefaultServer(
 			closer = nil
 		}
 	}()
-	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths}
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
 	closer = store
 	defer func() {
 		if err != nil {

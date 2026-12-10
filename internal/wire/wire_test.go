@@ -988,6 +988,39 @@ func TestJobRunnerRetriesAfterConstructionFailure(t *testing.T) {
 	}
 }
 
+func TestSharedArchiverSelectsLiveRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	store, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
+	runner, err := shared.runner(t.Context(), domain.Job{
+		Kind: domain.JobLive, Options: domain.JobOptions{Fetch: domain.FetchOptions{}},
+	}, func(app.Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, ok := runner.(*app.LiveArchiver)
+	if !ok || live.Segments != store || live.Recorder == nil {
+		t.Fatalf("runner = %#v", runner)
+	}
+}
+
 func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script as fake yt-dlp")

@@ -67,6 +67,34 @@ func (c *Client) Upload(ctx context.Context, item domain.Item) error {
 	return nil
 }
 
+// Append uploads files into an existing item without sending item metadata or
+// create/size-hint headers. File names must be unique and the item identifier
+// must remain unchanged.
+func (c *Client) Append(ctx context.Context, item domain.Item) error {
+	if err := c.checkUpload(item); err != nil {
+		return err
+	}
+	files, err := openFiles(item.Files)
+	defer func() {
+		for _, file := range files {
+			_ = file.f.Close()
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	for index, file := range files {
+		header := http.Header{}
+		if index < len(files)-1 {
+			header.Set("x-archive-queue-derive", "0")
+		}
+		if err := c.putFile(ctx, item.Identifier, file, header); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Client) checkUpload(item domain.Item) error {
 	if c.creds.AccessKey == "" || c.creds.SecretKey == "" {
 		return ErrNoCredentials

@@ -46,6 +46,10 @@ All normal job caps, request rate limits and bot-check handling still apply. A f
 is checked against the local observation ledger and archive.org before a download job is made.
 Public-to-members-only or deleted availability changes are persisted for inspection.
 
+Running streams are queued as live jobs. The recorder requests the platform's available beginning,
+stream-copies 45-minute segments, appends each verified segment to one item and deletes it before
+exposing the next checkpoint. A restart resumes with the first segment that has no upload marker.
+
 Telegram users can run `/channels list`, `add`, `pause`, `resume`, `remove` and `set`. The same
 ownership rules as `/job` apply: administrators can manage every channel, while users can manage
 only channels they added.

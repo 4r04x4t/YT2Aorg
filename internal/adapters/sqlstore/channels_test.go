@@ -290,6 +290,10 @@ func TestChannelSchemaMigratesFromVersionOne(t *testing.T) {
 		DROP TABLE channel_observations;
 		DROP TABLE channels;
 		DROP TABLE site_cooldowns;
+		DROP TABLE live_segments;
+		ALTER TABLE jobs DROP COLUMN kind;
+		ALTER TABLE jobs DROP COLUMN live_from_start;
+		ALTER TABLE jobs DROP COLUMN first_captured_at;
 		PRAGMA user_version = 1;
 	`)
 	if err != nil {

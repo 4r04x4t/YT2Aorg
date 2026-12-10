@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -107,6 +108,11 @@ type Event struct {
 	URL        string
 	Identifier string
 	Title      string
+	// LiveFromStart and FirstCapturedAt describe live coverage. They are
+	// meaningful when a recorder reports EventDone.
+	LiveFromStart   bool
+	LiveCoverageSet bool
+	FirstCapturedAt time.Time
 }
 
 // ResultFor returns the result for a link that failed as a whole (for
