@@ -1,0 +1,342 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+const (
+	videoURL   = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+	video2URL  = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+	channelURL = "https://www.youtube.com/@example/videos"
+)
+
+func testInfo(id, url string) domain.Info {
+	return domain.Info{ID: id, Extractor: "youtube", WebpageURL: url, Title: "Title " + id,
+		FilesizeApprox: 100, Raw: []byte(`{"id":"` + id + `","ip":"203.0.113.7"}`)}
+}
+
+type env struct {
+	resolver   *fakeResolver
+	downloader *fakeDownloader
+	archive    *fakeArchive
+	disk       fakeDisk
+	items      fakeItems
+	events     []Event
+}
+
+func newEnv() *env {
+	a, b := testInfo("aaaaaaaaaaa", videoURL), testInfo("bbbbbbbbbbb", video2URL)
+	return &env{
+		resolver: &fakeResolver{
+			entries: map[string][]ports.Entry{
+				videoURL:   {{ID: a.ID, Extractor: "youtube", URL: videoURL}},
+				channelURL: {{ID: a.ID, Extractor: "youtube", URL: videoURL}, {ID: b.ID, Extractor: "youtube", URL: video2URL}},
+			},
+			infos: map[string]domain.Info{videoURL: a, video2URL: b},
+		},
+		downloader: &fakeDownloader{infos: map[string]domain.Info{videoURL: a, video2URL: b}},
+		archive:    &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		disk:       fakeDisk{free: 1 << 30},
+	}
+}
+
+func (e *env) archiver(t *testing.T) *Archiver {
+	t.Helper()
+	return &Archiver{
+		Resolver: e.resolver, Downloader: e.downloader, Store: e.archive, Disk: e.disk, Items: e.items,
+		WorkDir: t.TempDir(), OnEvent: func(ev Event) { e.events = append(e.events, ev) },
+	}
+}
+
+func statuses(rep Report) []Status {
+	out := make([]Status, 0, len(rep.Results))
+	for _, r := range rep.Results {
+		out = append(out, r.Status)
+	}
+	return out
+}
+
+func TestArchiveUploadsNewVideo(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	rep, err := a.Archive(context.Background(), videoURL, Options{Collection: "opensource_movies"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := statuses(rep); len(got) != 1 || got[0] != StatusDone {
+		t.Fatalf("statuses = %v", got)
+	}
+	if len(e.archive.uploaded) != 1 {
+		t.Fatalf("uploads = %d", len(e.archive.uploaded))
+	}
+	item := e.archive.uploaded[0]
+	if item.Identifier != "youtube-aaaaaaaaaaa" || item.Metadata.Get("collection") != "opensource_movies" {
+		t.Errorf("item = %+v", item)
+	}
+	if got := e.archive.infoAtUpload[item.Identifier]; got != `{"scrubbed":true}` {
+		t.Errorf("info.json at upload = %q, want scrubbed", got)
+	}
+	for _, f := range item.Files {
+		if _, err := os.Stat(f.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s not deleted after upload", f.Name)
+		}
+	}
+	if rep.Results[0].ItemURL != "https://archive.org/details/youtube-aaaaaaaaaaa" {
+		t.Errorf("ItemURL = %q", rep.Results[0].ItemURL)
+	}
+}
+
+func TestArchiveSkipsExistingWithoutProbeOrDownload(t *testing.T) {
+	e := newEnv()
+	e.archive.existing["youtube-aaaaaaaaaaa"] = domain.ExistingItem{Identifier: "youtube-aaaaaaaaaaa", URL: "https://archive.org/details/youtube-aaaaaaaaaaa", HasMedia: true}
+	rep, err := e.archiver(t).Archive(context.Background(), videoURL, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rep.Results[0]
+	if r.Status != StatusSkipped || !errors.Is(r.Err, domain.ErrAlreadyArchived) || r.ItemURL == "" {
+		t.Fatalf("result = %+v", r)
+	}
+	if len(e.resolver.probed) != 0 || len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+		t.Errorf("probed=%v downloaded=%v uploaded=%d", e.resolver.probed, e.downloader.downloaded, len(e.archive.uploaded))
+	}
+}
+
+func TestArchiveChannelProcessesEachVideoInTurn(t *testing.T) {
+	e := newEnv()
+	e.archive.existing["youtube-bbbbbbbbbbb"] = domain.ExistingItem{Identifier: "youtube-bbbbbbbbbbb"}
+	rep, err := e.archiver(t).Archive(context.Background(), channelURL, Options{Collection: "my_collection"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := statuses(rep)
+	if len(got) != 2 || got[0] != StatusDone || got[1] != StatusSkipped {
+		t.Fatalf("statuses = %v", got)
+	}
+}
+
+func TestArchiveChannelRequiresCollection(t *testing.T) {
+	e := newEnv()
+	_, err := e.archiver(t).Archive(context.Background(), channelURL, Options{})
+	if !errors.Is(err, ErrCollectionRequired) {
+		t.Fatalf("err = %v, want ErrCollectionRequired", err)
+	}
+}
+
+func TestArchiveDryRunPlansWithoutSideEffects(t *testing.T) {
+	e := newEnv()
+	rep, err := e.archiver(t).Archive(context.Background(), videoURL, Options{DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rep.Results[0]
+	if r.Status != StatusPlanned || r.Identifier != "youtube-aaaaaaaaaaa" || r.Metadata.Get("title") != "Title aaaaaaaaaaa" {
+		t.Fatalf("result = %+v", r)
+	}
+	if len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+		t.Error("dry run must not download or upload")
+	}
+}
+
+func TestArchiveClassifiesFailures(t *testing.T) {
+	tests := []struct {
+		name       string
+		mutate     func(*env)
+		opts       Options
+		wantStatus Status
+		wantErr    error
+	}{
+		{name: "not enough disk", mutate: func(e *env) { e.disk.free = 50 }, wantStatus: StatusFailed, wantErr: domain.ErrNeedsSpace},
+		{name: "disk check error", mutate: func(e *env) { e.disk.err = errors.New("statfs") }, wantStatus: StatusFailed},
+		{name: "members-only skipped by default", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "subscriber_only" }) }, wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "age-restricted without cookies", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.AgeLimit = 18 }) }, wantStatus: StatusBlocked, wantErr: domain.ErrAgeRestricted},
+		{name: "age-restricted with cookies downloads", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.AgeLimit = 18 }) }, opts: Options{Fetch: domain.FetchOptions{CookiesFile: "c.txt"}}, wantStatus: StatusDone},
+		{name: "live not finished", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.LiveStatus = "is_live" }) }, wantStatus: StatusSkipped, wantErr: ErrLiveNotFinished},
+		{name: "upcoming live", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.LiveStatus = "is_upcoming" }) }, wantStatus: StatusSkipped, wantErr: ErrLiveNotFinished},
+		{name: "probe bot check", mutate: func(e *env) { e.resolver.probeErr = map[string]error{videoURL: domain.ErrBotCheck} }, wantStatus: StatusBlocked, wantErr: domain.ErrBotCheck},
+		{name: "download unavailable", mutate: func(e *env) { e.downloader.err = map[string]error{videoURL: domain.ErrUnavailable} }, wantStatus: StatusFailed, wantErr: domain.ErrUnavailable},
+		{name: "upload fails", mutate: func(e *env) { e.archive.uploadErr = errors.New("s3 down") }, wantStatus: StatusFailed},
+		{name: "verify fails", mutate: func(e *env) { e.archive.verifyErr = errors.New("missing file") }, wantStatus: StatusFailed},
+		{name: "scrub fails", mutate: func(e *env) { e.items.scrubErr = errors.New("bad json") }, wantStatus: StatusFailed},
+		{name: "find fails", mutate: func(e *env) { e.archive.findErr = errors.New("ia down") }, wantStatus: StatusFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv()
+			tt.mutate(e)
+			rep, err := e.archiver(t).Archive(context.Background(), videoURL, tt.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := rep.Results[0]
+			if r.Status != tt.wantStatus {
+				t.Fatalf("status = %s, want %s (err %v)", r.Status, tt.wantStatus, r.Err)
+			}
+			if tt.wantErr != nil && !errors.Is(r.Err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", r.Err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func setInfo(e *env, f func(*domain.Info)) {
+	info := e.resolver.infos[videoURL]
+	f(&info)
+	e.resolver.infos[videoURL] = info
+	e.downloader.infos[videoURL] = info
+}
+
+func TestArchiveStopsChannelOnBotCheck(t *testing.T) {
+	e := newEnv()
+	e.resolver.probeErr = map[string]error{videoURL: domain.ErrBotCheck}
+	rep, err := e.archiver(t).Archive(context.Background(), channelURL, Options{Collection: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := statuses(rep)
+	if len(got) != 2 || got[0] != StatusBlocked || got[1] != StatusBlocked {
+		t.Fatalf("statuses = %v, want both blocked (second not attempted)", got)
+	}
+	if len(e.resolver.probed) != 1 {
+		t.Errorf("probed %v, want only the first video", e.resolver.probed)
+	}
+}
+
+func TestArchiveResolveError(t *testing.T) {
+	e := newEnv()
+	e.resolver.entriesErr = domain.ErrUnsupportedURL
+	_, err := e.archiver(t).Archive(context.Background(), "nope", Options{})
+	if !errors.Is(err, domain.ErrUnsupportedURL) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestArchiveNoEntries(t *testing.T) {
+	e := newEnv()
+	rep, err := e.archiver(t).Archive(context.Background(), "https://www.youtube.com/@empty/videos", Options{Collection: "c"})
+	if err != nil || len(rep.Results) != 0 {
+		t.Fatalf("rep = %+v err = %v", rep, err)
+	}
+}
+
+func TestArchiveCancelledContext(t *testing.T) {
+	e := newEnv()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := e.archiver(t).Archive(ctx, channelURL, Options{Collection: "c"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestArchiveEmitsEvents(t *testing.T) {
+	e := newEnv()
+	if _, err := e.archiver(t).Archive(context.Background(), videoURL, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, ev := range e.events {
+		kinds = append(kinds, string(ev.Kind))
+	}
+	want := "checking,downloading,uploading,verifying,done"
+	if got := strings.Join(kinds, ","); got != want {
+		t.Errorf("events = %s, want %s", got, want)
+	}
+}
+
+func TestStatusAndReportHelpers(t *testing.T) {
+	rep := Report{Results: []Result{{Status: StatusDone}, {Status: StatusFailed}, {Status: StatusSkipped}}}
+	if rep.Count(StatusDone) != 1 || !rep.HasFailures() {
+		t.Errorf("Count/HasFailures wrong: %+v", rep)
+	}
+	if (Report{Results: []Result{{Status: StatusSkipped}}}).HasFailures() {
+		t.Error("skipped is not a failure")
+	}
+}
+
+type fakeBudget struct {
+	remaining int64
+	limited   bool
+	err       error
+	recorded  int64
+}
+
+func (f *fakeBudget) Remaining(context.Context) (int64, bool, error) {
+	return f.remaining, f.limited, f.err
+}
+
+func (f *fakeBudget) Record(_ context.Context, n int64) error {
+	f.recorded += n
+	return nil
+}
+
+func TestArchiveDataAndStorageCaps(t *testing.T) {
+	tests := []struct {
+		name       string
+		budget     *fakeBudget
+		maxWork    uint64
+		wantStatus Status
+		wantErr    error
+		wantRecord int64
+	}{
+		{name: "no cap", budget: &fakeBudget{}, wantStatus: StatusDone, wantRecord: 2 * int64(5+len(`{"scrubbed":true}`))},
+		{name: "cap with room", budget: &fakeBudget{remaining: 1000, limited: true}, wantStatus: StatusDone},
+		{name: "cap exhausted", budget: &fakeBudget{remaining: 150, limited: true}, wantStatus: StatusBlocked, wantErr: domain.ErrDataCap},
+		{name: "budget error", budget: &fakeBudget{err: errors.New("db")}, wantStatus: StatusFailed},
+		{name: "storage cap too small", budget: &fakeBudget{}, maxWork: 50, wantStatus: StatusFailed, wantErr: domain.ErrNeedsSpace},
+		{name: "storage cap fits", budget: &fakeBudget{}, maxWork: 1000, wantStatus: StatusDone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv()
+			a := e.archiver(t)
+			a.Budget = tt.budget
+			a.MaxWorkBytes = tt.maxWork
+			rep, err := a.Archive(context.Background(), videoURL, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := rep.Results[0]
+			if r.Status != tt.wantStatus || (tt.wantErr != nil && !errors.Is(r.Err, tt.wantErr)) {
+				t.Fatalf("result = %s %v", r.Status, r.Err)
+			}
+			if tt.wantRecord != 0 && tt.budget.recorded != tt.wantRecord {
+				t.Errorf("recorded = %d, want %d", tt.budget.recorded, tt.wantRecord)
+			}
+		})
+	}
+}
+
+// escapingDownloader reports an info.json outside the work directory.
+type escapingDownloader struct{ outside string }
+
+func (d escapingDownloader) Download(context.Context, string, string, domain.FetchOptions) (ports.Download, error) {
+	return ports.Download{Info: testInfo("aaaaaaaaaaa", videoURL), Files: []domain.File{{Name: "x.info.json", Path: d.outside}}}, nil
+}
+
+func TestArchiveRejectsFilesOutsideWorkDir(t *testing.T) {
+	e := newEnv()
+	outside := t.TempDir() + "/evil.info.json"
+	if err := os.WriteFile(outside, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := e.archiver(t)
+	a.Downloader = escapingDownloader{outside: outside}
+	rep, err := a.Archive(context.Background(), videoURL, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Results[0].Status != StatusFailed {
+		t.Fatalf("status = %s, want failed", rep.Results[0].Status)
+	}
+	if data, _ := os.ReadFile(outside); string(data) != `{}` { //nolint:gosec // reads the test's own temp file
+		t.Errorf("file outside the work dir was modified: %s", data)
+	}
+}

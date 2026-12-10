@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-10
-- Plan decisions: D16, D20, D21, D22, D23, D26, D27
+- Plan decisions: D16, D20, D21, D22, D23, D26, D27, D35
 
 ## Context
 
@@ -13,7 +13,8 @@ lost with the replay. Some content is paywalled or age-gated.
 
 - Observer: YouTube RSS feeds, WebSub push when a public URL exists, yt-dlp listing as backfill
   and for other sites. Channels can be archived automatically on a schedule with daily limits.
-- Live recording is a core feature: recorded from the start where possible, cut into segments with
+- Live recording is a core feature: a running stream is recorded from 0:00 (`--live-from-start`),
+  not from the moment it was detected, as long as the platform still serves the start; cut into segments with
   stream copy, each segment uploaded to the same item and deleted.
 - Live chat is archived with what the public chat showed (author name, channel ID, badges, profile
   image) plus an offline replay viewer. No crawling of chatters' profile pages, no cross-stream

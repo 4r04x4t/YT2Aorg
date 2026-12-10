@@ -20,6 +20,8 @@ var (
 	ErrNeedsSpace = errors.New("not enough free disk space")
 	// ErrIncompleteDownload reports leftover partial files after a download.
 	ErrIncompleteDownload = errors.New("download incomplete")
+	// ErrDataCap reports that the configured data cap for the period is used up.
+	ErrDataCap = errors.New("data cap reached")
 	// ErrInvalidInfo reports yt-dlp metadata that lacks required fields.
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.

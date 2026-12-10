@@ -58,3 +58,12 @@ type Archive interface {
 type DiskSpace interface {
 	Free(dir string) (bytes uint64, err error)
 }
+
+// DataBudget enforces a data cap (bytes downloaded plus uploaded per period).
+type DataBudget interface {
+	// Remaining returns the bytes left in the current period; limited is
+	// false when no cap is configured.
+	Remaining(ctx context.Context) (bytes int64, limited bool, err error)
+	// Record adds bytes transferred to the current period.
+	Record(ctx context.Context, bytes int64) error
+}
