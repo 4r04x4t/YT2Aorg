@@ -31,6 +31,8 @@ type Deps struct {
 	Prompt Prompt
 	// NewJobs opens the persistent queue for `yt2aorg jobs`.
 	NewJobs func(ctx context.Context, cfg config.Config, paths config.Paths) (JobService, error)
+	// NewChannels opens channel management for `yt2aorg channels`.
+	NewChannels func(ctx context.Context, cfg config.Config, paths config.Paths) (ChannelService, error)
 	// Serve runs the self-hosted dispatcher and attached interfaces until ctx
 	// is cancelled or a fatal service error occurs.
 	Serve func(ctx context.Context, cfg config.Config, paths config.Paths) error
@@ -108,5 +110,17 @@ type JobService interface {
 	// Cancel prevents a job from continuing.
 	Cancel(ctx context.Context, id string) error
 	// Close releases the queue connection.
+	Close() error
+}
+
+// ChannelService exposes watched-channel management to the CLI.
+type ChannelService interface {
+	Add(ctx context.Context, input app.ChannelAdd) (domain.Channel, error)
+	Get(ctx context.Context, id string) (domain.Channel, error)
+	List(ctx context.Context, filter domain.ChannelFilter, page domain.ChannelPage) ([]domain.Channel, error)
+	Update(ctx context.Context, channel domain.Channel) error
+	Pause(ctx context.Context, id string) error
+	Resume(ctx context.Context, id string) error
+	Remove(ctx context.Context, id string) error
 	Close() error
 }

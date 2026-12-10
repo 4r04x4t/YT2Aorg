@@ -22,6 +22,7 @@ internal/
     i18n/               message catalogs (English, Hungarian) and lookup
   adapters/
     sqlstore/           ports.JobStore: durable SQLite queue, leases and migrations
+    rss/                ports.ChannelFeed: conditional YouTube Atom feed polling
     iarchive/           ports.Archive: archive.org metadata, search and IA-S3 upload
     ytdlp/              ports.Resolver and ports.Downloader: runs yt-dlp
     telegram/           ports.TelegramClient: long polling, webhook and file transport
@@ -93,6 +94,23 @@ lease and writes every pipeline transition. Failed jobs receive exponential back
 retry time. A bot check pauses that site, increases the yt-dlp request delay on the next attempt,
 then asks `ports.BotCheckRecovery` for a healthier session or proxy. The interface has no-op
 behaviour until the access-management milestone adds concrete sessions and proxies.
+
+`app.Observer` reads the persistent channel registry, conditional `ports.ChannelFeed` results and
+yt-dlp section backfills. It records public video observations before queuing, applies interval or
+cron schedules, quiet hours, publication delay and daily caps, and checks Internet Archive before
+creating a new job. The RSS adapter only parses bounded Atom data; all queue policy remains in the
+core. A channel discovered during a scan is processed by the same `Dispatcher` and shared
+`Archiver` as a manually submitted link.
+
+Live jobs use `app.LiveArchiver` and `ports.LiveRecorder` instead of the normal one-file pipeline.
+The default yt-dlp recorder pipes the original stream through ffmpeg in stream-copy mode and writes
+45-minute Matroska segments. `live_segments` checkpoints each sequence and `ports.Archive.Append`
+adds a file without resending item metadata. Only after verification and `uploaded_at` persistence
+is the local segment deleted.
+
+The live side-file stage parses only `live_chat.json` records published in the broadcast. The
+`livechat` core writes escaped offline HTML and a path-safe avatar zip; the avatar adapter downloads
+only referenced image hosts with same-host redirects, timeouts and byte limits.
 
 `app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
 behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:

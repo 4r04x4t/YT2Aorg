@@ -502,6 +502,10 @@ func (a *partialUploadArchive) Upload(_ context.Context, item domain.Item) error
 	return nil
 }
 
+func (a *partialUploadArchive) Append(ctx context.Context, item domain.Item) error {
+	return a.Upload(ctx, item)
+}
+
 func (a *partialUploadArchive) Verify(_ context.Context, item domain.Item) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -528,6 +532,8 @@ func (a loggingArchive) Upload(ctx context.Context, item domain.Item) error {
 	a.log.steps = append(a.log.steps, "upload "+item.Identifier[len(item.Identifier)-1:])
 	return a.fakeArchive.Upload(ctx, item)
 }
+
+func (a loggingArchive) Append(context.Context, domain.Item) error { return nil }
 
 func (a loggingArchive) Verify(ctx context.Context, item domain.Item) error {
 	a.log.steps = append(a.log.steps, "verify "+item.Identifier[len(item.Identifier)-1:])

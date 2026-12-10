@@ -24,7 +24,12 @@ func (b *Bot) Handle(ctx context.Context, update ports.TelegramUpdate) error {
 	if update.CallbackData != "" {
 		err = b.handleCallback(ctx, user, update, lang)
 	} else if strings.HasPrefix(strings.TrimSpace(update.Text), "/") {
-		err = b.handleCommand(ctx, user, update, lang)
+		parts := strings.Fields(update.Text)
+		if len(parts) > 0 && strings.EqualFold(parts[0], "/channels") {
+			err = b.commandChannels(ctx, user, update, lang, parts)
+		} else {
+			err = b.handleCommand(ctx, user, update, lang)
+		}
 	} else if token := b.awaitingToken(user.ID, update.ChatID); token != "" {
 		err = b.handleCollectionReply(ctx, user, update, token, lang)
 	} else if update.Document != nil {

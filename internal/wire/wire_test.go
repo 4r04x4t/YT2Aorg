@@ -260,7 +260,7 @@ func TestDepsAndPaths(t *testing.T) {
 	sys, home := testSystem(t)
 	d := Deps(sys, buildinfo.Info{Version: "test"})
 	if d.Paths == nil || d.NewRunner == nil || d.Checker == nil || d.Setup == nil || d.Prompt == nil ||
-		d.NewJobs == nil || d.Serve == nil {
+		d.NewJobs == nil || d.NewChannels == nil || d.Serve == nil {
 		t.Fatalf("deps not complete: %+v", d)
 	}
 	p, err := d.Paths()
@@ -269,6 +269,31 @@ func TestDepsAndPaths(t *testing.T) {
 	}
 	if OS().Getenv == nil {
 		t.Error("OS() incomplete")
+	}
+}
+
+func TestNewChannelServiceDoesNotNeedYtDlpForExistingChannels(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := w.newChannelService(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	direct := "https://www.youtube.com/channel/UC0000000000000000000001"
+	channel, err := service.Add(t.Context(), app.ChannelAdd{
+		URL: direct, Collection: "preservation", Auto: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	channels, err := service.List(t.Context(), domain.ChannelFilter{}, domain.ChannelPage{})
+	if err != nil || len(channels) != 1 || channels[0].ID != channel.ID {
+		t.Fatalf("channels = %+v %v", channels, err)
 	}
 }
 
@@ -613,7 +638,7 @@ func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 	if err := w.serve(ctx, cfg, paths); err != nil {
 		t.Fatalf("serve: %v", err)
@@ -963,6 +988,39 @@ func TestJobRunnerRetriesAfterConstructionFailure(t *testing.T) {
 	}
 }
 
+func TestSharedArchiverSelectsLiveRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	store, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
+	runner, err := shared.runner(t.Context(), domain.Job{
+		Kind: domain.JobLive, Options: domain.JobOptions{Fetch: domain.FetchOptions{}},
+	}, func(app.Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, ok := runner.(*app.LiveArchiver)
+	if !ok || live.Segments != store || live.Recorder == nil {
+		t.Fatalf("runner = %#v", runner)
+	}
+}
+
 func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script as fake yt-dlp")
@@ -997,7 +1055,9 @@ func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	service, transport, err := w.telegram(t.Context(), cfg, paths, store, nil)
+	service, transport, err := w.telegram(
+		t.Context(), cfg, paths, store,
+		&sharedArchiver{w: w, cfg: cfg, paths: paths}, nil)
 	if err != nil {
 		t.Fatalf("telegram wiring: %v", err)
 	}
@@ -1025,7 +1085,9 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	service, transport, err := w.telegram(t.Context(), cfg, paths, store, nil)
+	service, transport, err := w.telegram(
+		t.Context(), cfg, paths, store,
+		&sharedArchiver{w: w, cfg: cfg, paths: paths}, nil)
 	if err != nil || service != nil || transport != nil {
 		t.Fatalf("disabled Telegram bot = service %v transport %v err %v",
 			service != nil, transport != nil, err)
