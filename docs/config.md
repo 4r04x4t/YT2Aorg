@@ -41,6 +41,14 @@ cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in se
 streams: mux                     # mux (join best video+audio losslessly) or separate
 include_members_only: false      # archive members-only videos instead of skipping them
 ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
+server:
+  database: /srv/yt2aorg/jobs.sqlite # empty selects <data>/jobs.sqlite
+  lease: 2m                      # worker lease length
+  heartbeat: 30s                 # lease renewal interval; shorter than lease
+  poll: 1s                       # pause while no job is runnable
+  backoff_base: 30s              # first retry delay before jitter
+  backoff_max: 30m               # maximum exponential retry delay
+  max_attempts: 5                # terminal failure after this many runs
 ```
 
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
@@ -49,4 +57,8 @@ Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
 
-> Command-line flags override the file. Per-site and per-channel overrides arrive with `yt2aorg serve`.
+Relative `server.database` paths stay inside the data directory. The parent and database are
+created with owner-only permissions.
+
+> Command-line flags override the file. Per-site and per-channel overrides arrive with
+> `yt2aorg serve`.

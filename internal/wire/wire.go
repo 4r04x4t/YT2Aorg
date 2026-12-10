@@ -12,6 +12,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/terminal"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/ytdlp"
@@ -56,6 +57,8 @@ func Deps(sys System, info buildinfo.Info) cli.Deps {
 		Checker:   w,
 		Setup:     w,
 		Prompt:    terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+		NewJobs:   w.newJobService,
+		Serve:     w.serve,
 	}
 }
 
@@ -149,6 +152,7 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 var (
 	_ cli.Checker      = (*wiring)(nil)
 	_ cli.Setup        = (*wiring)(nil)
+	_ cli.JobService   = (*sqlstore.Store)(nil)
 	_ ports.DiskSpace  = disk.Space{}
 	_ ports.DataBudget = (*budget.File)(nil)
 )

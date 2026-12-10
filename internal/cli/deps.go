@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
 // Runner archives the videos behind links as one run. *app.Archiver
@@ -27,6 +29,11 @@ type Deps struct {
 	// Setup and Prompt run `yt2aorg setup`.
 	Setup  Setup
 	Prompt Prompt
+	// NewJobs opens the persistent queue for `yt2aorg jobs`.
+	NewJobs func(ctx context.Context, cfg config.Config, paths config.Paths) (JobService, error)
+	// Serve runs the self-hosted dispatcher and attached interfaces until ctx
+	// is cancelled or a fatal service error occurs.
+	Serve func(ctx context.Context, cfg config.Config, paths config.Paths) error
 	// Lang forces the message language ("en", "hu"); "" detects it.
 	Lang string
 }
@@ -70,4 +77,18 @@ type Prompt interface {
 	Line(question string) (string, error)
 	// Secret reads one line without echoing it.
 	Secret(question string) (string, error)
+}
+
+// JobService is the queue subset used by the jobs command.
+type JobService interface {
+	// Get returns one persisted job.
+	Get(ctx context.Context, id string) (domain.Job, error)
+	// List returns one filtered page of jobs.
+	List(ctx context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error)
+	// Retry queues a terminal or blocked job.
+	Retry(ctx context.Context, id string, notBefore time.Time) error
+	// Cancel prevents a job from continuing.
+	Cancel(ctx context.Context, id string) error
+	// Close releases the queue connection.
+	Close() error
 }

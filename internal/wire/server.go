@@ -1,0 +1,134 @@
+package wire
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
+	"github.com/4r04x4t/YT2Aorg/internal/cli"
+	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths config.Paths) (cli.JobService, error) {
+	return w.openJobs(ctx, cfg, paths)
+}
+
+func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
+	path, err := jobDatabasePath(cfg.Server.Database, paths.Data)
+	if err != nil {
+		return nil, err
+	}
+	var opts []sqlstore.Option
+	if w.sys.Now != nil {
+		opts = append(opts, sqlstore.WithNow(w.sys.Now))
+	}
+	store, err := sqlstore.Open(ctx, path, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("open job queue %s: %w", path, err)
+	}
+	return store, nil
+}
+
+func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Paths) (err error) {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	store, err := w.openJobs(ctx, cfg, paths)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+
+	workers := max(cfg.Threads.Downloads, 1)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cooldown := &app.SiteCooldown{}
+	results := make(chan error, workers)
+	owners := make([]string, workers)
+	for index := range workers {
+		owner, err := dispatcherOwner(index)
+		if err != nil {
+			return err
+		}
+		owners[index] = owner
+	}
+	for _, owner := range owners {
+		dispatcher := &app.Dispatcher{
+			Store:          store,
+			Owner:          owner,
+			RunnerFactory:  w.jobRunner(cfg, paths),
+			Cooldown:       cooldown,
+			LeaseTTL:       cfg.Server.Lease.Std(),
+			HeartbeatEvery: cfg.Server.Heartbeat.Std(),
+			PollInterval:   cfg.Server.Poll.Std(),
+			BackoffBase:    cfg.Server.BackoffBase.Std(),
+			BackoffMax:     cfg.Server.BackoffMax.Std(),
+			MaxAttempts:    cfg.Server.MaxAttempts,
+		}
+		go func() { results <- dispatcher.Run(runCtx) }()
+	}
+
+	var runErr error
+	for range workers {
+		workerErr := <-results
+		if workerErr != nil {
+			runErr = errors.Join(runErr, workerErr)
+			cancel()
+		}
+	}
+	return runErr
+}
+
+func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
+	var (
+		once   sync.Once
+		runner app.ArchiveJobRunner
+		runErr error
+	)
+	return func(ctx context.Context, _ domain.Job, _ func(app.Event)) (app.ArchiveJobRunner, error) {
+		once.Do(func() {
+			runner, runErr = w.newRunner(ctx, cfg, paths, true, nil)
+		})
+		return runner, runErr
+	}
+}
+
+func jobDatabasePath(setting, dataDir string) (string, error) {
+	path := setting
+	if path == "" {
+		path = "jobs.sqlite"
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	base, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve data directory: %w", err)
+	}
+	absolute := filepath.Clean(filepath.Join(base, path))
+	relative, err := filepath.Rel(base, absolute)
+	if err != nil {
+		return "", fmt.Errorf("resolve job database: %w", err)
+	}
+	if relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+		return "", errors.New("server.database must stay inside the data directory when relative")
+	}
+	return absolute, nil
+}
+
+func dispatcherOwner(index int) (string, error) {
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", fmt.Errorf("generate dispatcher owner: %w", err)
+	}
+	return fmt.Sprintf("pid-%d-worker-%d-%s", os.Getpid(), index, hex.EncodeToString(random[:])), nil
+}

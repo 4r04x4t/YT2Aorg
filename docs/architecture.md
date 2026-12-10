@@ -95,7 +95,7 @@ behaviour until the access-management milestone adds concrete sessions and proxi
 
 ## Deployment tracks
 
-ADR [0002](adr/0002-hexagonal-two-tracks.md) plans two tracks that share the core: a self-hosted
-`yt2aorg serve` and a serverless control plane that starts one cloud job per video. Neither exists
-yet; today YT2Aorg is a command-line program. See [deployment](deploy/README.md) for what can be
-installed now.
+ADR [0002](adr/0002-hexagonal-two-tracks.md) plans two tracks that share the core. The self-hosted
+`yt2aorg serve` is now backed by the SQLite queue and a local worker pool; the workers share one
+`Archiver`, storage/data-cap claims, upload limiter and site cooldown. The serverless control plane
+does not exist yet. See [deployment](deploy/README.md) for installation options.

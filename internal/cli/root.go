@@ -66,6 +66,13 @@ func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
 	root.SetVersionTemplate("{{.Version}}\n")
 	root.PersistentFlags().StringVar(&lang, "lang", "", "language of messages: en or hu (default: from YT2AORG_LANG or LANG)")
 	root.PersistentPreRun = func(*cobra.Command, []string) { u.lang = detectLanguage(lang, deps.Lang) }
-	root.AddCommand(newVersionCmd(info), newArchiveCmd(deps, u), newCheckCmd(deps, u), newSetupCmd(deps, u))
+	root.AddCommand(
+		newVersionCmd(info),
+		newArchiveCmd(deps, u),
+		newCheckCmd(deps, u),
+		newSetupCmd(deps, u),
+		newServeCmd(deps, u),
+		newJobsCmd(deps, u),
+	)
 	return root
 }

@@ -98,3 +98,27 @@ your system locale (`LANG`).
 
 See `yt2aorg archive --help` and [Configuration](../config.md) for `config.yaml` (caps, threads,
 rate limits, proxy, RAM disk).
+
+## Run as a service
+
+The persistent queue is available through:
+
+```bash
+yt2aorg serve
+```
+
+The server opens `<data>/jobs.sqlite` by default and uses `threads.downloads` local workers. It
+renews each worker's lease and recovers interrupted jobs after the lease expires. Stop it with the
+service manager or SIGINT/SIGTERM; its active jobs are released for another worker.
+
+Inspect and control jobs without stopping the server:
+
+```bash
+yt2aorg jobs list
+yt2aorg jobs show <job-id>
+yt2aorg jobs retry <job-id>
+yt2aorg jobs cancel <job-id>
+```
+
+Use `--state`, `--user`, `--query`, `--limit` and `--offset` with `jobs list`. `--config` selects a
+different `config.yaml` for both `serve` and `jobs`.

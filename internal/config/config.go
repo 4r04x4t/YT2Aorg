@@ -58,6 +58,26 @@ type RateLimit struct {
 	SleepMax Duration `yaml:"sleep_max"`
 }
 
+// Server configures the persistent queue and local dispatcher pool.
+type Server struct {
+	// Database is the SQLite file. Relative paths are resolved below the data
+	// directory; empty selects jobs.sqlite there.
+	Database string `yaml:"database"`
+	// Lease is how long a worker owns a job without a heartbeat.
+	Lease Duration `yaml:"lease"`
+	// Heartbeat renews an active lease.
+	Heartbeat Duration `yaml:"heartbeat"`
+	// Poll is the pause when no job is runnable.
+	Poll Duration `yaml:"poll"`
+	// BackoffBase is the first retry delay.
+	BackoffBase Duration `yaml:"backoff_base"`
+	// BackoffMax caps exponential retry delay before jitter.
+	BackoffMax Duration `yaml:"backoff_max"`
+	// MaxAttempts is the maximum number of leases before a normal failure
+	// becomes terminal.
+	MaxAttempts int `yaml:"max_attempts"`
+}
+
 // Config is the content of config.yaml. Every field is optional.
 type Config struct {
 	// Collection is the default Internet Archive collection.
@@ -84,6 +104,8 @@ type Config struct {
 	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
 	// of a RAM-backed directory used for videos that fit in it.
 	RAMDisk string `yaml:"ramdisk"`
+	// Server configures `yt2aorg serve` and the jobs ledger.
+	Server Server `yaml:"server"`
 }
 
 // Default returns the configuration used when no file exists.
@@ -98,6 +120,14 @@ func Default() Config {
 			SleepRequests: Duration(1e9),
 			SleepMin:      Duration(5e9),
 			SleepMax:      Duration(15e9),
+		},
+		Server: Server{
+			Lease:       Duration(2 * 60e9),
+			Heartbeat:   Duration(30e9),
+			Poll:        Duration(1e9),
+			BackoffBase: Duration(30e9),
+			BackoffMax:  Duration(30 * 60e9),
+			MaxAttempts: 5,
 		},
 	}
 }
@@ -144,10 +174,31 @@ func (c Config) Validate() error {
 	if err := c.Threads.validate(); err != nil {
 		return err
 	}
+	if err := c.Server.validate(); err != nil {
+		return err
+	}
 	if c.RateLimit.SleepMin > c.RateLimit.SleepMax {
 		return fmt.Errorf("%w: rate_limit.sleep_min is greater than sleep_max", ErrInvalid)
 	}
 	return validateProxy(c.Proxy)
+}
+
+func (s Server) validate() error {
+	switch {
+	case s.Lease <= 0:
+		return fmt.Errorf("%w: server.lease must be positive", ErrInvalid)
+	case s.Heartbeat <= 0 || s.Heartbeat >= s.Lease:
+		return fmt.Errorf("%w: server.heartbeat must be positive and shorter than server.lease", ErrInvalid)
+	case s.Poll <= 0:
+		return fmt.Errorf("%w: server.poll must be positive", ErrInvalid)
+	case s.BackoffBase <= 0:
+		return fmt.Errorf("%w: server.backoff_base must be positive", ErrInvalid)
+	case s.BackoffMax < s.BackoffBase:
+		return fmt.Errorf("%w: server.backoff_max must be at least server.backoff_base", ErrInvalid)
+	case s.MaxAttempts < 1 || s.MaxAttempts > 100:
+		return fmt.Errorf("%w: server.max_attempts must be 1-100", ErrInvalid)
+	}
+	return nil
 }
 
 // validate checks the thread counts.
