@@ -1,6 +1,6 @@
 # YT2Aorg — implementation plan
 
-Status: **approved, M0 done, M1 next** · updated 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
+Status: **approved, M0 done, M1 implemented (in review)** · updated 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
 Research: [2023-article-and-old-repos.md](docs/research/2023-article-and-old-repos.md) · [serverless-hosting.md](docs/research/serverless-hosting.md) ·
 [telegram-serverless-and-spikes.md](docs/research/telegram-serverless-and-spikes.md) ·
 [tubeup-analysis.md](docs/research/tubeup-analysis.md)
@@ -175,9 +175,11 @@ docs/
 Nothing blocks M0. Accounts are needed later: IA S3 keys (S1/M1), a Telegram test bot (A1),
 Scaleway + Azure (S4/B1), Telegram Serverless CLI token (S3/B2). You enter all credentials yourself.
 
-## 11. Next tasks (M1 — Go MVP)
+## 11. M1 — Go MVP tasks
 
-Small, independent steps. Each is one test-first commit and is done when its tests pass.
+All 15 tasks are implemented (2026-12-10) except the real upload test, which needs your Internet
+Archive keys. Beyond the list: config, caps, threads, rate limits, RAM disk, workers, installers,
+Colab notebook and Hungarian messages were added on request.
 
 | # | Task | Package |
 |---|---|---|
