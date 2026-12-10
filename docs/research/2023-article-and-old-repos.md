@@ -1,7 +1,7 @@
 # YT2Aorg — research notes (2026-12-10)
 
 Goal: modernize the "YouTube → Archive.org" workflow described in the 2023 Substack post
-*YouTube videos backup to Archive.org (2023)* (`~/Downloads/oti_substackbackup/`).
+*YouTube videos backup to Archive.org (2023)*.
 
 ## 1. What the 2023 article uses
 

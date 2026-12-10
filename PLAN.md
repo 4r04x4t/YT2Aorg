@@ -1,8 +1,9 @@
 # YT2Aorg — implementation plan
 
-Status: **draft v5, awaiting approval** · 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
+Status: **approved, M0 done, M1 next** · updated 2026-12-10 · repo: https://github.com/4r04x4t/YT2Aorg
 Research: [2023-article-and-old-repos.md](docs/research/2023-article-and-old-repos.md) · [serverless-hosting.md](docs/research/serverless-hosting.md) ·
-[telegram-serverless-and-spikes.md](docs/research/telegram-serverless-and-spikes.md)
+[telegram-serverless-and-spikes.md](docs/research/telegram-serverless-and-spikes.md) ·
+[tubeup-analysis.md](docs/research/tubeup-analysis.md)
 
 ## 1. Product in one sentence
 
@@ -37,6 +38,10 @@ and run it either on **any 24/7 computer or VPS** (one Go binary, install script
 | D26 | **Members-only content** (after cookie sessions, A3): detected from yt-dlp's `availability` (`subscriber_only`, `premium_only`, `needs_auth`). A channel can link a cookie session marked "member"; with it, members-only videos, posts' videos and **members-only live streams** are downloaded/recorded like any other (same observer, segments, chat). Destination per channel, `members_only:` **`skip`** (default) · **`keep-private`** → private storage target (local folder; S3-compatible / WebDAV later), same file layout and metadata as an IA item so it can be published later · **`publish`** → archive.org, only after the admin confirms once per channel that they own the content or have the creator's permission (recorded with date and user). Membership loss/expiry is detected and reported; items record `availability` at capture time | Members' own access is legitimate and VODs vanish; creators archiving their own members content is a real use. Public upload of someone else's paywalled content is not done silently |
 | D27 | **Age-restricted content**: detected from yt-dlp's `age_limit` (≥ 18) and the "sign in to confirm your age" error. Needs a cookie session from an age-verified account; the job picks one automatically (session flag `age_verified`), otherwise it is parked as `needs_session` and the bot asks for cookies instead of failing. Per channel / global `age_restricted: archive` (default when a session exists) or `skip`. Items keep `age_limit` in `info.json` and get the subject tag `age-restricted`; uploads still follow the Internet Archive's terms of use | Age-gated videos are removed more often than others and cannot be fetched anonymously |
 | D28 | **Original quality, no conversion**: always fetch the best available video and best available audio (`bv*+ba/b`, no resolution/codec preference that lowers quality). **Never transcode**: no re-encoding, no `--recode-video`, no audio conversion, no thumbnail conversion. The only processing is a lossless **mux** (ffmpeg stream copy) of the original video and audio streams into one container that can hold their codecs (WebM/MP4 when native, otherwise MKV), as tubeup does; live segments use `-c copy`. Option `streams: mux` (default) or `separate` (upload the untouched video and audio files as delivered by the site). Format IDs, codecs and bitrates are kept in `info.json` | An archive should hold what the site served, bit for bit where possible |
+| D29 | **Google Colab support**: an official notebook (`deploy/colab/YT2Aorg.ipynb`, "Open in Colab" badge in the README) that downloads the release binary with checksum verification, runs `yt2aorg setup`, and then offers three cells: archive URLs once, run a temporary attached worker (`worker --poll`), or run the bot for the session. Secrets come from **Colab Secrets** (`google.colab.userdata`) or a hidden `getpass` prompt, never typed into a cell or saved in the notebook; optional Google Drive mount only for the job ledger. The notebook is tested in CI by executing it against a fake archive | The 2023 article's main free method; its `ia configure --password` cell leaked credentials. Colab sessions are temporary (hours) and Google's usage rules apply, so it is a helper, not a 24/7 host |
+| D30 | **Any YouTube link, every channel section**: one resolver normalises every link form to a canonical target — channel (`/@handle`, `/channel/UC…`, `/c/name`, `/user/name`, bare `@handle`, `music.youtube.com`), video (`watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/`, with or without `list=`/timestamps), playlist, clip, and post links. A channel is stored by its permanent `UC…` ID, so renamed handles keep working. Each channel **section is a separate, selectable source**: Videos, Shorts, Live (streams), Playlists, Podcasts, Releases, Courses, and Posts (attached videos); defaults: Videos + Shorts + Live. Sections are listed with `yt-dlp --flat-playlist` per tab, de-duplicated by video ID across sections and playlists | Channels spread content over tabs that `/videos` alone misses (shorts, streams, playlist-only uploads) |
+| D31 | **Never archive what archive.org already has**: before any download the worker checks (1) the local ledger, (2) the tubeup identifier `<extractor>-<id>` via the Metadata API, (3) an archive.org search for the same `originalurl` / video ID under other identifiers. A hit → job `skipped` with a link to the existing item, nothing is downloaded or uploaded. An existing item is never overwritten or modified; if it looks incomplete (no video file) the bot reports it and the user decides (`--force` uploads under a new identifier suffix). Checks are cached so channel scans stay cheap | No duplicates, no wasted bandwidth, no touching other people's items |
+| D32 | **Privacy scrub before upload**: `info.json` and logs are cleaned of the downloader's IP address (the `ip=` parameter and signed temporary media URLs), proxy addresses, cookie/session values, local file paths and user names. Everything else in `info.json` stays as yt-dlp wrote it. A test fails if an uploaded fixture contains an IP or a secret | tubeup issue #192: it publishes the uploader's IP inside `info.json` |
 | D8 | **Multi-site from v0.1**: YouTube, Twitch VODs, Vimeo, Niconico, Bilibili, SoundCloud (audio → `opensource_audio`) covered by fixture tests; any other yt-dlp site works best-effort | Not YouTube-only |
 | D9 | **i18n from the start**: all user-facing text (bot, web UI, CLI messages) in message catalogs (`go:embed`, one file per language); **English + Hungarian** shipped; language per user (Telegram `language_code`, overridable) | Translatable from day one |
 | D10 | **Go Telegram bot** (`github.com/go-telegram/bot`): long polling on a 24/7 machine, webhook with `secret_token` when exposed/serverless | Same Go bot in Track A and as Track B fallback |
@@ -102,7 +107,7 @@ Shared start, then **two tracks in parallel**. Live recording comes right after 
 | **M1** | **Go MVP**: `setup`, `check`, `archive <url> [--dry-run]`, metadata mapping, IA client, disk mode, **best-quality mux without transcoding** (D28), size guard, `--cookies` and `--proxy` (single), **multi-site fixtures**, **i18n catalogs (en, hu)** | Real videos from YouTube + one other site archived; re-run skips them |
 | **A1** | **Standalone server + Go bot**: `serve` with SQLite queue, local worker pool, Go Telegram bot (long polling) core flow (link → preview → archive → IA link, `/queue` `/job` `/cancel` `/history` `/lang`), **installer + guided setup**: `install.sh` / `install.ps1` (download, checksum, service) then an interactive `yt2aorg setup` wizard (installs yt-dlp/Deno/ffmpeg, asks for IA keys and bot token without echoing them, writes a `0600` config, runs `check`); both also work unattended with flags/env for scripts and containers | **v0.1.0 released: CLI + self-hosted Go bot, 100 % Go** |
 | A2 | **Channel observer + live recorder** (moved forward): `/channels` add/remove/pause, RSS + WebSub + backfill, upcoming-stream scheduling, segmented live recording + upload, **live chat with author names, badges and profile images + HTML replay viewer** (D23), finished-VOD pickup, availability-change detection (members-only/deleted), notifications in the bot | **v0.2.0**: a watched channel's live stream is captured from start, uploaded in segments while live, and kept even if the VOD later goes members-only |
-| A2b | **24/7 install paths**: FreeBSD jail (`jail.conf` + Bastille template), systemd-nspawn + hardened systemd, OpenRC/launchd/Windows service, Docker/Podman Compose, **Oracle Always Free VM guide** | Installer CI-tested on Debian, Alpine, Fedora, FreeBSD, macOS, Windows |
+| A2b | **24/7 install paths**: FreeBSD jail (`jail.conf` + Bastille template), systemd-nspawn + hardened systemd, OpenRC/launchd/Windows service, Docker/Podman Compose, **Oracle Always Free VM guide**, **Google Colab notebook** (D29) | Installer CI-tested on Debian, Alpine, Fedora, FreeBSD, macOS, Windows |
 | A3 | **Web dashboard** (HTML/JS front-end + Go API, embedded) + bot completed (channels, cookie sessions, **proxy pool**, **members-only handling + private storage target** (D26), **age-restricted handling** (D27), users, stats, settings) | All §5 features in bot and browser |
 | B1 | **Serverless workers**: `worker` mode, amd64/arm64 images, **Scaleway Jobs** and **Azure Container Apps Jobs** adapters + setup scripts; `serve` can dispatch to them | A video archived by each provider, started from the A1 server |
 | B2 | **Serverless control plane** (S3 decides: Go→WASM on Telegram Serverless, thin JS, or the Go server on Scaleway Containers + Turso); attached `worker --poll` | Send a link to the serverless bot → IA link; idle cost €0 |
@@ -132,6 +137,11 @@ metadata/download/stdout, IA exists check, IA chunked upload refused, YouTube RS
   and thin adapters (integration-tested with `httptest`/fake processes). Front-end and any JS: ESLint, Prettier, Vitest unit tests, Playwright end-to-end tests, Lighthouse/axe accessibility checks,
   `tsc --checkJs`, tests.
 - **Format compatibility**: golden tests prove metadata and file names match tubeup for every fixture site; chat parser/renderer tested with recorded `live_chat.json` fixtures.
+- **Front-end follows [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance)**
+  (Chrome, Edge, Firefox and MDN teams): its skill is installed for coding agents before any `web/`
+  work, guides are looked up (`npx modern-web-guidance search …`) before choosing a pattern, native
+  platform features (dialog, popover, view transitions, container queries, `:user-invalid`) are
+  preferred over JavaScript libraries, and CI runs `npx modern-web-guidance legacy-scan web/`.
 - Every user-facing string goes through the i18n catalog; CI fails on missing `en`/`hu` keys.
 - lefthook runs the fast checks before each commit; CI runs everything.
 - **CHANGELOG.md in [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) format**: entry under
@@ -158,3 +168,25 @@ docs/
 
 Nothing blocks M0. Accounts are needed later: IA S3 keys (S1/M1), a Telegram test bot (A1),
 Scaleway + Azure (S4/B1), Telegram Serverless CLI token (S3/B2). You enter all credentials yourself.
+
+## 11. Next tasks (M1 — Go MVP)
+
+Small, independent steps. Each is one test-first commit and is done when its tests pass.
+
+| # | Task | Package |
+|---|---|---|
+| 1 | Domain types: `Video`, `Item`, `Metadata`, sentinel errors | `internal/core/domain` |
+| 2 | Identifier: tubeup-compatible `sanitize(<extractor>-<id>)` | `internal/core/metadata` |
+| 3 | Metadata mapping `info.json` → IA fields, golden tests from tubeup fixtures | `internal/core/metadata` |
+| 4 | Privacy scrub of `info.json` (IP, signed URLs, paths) | `internal/core/metadata` |
+| 5 | Link resolver: every YouTube link form → canonical target | `internal/core/links` |
+| 6 | Message catalogs (en, hu) and lookup | `internal/core/i18n` |
+| 7 | IA client: "already archived?" (identifier + `originalurl` search) | `internal/adapters/iarchive` |
+| 8 | IA client: upload one file with metadata headers, retries, verify | `internal/adapters/iarchive` |
+| 9 | yt-dlp adapter: resolve a URL to videos (`-J`) | `internal/adapters/ytdlp` |
+| 10 | yt-dlp adapter: download one video, best quality, mux only | `internal/adapters/ytdlp` |
+| 11 | Use case: skip existing → download → upload → verify → delete | `internal/core/app` |
+| 12 | `yt2aorg archive <url>... [--dry-run] [--cookies] [--proxy] [--collection] [--meta]` | `internal/cli` |
+| 13 | `yt2aorg check` (tools, keys, disk) | `internal/cli` |
+| 14 | `yt2aorg setup` (install/update yt-dlp, Deno; guided config) | `internal/cli`, `internal/adapters/tools` |
+| 15 | Docs, changelog, real-video test on this machine (needs your IA keys) | `docs/` |
