@@ -161,6 +161,27 @@ func TestFindEmptyIdentifierSkipsMetadata(t *testing.T) {
 	}
 }
 
+func TestRemoteFilesListsChecksums(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.setItem("item", filesDoc(
+		[3]string{"video.mp4", "12", "ABCDEF"},
+		[3]string{"info.json", "5", ""},
+	))
+	c, _ := newTestClient(t, fake)
+	files, found, err := c.RemoteFiles(context.Background(), "item")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || len(files) != 3 ||
+		files[0].Name != "video.mp4" || files[0].Size != 12 || files[0].MD5 != "abcdef" {
+		t.Fatalf("remote files = %+v found=%t", files, found)
+	}
+	_, found, err = c.RemoteFiles(context.Background(), "missing")
+	if err != nil || found {
+		t.Fatalf("missing = found %t err %v", found, err)
+	}
+}
+
 func TestFindByIDWithoutPageURL(t *testing.T) {
 	fake := newFakeIA(t)
 	fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}}

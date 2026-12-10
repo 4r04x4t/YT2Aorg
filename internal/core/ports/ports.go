@@ -49,6 +49,8 @@ type Archive interface {
 	// Find reports whether the video is already archived, by tubeup
 	// identifier and by original URL. found is false when nothing matches.
 	Find(ctx context.Context, info domain.Info) (item domain.ExistingItem, found bool, err error)
+	// RemoteFiles lists file names, sizes and MD5 values of an existing item.
+	RemoteFiles(ctx context.Context, identifier string) ([]domain.RemoteFile, bool, error)
 	// Upload creates the item and uploads every file with its metadata.
 	Upload(ctx context.Context, item domain.Item) error
 	// Append uploads new files to an existing item without replacing its

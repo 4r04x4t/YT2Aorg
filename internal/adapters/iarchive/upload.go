@@ -136,6 +136,13 @@ func openFiles(files []domain.File) ([]localFile, error) {
 			return out, fmt.Errorf("upload %s: %s is not a regular file", file.Name, file.Path)
 		}
 		out[len(out)-1].size = st.Size()
+		if out[len(out)-1].MD5 == "" {
+			sum, err := fileMD5(f, st.Size())
+			if err != nil {
+				return out, fmt.Errorf("checksum %s: %w", file.Name, err)
+			}
+			out[len(out)-1].MD5 = sum
+		}
 	}
 	return out, nil
 }
@@ -151,9 +158,13 @@ func fileMD5(f *os.File, size int64) (string, error) {
 
 // putFile uploads one file. extra holds the per-request IA headers.
 func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header) error {
-	sum, err := fileMD5(lf.f, lf.size)
-	if err != nil {
-		return fmt.Errorf("upload %s: %w", lf.Name, err)
+	sum := lf.MD5
+	if sum == "" {
+		var err error
+		sum, err = fileMD5(lf.f, lf.size)
+		if err != nil {
+			return fmt.Errorf("upload %s: %w", lf.Name, err)
+		}
 	}
 	u := c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/")
 	resp, err := c.do(ctx, func(ctx context.Context) (*http.Request, error) {

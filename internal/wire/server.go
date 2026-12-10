@@ -104,7 +104,8 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 				Streams:       domain.StreamMode(cfg.Streams),
 				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
 			},
-			Now: w.sys.Now,
+			ResumeFiles: cfg.ResumeFiles,
+			Now:         w.sys.Now,
 			OnErr: func(err error) {
 				_, _ = fmt.Fprintln(os.Stderr, "yt2aorg observer:", err)
 			},
@@ -184,6 +185,7 @@ func (w *wiring) telegram(
 				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
 			},
 			IncludeMembersOnly: cfg.IncludeMembersOnly,
+			ResumeFiles:        cfg.ResumeFiles,
 		},
 		Check: func(ctx context.Context) (string, error) {
 			return w.telegramCheck(ctx, paths)

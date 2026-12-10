@@ -114,6 +114,17 @@ func (s *sharedArchiver) Find(
 	return archiver.Store.Find(ctx, info)
 }
 
+func (s *sharedArchiver) RemoteFiles(
+	ctx context.Context,
+	identifier string,
+) ([]domain.RemoteFile, bool, error) {
+	archiver, err := s.get(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	return archiver.Store.RemoteFiles(ctx, identifier)
+}
+
 func (s *sharedArchiver) Upload(ctx context.Context, item domain.Item) error {
 	archiver, err := s.get(ctx)
 	if err != nil {

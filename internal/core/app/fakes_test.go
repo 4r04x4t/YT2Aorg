@@ -82,8 +82,15 @@ type fakeArchive struct {
 	uploadErr error
 	verifyErr error
 	uploaded  []domain.Item
+	appended  []domain.Item
 	// infoAtUpload holds the info.json content seen at upload time.
 	infoAtUpload map[string]string
+	remote       []domain.RemoteFile
+	remoteFound  bool
+}
+
+func (f *fakeArchive) RemoteFiles(context.Context, string) ([]domain.RemoteFile, bool, error) {
+	return append([]domain.RemoteFile(nil), f.remote...), f.remoteFound, nil
 }
 
 func (f *fakeArchive) Find(_ context.Context, info domain.Info) (domain.ExistingItem, bool, error) {
@@ -119,7 +126,7 @@ func (f *fakeArchive) Upload(_ context.Context, item domain.Item) error {
 func (f *fakeArchive) Append(_ context.Context, item domain.Item) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.uploaded = append(f.uploaded, item)
+	f.appended = append(f.appended, item)
 	return f.uploadErr
 }
 

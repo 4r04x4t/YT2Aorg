@@ -122,6 +122,9 @@ type Config struct {
 	Streams string `yaml:"streams"`
 	// IncludeMembersOnly archives members-only videos instead of skipping them.
 	IncludeMembersOnly bool `yaml:"include_members_only"`
+	// ResumeFiles is opt-in file-level resume (P1, proposed) and is used only
+	// when the caller has opted into filling an incomplete owned item.
+	ResumeFiles bool `yaml:"resume_files"`
 	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
 	// of a RAM-backed directory used for videos that fit in it.
 	RAMDisk string `yaml:"ramdisk"`

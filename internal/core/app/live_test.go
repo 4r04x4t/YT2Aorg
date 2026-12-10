@@ -102,6 +102,10 @@ func (a *liveArchive) Find(
 	}, true, nil
 }
 
+func (a *liveArchive) RemoteFiles(context.Context, string) ([]domain.RemoteFile, bool, error) {
+	return nil, false, nil
+}
+
 func (a *liveArchive) Upload(_ context.Context, item domain.Item) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -119,6 +119,27 @@ func (c *Client) Find(ctx context.Context, info domain.Info) (domain.ExistingIte
 	return c.existing(id, md), true, nil
 }
 
+// RemoteFiles returns the files and checksums currently listed by the
+// Metadata API for identifier.
+func (c *Client) RemoteFiles(
+	ctx context.Context,
+	identifier string,
+) ([]domain.RemoteFile, bool, error) {
+	metadata, found, err := c.metadata(ctx, identifier)
+	if err != nil || !found {
+		return nil, found, err
+	}
+	files := make([]domain.RemoteFile, len(metadata.Files))
+	for i, file := range metadata.Files {
+		files[i] = domain.RemoteFile{
+			Name: file.Name,
+			Size: int64(file.Size),
+			MD5:  strings.ToLower(file.MD5),
+		}
+	}
+	return files, true, nil
+}
+
 func (c *Client) existing(id string, md itemMetadata) domain.ExistingItem {
 	return domain.ExistingItem{
 		Identifier: id,

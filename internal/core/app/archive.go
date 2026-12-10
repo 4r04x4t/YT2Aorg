@@ -2,11 +2,15 @@ package app
 
 import (
 	"context"
+	"crypto/md5" // #nosec G501 -- IA-S3 identifies files with MD5
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -101,9 +105,33 @@ type Options struct {
 	// IncludeMembersOnly archives members-only videos instead of skipping
 	// them. Only for content the user may publish.
 	IncludeMembersOnly bool
+	// ResumeFiles reuses remote files with the same name, size and MD5.
+	// It is opt-in while the P1 upload-resume decision remains proposed.
+	ResumeFiles bool
 	// OnEvent, when set, receives progress for this run. It overrides
 	// Archiver.OnEvent so a shared Archiver can serve concurrent jobs.
 	OnEvent func(Event)
+}
+
+func resumeUploadFiles(local []domain.File, remote []domain.RemoteFile) ([]domain.File, bool) {
+	byName := make(map[string]domain.RemoteFile, len(remote))
+	for _, file := range remote {
+		if _, exists := byName[file.Name]; !exists {
+			byName[file.Name] = file
+		}
+	}
+	remaining := make([]domain.File, 0, len(local))
+	for _, file := range local {
+		found, ok := byName[file.Name]
+		same := ok &&
+			found.Size == file.Size &&
+			file.MD5 != "" &&
+			strings.EqualFold(found.MD5, file.MD5)
+		if !same {
+			remaining = append(remaining, file)
+		}
+	}
+	return remaining, len(remaining) == 0
 }
 
 // Archive processes every video behind url and reports the outcome of each.
@@ -194,7 +222,7 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	quick := domain.Info{ID: entry.ID, Extractor: entry.Extractor, WebpageURL: entry.URL, Title: entry.Title}
 	if existing, found, err := a.Store.Find(ctx, quick); err != nil {
 		return res.fail(fmt.Errorf("check archive: %w", err))
-	} else if found && (existing.HasMedia || !opts.FillIncomplete) {
+	} else if found && skipExisting(existing, opts) {
 		return res.skip(existing)
 	}
 
@@ -207,7 +235,7 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	if res.Identifier != a.Items.Identifier(quick) {
 		if existing, found, err := a.Store.Find(ctx, info); err != nil {
 			return res.fail(fmt.Errorf("check archive: %w", err))
-		} else if found && (existing.HasMedia || !opts.FillIncomplete) {
+		} else if found && skipExisting(existing, opts) {
 			return res.skip(existing)
 		}
 	}
@@ -236,6 +264,7 @@ func checkPolicy(info domain.Info, opts Options) error {
 	case "is_live", "is_upcoming", "post_live":
 		return fmt.Errorf("%w (%s)", ErrLiveNotFinished, info.LiveStatus)
 	}
+
 	switch info.Availability {
 	case "subscriber_only", "premium_only":
 		if !opts.IncludeMembersOnly {
@@ -246,6 +275,13 @@ func checkPolicy(info domain.Info, opts Options) error {
 		return domain.ErrAgeRestricted
 	}
 	return nil
+}
+
+func skipExisting(existing domain.ExistingItem, opts Options) bool {
+	if !opts.FillIncomplete {
+		return true
+	}
+	return existing.HasMedia && !opts.ResumeFiles
 }
 
 // transfer downloads, scrubs, uploads, verifies and deletes one video.
@@ -268,17 +304,41 @@ func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options, base
 	}
 	item := domain.Item{Identifier: res.Identifier, Metadata: a.Items.Metadata(dl.Info, opts.Collection, opts.Meta), Files: dl.Files}
 	res.Metadata = item.Metadata
+	if err := checksumFiles(item.Files); err != nil {
+		return res.fail(fmt.Errorf("checksum upload files: %w", err))
+	}
 
 	release, err := a.acquireUpload(ctx)
 	if err != nil {
 		return res.fail(err)
 	}
 	a.emit(opts, EventUploading, res)
-	err = a.Store.Upload(ctx, item)
+	uploadItem := item
+	appendUpload := false
+	uploadComplete := false
+	if opts.ResumeFiles {
+		remote, found, remoteErr := a.Store.RemoteFiles(ctx, item.Identifier)
+		if remoteErr != nil {
+			release()
+			return res.fail(fmt.Errorf("list remote files: %w", remoteErr))
+		}
+		if found {
+			uploadItem.Files, uploadComplete = resumeUploadFiles(item.Files, remote)
+			appendUpload = len(uploadItem.Files) < len(item.Files)
+		}
+	}
+	switch {
+	case uploadComplete:
+		err = nil
+	case appendUpload:
+		err = a.Store.Append(ctx, uploadItem)
+	default:
+		err = a.Store.Upload(ctx, uploadItem)
+	}
 	release()
 	// Uploaded bytes count even when the upload or verification fails; an
 	// interrupted upload is charged in full, to stay on the safe side.
-	a.charge(ctx, filesSize(item.Files))
+	a.charge(ctx, filesSize(uploadItem.Files))
 	if err != nil {
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
@@ -358,6 +418,23 @@ func filesSize(files []domain.File) int64 {
 		total += f.Size
 	}
 	return total
+}
+
+func checksumFiles(files []domain.File) error {
+	for index := range files {
+		file, err := os.Open(files[index].Path) // #nosec G304 -- downloader-owned work file
+		if err != nil {
+			return fmt.Errorf("%s: %w", files[index].Name, err)
+		}
+		hash := md5.New() // #nosec G401 -- IA-S3 and Metadata API use MD5
+		_, copyErr := io.Copy(hash, file)
+		closeErr := file.Close()
+		if err := errors.Join(copyErr, closeErr); err != nil {
+			return fmt.Errorf("%s: %w", files[index].Name, err)
+		}
+		files[index].MD5 = hex.EncodeToString(hash.Sum(nil))
+	}
+	return nil
 }
 
 // dirSize returns the total size of the regular files under dir.

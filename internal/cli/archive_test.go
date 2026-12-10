@@ -123,6 +123,20 @@ func TestArchiveCommandFlagsOverrideConfig(t *testing.T) {
 	}
 }
 
+func TestArchiveCommandEnablesFileResume(t *testing.T) {
+	h := newHarness(t)
+	h.runner.reports[vURL] = app.Report{Results: []app.Result{{
+		URL: vURL, Status: app.StatusDone,
+	}}}
+	if code := h.run("archive", "--fill-incomplete", "--resume-files", vURL); code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, h.stderr.String())
+	}
+	if len(h.runner.opts) != 1 || !h.runner.opts[0].ResumeFiles ||
+		!h.runner.opts[0].FillIncomplete {
+		t.Fatalf("options = %+v", h.runner.opts)
+	}
+}
+
 func TestArchiveCommandBatchFileSequential(t *testing.T) {
 	h := newHarness(t)
 	list := filepath.Join(t.TempDir(), "list.txt")

@@ -36,6 +36,15 @@ type File struct {
 	Path string
 	// Size is the file size in bytes.
 	Size int64
+	// MD5 is the lowercase hexadecimal content checksum when known.
+	MD5 string
+}
+
+// RemoteFile describes one file already listed in an archive.org item.
+type RemoteFile struct {
+	Name string
+	Size int64
+	MD5  string
 }
 
 // Item is an Internet Archive item ready to be uploaded.

@@ -37,6 +37,7 @@ type JobOptions struct {
 	Chat               ChatMode            `json:"chat,omitempty"`
 	FillIncomplete     bool                `json:"fill_incomplete,omitempty"`
 	IncludeMembersOnly bool                `json:"include_members_only,omitempty"`
+	ResumeFiles        bool                `json:"resume_files,omitempty"`
 	DryRun             bool                `json:"dry_run,omitempty"`
 }
 

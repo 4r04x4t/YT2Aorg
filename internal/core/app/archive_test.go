@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/md5" // #nosec G501 -- IA-S3 uses MD5 for resume checks
+	"encoding/hex"
 	"errors"
 	"os"
 	"strings"
@@ -93,6 +95,72 @@ func TestArchiveUploadsNewVideo(t *testing.T) {
 	}
 	if rep.Results[0].ItemURL != "https://archive.org/details/youtube-aaaaaaaaaaa" {
 		t.Errorf("ItemURL = %q", rep.Results[0].ItemURL)
+	}
+}
+
+func TestResumeUploadFiles(t *testing.T) {
+	t.Parallel()
+
+	item := []domain.File{
+		{Name: "same.mp4", Size: 4, MD5: "same"},
+		{Name: "changed.json", Size: 5, MD5: "new"},
+		{Name: "missing.vtt", Size: 3, MD5: "sub"},
+	}
+	remote := []domain.RemoteFile{
+		{Name: "same.mp4", Size: 4, MD5: "SAME"},
+		{Name: "changed.json", Size: 5, MD5: "old"},
+		{Name: "same.mp4", Size: 4, MD5: "duplicate-ignored"},
+	}
+	remaining, complete := resumeUploadFiles(item, remote)
+	if complete {
+		t.Fatal("incomplete item reported complete")
+	}
+	if len(remaining) != 2 || remaining[0].Name != "changed.json" || remaining[1].Name != "missing.vtt" {
+		t.Fatalf("remaining = %+v", remaining)
+	}
+	completeRemote := []domain.RemoteFile{
+		{Name: "same.mp4", Size: 4, MD5: "same"},
+		{Name: "changed.json", Size: 5, MD5: "new"},
+		{Name: "missing.vtt", Size: 3, MD5: "sub"},
+	}
+	remaining, complete = resumeUploadFiles(item, completeRemote)
+	if !complete || len(remaining) != 0 {
+		t.Fatalf("size-only completion = remaining %+v complete %t", remaining, complete)
+	}
+}
+
+func TestArchiveResumesCompletedFiles(t *testing.T) {
+	e := newEnv()
+	info := e.resolver.infos[videoURL]
+	identifier := testIdentifier(info)
+	e.archive.existing[identifier] = domain.ExistingItem{
+		Identifier: identifier, URL: "https://archive.org/details/" + identifier, HasMedia: true,
+	}
+	videoSum := md5.Sum([]byte("media"))            // #nosec G401 -- IA checksum
+	infoSum := md5.Sum([]byte(`{"scrubbed":true}`)) // #nosec G401 -- IA checksum
+	e.archive.remoteFound = true
+	e.archive.remote = []domain.RemoteFile{
+		{Name: info.ID + ".webm", Size: 5, MD5: hex.EncodeToString(videoSum[:])},
+		{Name: info.ID + ".info.json", Size: int64(len(`{"scrubbed":true}`)), MD5: "mismatched"},
+	}
+	archiver := e.archiver(t)
+	report, err := archiver.Archive(t.Context(), videoURL, Options{
+		Collection: "preservation", FillIncomplete: true, ResumeFiles: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Count(StatusDone) != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	if len(e.archive.uploaded) != 0 || len(e.archive.appended) != 1 {
+		t.Fatalf("uploaded=%d appended=%d", len(e.archive.uploaded), len(e.archive.appended))
+	}
+	if files := e.archive.appended[0].Files; len(files) != 1 || files[0].Name != info.ID+".info.json" {
+		t.Fatalf("appended files = %+v", files)
+	}
+	if files := e.archive.appended[0].Files; files[0].MD5 != hex.EncodeToString(infoSum[:]) {
+		t.Fatalf("checksum = %q", files[0].MD5)
 	}
 }
 

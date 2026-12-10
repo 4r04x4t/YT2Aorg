@@ -61,7 +61,11 @@ func notVerified(id string, missing []string, cause error) error {
 func expectedFiles(files []domain.File) []expectedFile {
 	out := make([]expectedFile, 0, len(files))
 	for _, f := range files {
-		e := expectedFile{name: f.Name, size: f.Size}
+		e := expectedFile{name: f.Name, size: f.Size, md5: f.MD5}
+		if e.md5 != "" {
+			out = append(out, e)
+			continue
+		}
 		if fh, err := os.Open(f.Path); err == nil {
 			if st, err := fh.Stat(); err == nil && st.Mode().IsRegular() {
 				e.size = st.Size()

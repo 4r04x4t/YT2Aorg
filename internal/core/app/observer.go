@@ -23,12 +23,13 @@ type ObserverReport struct {
 // Observer discovers new public videos, applies schedule and daily limits, and
 // enqueues durable jobs. It never downloads media itself.
 type Observer struct {
-	Channels ports.ChannelStore
-	Jobs     ports.JobStore
-	Feed     ports.ChannelFeed
-	Resolver ports.Resolver
-	Archive  ports.Archive
-	Fetch    domain.FetchOptions
+	Channels    ports.ChannelStore
+	Jobs        ports.JobStore
+	Feed        ports.ChannelFeed
+	Resolver    ports.Resolver
+	Archive     ports.Archive
+	Fetch       domain.FetchOptions
+	ResumeFiles bool
 
 	Now   func() time.Time
 	Wait  func(context.Context, time.Duration) error
@@ -280,9 +281,10 @@ func (o *Observer) processChangedItem(
 	_, err = o.Jobs.Enqueue(ctx, domain.Job{
 		URL: info.WebpageURL,
 		Options: domain.JobOptions{
-			Collection: channel.Collection,
-			Fetch:      o.Fetch,
-			Chat:       channel.Options.Chat,
+			Collection:  channel.Collection,
+			Fetch:       o.Fetch,
+			Chat:        channel.Options.Chat,
+			ResumeFiles: o.ResumeFiles,
 		},
 		Kind:      observerJobKind(info),
 		UserID:    channel.UserID,

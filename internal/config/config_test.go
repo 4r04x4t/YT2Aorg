@@ -81,6 +81,7 @@ proxy: socks5://127.0.0.1:9050
 cookies: /etc/yt2aorg/cookies.txt
 streams: separate
 include_members_only: true
+resume_files: true
 server:
   database: /srv/yt2aorg/jobs.sqlite
   lease: 3m
@@ -118,6 +119,7 @@ telegram:
 	want.Cookies = "/etc/yt2aorg/cookies.txt"
 	want.Streams = "separate"
 	want.IncludeMembersOnly = true
+	want.ResumeFiles = true
 	want.Server = Server{
 		Database:    "/srv/yt2aorg/jobs.sqlite",
 		Lease:       Duration(3 * time.Minute),

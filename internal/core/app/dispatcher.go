@@ -480,6 +480,7 @@ func jobOptions(snapshot domain.JobOptions) Options {
 		Meta:               snapshot.Meta,
 		FillIncomplete:     snapshot.FillIncomplete,
 		IncludeMembersOnly: snapshot.IncludeMembersOnly,
+		ResumeFiles:        snapshot.ResumeFiles,
 	}
 }
 

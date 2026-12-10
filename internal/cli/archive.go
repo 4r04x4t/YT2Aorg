@@ -32,6 +32,7 @@ type archiveFlags struct {
 	dryRun         bool
 	membersOnly    bool
 	fillIncomplete bool
+	resumeFiles    bool
 }
 
 // newArchiveCmd returns the "archive" command.
@@ -60,6 +61,7 @@ func newArchiveCmd(deps Deps, u *ui) *cobra.Command {
 	fl.BoolVar(&f.membersOnly, "include-members-only", false, "archive members-only videos you may publish")
 	fl.StringVar(&f.sections, "sections", "", "channel sections for channel links: "+sectionNames()+" or all (default videos,shorts,streams)")
 	fl.BoolVar(&f.fillIncomplete, "fill-incomplete", false, "upload into existing items of yours that have no media file")
+	fl.BoolVar(&f.resumeFiles, "resume-files", false, "skip existing item files with the same size and MD5 (opt-in P1)")
 	return cmd
 }
 
@@ -153,6 +155,7 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 	if changed("include-members-only") {
 		cfg.IncludeMembersOnly = f.membersOnly
 	}
+	cfg.ResumeFiles = overrideBool(cfg.ResumeFiles, f.resumeFiles, changed("resume-files"))
 	if err := cfg.Validate(); err != nil {
 		return config.Config{}, app.Options{}, err
 	}
@@ -163,8 +166,9 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 	opts := app.Options{
 		Collection:         cfg.Collection,
 		DryRun:             f.dryRun,
-		FillIncomplete:     f.fillIncomplete,
+		FillIncomplete:     f.fillIncomplete || cfg.ResumeFiles,
 		IncludeMembersOnly: cfg.IncludeMembersOnly,
+		ResumeFiles:        cfg.ResumeFiles,
 		Meta:               meta,
 		Fetch: domain.FetchOptions{
 			CookiesFile: cfg.Cookies,
@@ -173,6 +177,13 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 		},
 	}
 	return cfg, opts, nil
+}
+
+func overrideBool(current, value, changed bool) bool {
+	if changed {
+		return value
+	}
+	return current
 }
 
 // cookiesPath makes the cookies file absolute (yt-dlp runs in other
