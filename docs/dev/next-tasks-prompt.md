@@ -1,6 +1,8 @@
 # Handoff prompt for MAI Code 2: tasks M1–M8
 
 Copy everything below the line into MAI Code 2. It is self-contained.
+Send [prompt-engineering-protocol.md](prompt-engineering-protocol.md) with it: that protocol says how
+the agent must work (branches, commit size, security checklist, tests, evidence).
 
 ---
 

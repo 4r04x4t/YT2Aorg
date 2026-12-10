@@ -1,6 +1,8 @@
 # Handoff prompt: tasks M9–M16 (after the plan's eight milestones)
 
 Copy everything below the line into the coding agent. It is self-contained.
+Send [prompt-engineering-protocol.md](prompt-engineering-protocol.md) with it: that protocol says how
+the agent must work (branches, commit size, security checklist, tests, evidence).
 
 ---
 
