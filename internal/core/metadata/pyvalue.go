@@ -90,9 +90,10 @@ func truthy(v any) bool {
 	}
 }
 
-// pyIter returns the items "for x in v" yields for a list or a string; ok is
-// false for values Python cannot iterate the way tubeup expects (tubeup then
-// catches the TypeError and skips them).
+// pyIter returns the items "for x in v" yields for a list or a string (one
+// item per character, a tubeup quirk). ok is false for every other value:
+// null and numbers make tubeup catch a TypeError and skip the field, and
+// objects, which Python would iterate by key, never occur in practice.
 func pyIter(v any) (items []any, ok bool) {
 	switch v := v.(type) {
 	case []any:
