@@ -1,0 +1,17 @@
+{
+  "identifier": "generic-x1",
+  "metadata": {
+    "channel": "https://example.com/u",
+    "collection": "opensource_movies",
+    "creator": "https://example.com/u",
+    "date": "2026-01-02",
+    "description": "",
+    "licenseurl": "https://creativecommons.org/licenses/by-sa/2.0/",
+    "mediatype": "movies",
+    "originalurl": "https://soundcloud.com:443/x",
+    "scanner": "TubeUp Video Stream Mirroring Application 2026.5.8",
+    "subject": "Generic;video;a;b;",
+    "title": "42",
+    "year": "2026"
+  }
+}
