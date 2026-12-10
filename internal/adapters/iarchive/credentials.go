@@ -71,17 +71,19 @@ func DefaultConfigPaths(env func(string) string, home string) []string {
 	return paths
 }
 
-// LoadCredentials reads the IA-S3 keys from the environment
-// (IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY) or else from the first existing
-// file of configPaths, an ia.ini with an [s3] section holding access and
-// secret. It returns ErrNoCredentials when no complete pair is found.
+// LoadCredentials reads the IA-S3 keys from the environment when both
+// IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY are set, or else from the first
+// existing file of configPaths, an ia.ini with an [s3] section holding access
+// and secret. A lone environment variable is ignored. It returns
+// ErrNoCredentials when no complete pair is found.
 func LoadCredentials(env func(string) string, configPaths []string) (Credentials, error) {
 	access, secret := env(EnvAccessKey), env(EnvSecretKey)
-	if access != "" || secret != "" {
-		if access == "" || secret == "" {
-			return Credentials{}, fmt.Errorf("%w: set both %s and %s", ErrNoCredentials, EnvAccessKey, EnvSecretKey)
-		}
+	if access != "" && secret != "" {
 		return Credentials{AccessKey: access, SecretKey: secret, Source: SourceEnv}, nil
+	}
+	hint := "set " + EnvAccessKey + " and " + EnvSecretKey + " or run setup"
+	if access != "" || secret != "" {
+		hint = "only one of " + EnvAccessKey + " and " + EnvSecretKey + " is set; set both or run setup"
 	}
 	for _, p := range configPaths {
 		if p == "" {
@@ -93,7 +95,7 @@ func LoadCredentials(env func(string) string, configPaths []string) (Credentials
 		}
 		return c, err
 	}
-	return Credentials{}, fmt.Errorf("%w: set %s and %s or run setup", ErrNoCredentials, EnvAccessKey, EnvSecretKey)
+	return Credentials{}, fmt.Errorf("%w: %s", ErrNoCredentials, hint)
 }
 
 func loadConfigFile(path string) (Credentials, error) {

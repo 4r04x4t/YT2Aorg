@@ -59,7 +59,8 @@ func TestLoadCredentials(t *testing.T) {
 			wantAccess: testAccess,
 			wantSource: good,
 		},
-		{name: "partial env", env: map[string]string{"IA_ACCESS_KEY_ID": "envA"}, paths: []string{good}, wantErr: ErrNoCredentials},
+		{name: "partial env falls back to file", env: map[string]string{"IA_ACCESS_KEY_ID": "envA"}, paths: []string{good}, wantAccess: testAccess, wantSource: good},
+		{name: "partial env without file", env: map[string]string{"IA_ACCESS_KEY_ID": "envA"}, paths: []string{missing}, wantErr: ErrNoCredentials},
 		{name: "partial env secret only", env: map[string]string{"IA_SECRET_ACCESS_KEY": "envS"}, wantErr: ErrNoCredentials},
 		{name: "no file", paths: []string{missing}, wantErr: ErrNoCredentials},
 		{name: "no paths", wantErr: ErrNoCredentials},
@@ -91,6 +92,17 @@ func TestLoadCredentials(t *testing.T) {
 				t.Error("0600 file must not be flagged")
 			}
 		})
+	}
+}
+
+func TestLoadCredentialsPartialEnvHint(t *testing.T) {
+	_, err := LoadCredentials(envMap(map[string]string{EnvSecretKey: "envS"}), nil)
+	if !errors.Is(err, ErrNoCredentials) || !strings.Contains(err.Error(), "only one of") {
+		t.Errorf("err = %v, want a hint about the lone variable", err)
+	}
+	assertNoSecret(t, err.Error())
+	if strings.Contains(err.Error(), "envS") {
+		t.Error("error leaks the variable's value")
 	}
 }
 
