@@ -19,7 +19,7 @@ sh install.sh
 |---|---|
 | `--version vX.Y.Z` | Install a specific release (default: latest) |
 | `--bin-dir DIR` | Install directory (default: `/usr/local/bin` as root, otherwise `~/.local/bin`) |
-| `--no-setup` | Do not start the guided `yt2aorg setup` afterwards |
+| `--no-setup` | Do not start `yt2aorg setup` afterwards (see [After installing](#after-installing)) |
 | `--dry-run` | Print what would happen |
 | `--uninstall` | Remove the binary (configuration and data stay) |
 
@@ -49,9 +49,18 @@ Options: `-Version`, `-BinDir` (default `%LOCALAPPDATA%\Programs\yt2aorg`, added
 
 ## After installing
 
-When the installed version has the `setup` command, the script starts it: it installs yt-dlp and
-Deno, checks ffmpeg, and asks for your Internet Archive keys without echoing them. Until the first
-release that includes `setup`, the script only installs the binary.
+Unless you pass `--no-setup` / `-NoSetup`, the script then starts `yt2aorg setup` (when the
+installed version has that command):
+
+- **In a terminal** (standard input and output are both a terminal or console), it runs the guided
+  `yt2aorg setup`: it installs yt-dlp and Deno, checks ffmpeg, and asks for your Internet Archive
+  keys without echoing them.
+- **Without a terminal** (piped, scripted, CI), it runs `yt2aorg setup --non-interactive
+  --skip-keys`: it installs yt-dlp and Deno and runs the checks, but asks nothing and stores no keys.
+
+If setup does not finish (for example a check fails because no keys are configured yet), the script
+prints a hint to run `yt2aorg setup` again and still exits with status 0: the binary is installed.
+A failed download or checksum still fails the install.
 
 Service installation (systemd, OpenRC, FreeBSD `rc.d`, launchd, Windows service) is added together
 with `yt2aorg serve`.

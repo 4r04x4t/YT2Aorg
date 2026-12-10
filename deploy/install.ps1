@@ -74,6 +74,31 @@ function Add-ToUserPath([string]$Dir) {
   }
 }
 
+# Invoke-Setup starts "yt2aorg setup" after a successful install. It asks
+# questions only when input and output are a console; otherwise it installs
+# the tools without asking for keys. A failing setup never fails the install.
+function Invoke-Setup([string]$Target) {
+  $PSNativeCommandUseErrorActionPreference = $false
+  & $Target setup --help *> $null
+  if ($LASTEXITCODE -ne 0) {
+    Say "this version has no 'setup' command yet; skipping guided setup"
+  } else {
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+      Say 'no console: running setup without questions (yt-dlp, Deno; no keys)'
+      & $Target setup --non-interactive --skip-keys
+    } else {
+      Say 'running guided setup (yt-dlp, Deno, Internet Archive keys)'
+      & $Target setup
+    }
+    if ($LASTEXITCODE -ne 0) {
+      Say "setup did not finish; the binary is installed. Run '$Name setup' again in a terminal to finish it"
+    }
+  }
+  # Do not leak setup's exit code: callers that check $LASTEXITCODE (CI shells)
+  # must see the successful install.
+  $global:LASTEXITCODE = 0
+}
+
 function Install-Yt2aorg {
   $arch = Get-Arch
   $tag = Resolve-Version $Version
@@ -112,15 +137,7 @@ function Install-Yt2aorg {
     Say ("installed " + (& $target version))
     Add-ToUserPath $BinDir
 
-    if (-not $NoSetup) {
-      & $target setup --help *> $null
-      if ($LASTEXITCODE -eq 0) {
-        Say 'running guided setup (yt-dlp, Deno, Internet Archive keys)'
-        & $target setup
-      } else {
-        Say "this version has no 'setup' command yet; skipping guided setup"
-      }
-    }
+    if (-not $NoSetup) { Invoke-Setup $target }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }
