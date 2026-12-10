@@ -37,7 +37,7 @@ func TestJobSubmitterNormalizesAndEnqueuesOneVideoPerJob(t *testing.T) {
 	if len(jobs) != 2 || jobs[0].UserID != 7 || jobs[1].ChatID != 9 {
 		t.Fatalf("jobs = %+v", jobs)
 	}
-	if jobs[0].Options.Collection != "preservation" || jobs[0].Options.Fetch.Proxy == "" {
+	if jobs[0].Options.Collection != "preservation" || jobs[0].Options.Fetch.Proxy != "" {
 		t.Fatalf("options = %+v", jobs[0].Options)
 	}
 	persisted, err := store.List(t.Context(), domain.JobFilter{}, domain.JobPage{})

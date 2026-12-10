@@ -81,10 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   UTF-16 message limit and preserves intended line breaks.
 - Telegram previews, expanded links, resolver processes and active per-user queues are bounded and
   time-limited; expired previews and terminal progress throttles are pruned.
+- Job storage no longer serializes proxy credentials or cookie paths; the server injects current
+  machine-local fetch settings only for each archive run and redacts them from persisted errors.
 
-<!-- Development handoff: T5 changed internal/config/config.go and config_test.go,
-internal/core/app/telegram.go and telegram_test.go, internal/core/i18n/locales/{en,hu}.json,
-internal/wire/server.go, docs/config.md, docs/user/telegram-bot.md and CHANGELOG.md. Next pending M1
-review fix: T6 remove plaintext proxy and cookie paths from job options. -->
+<!-- Development handoff: T6 changed FetchOptions/JobOptions durability, sqlstore serialization,
+dispatcher runtime injection, server wiring and focused tests/docs. Next pending M1 review fix:
+T7 private Telegram chats and edited-message rejection. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

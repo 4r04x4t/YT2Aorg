@@ -50,6 +50,9 @@ type Dispatcher struct {
 	Notifier      ports.Notifier
 	Recovery      ports.BotCheckRecovery
 	Logger        *slog.Logger
+	// RuntimeFetch supplies machine-local proxy and cookie settings. They are
+	// intentionally absent from persisted jobs.
+	RuntimeFetch domain.FetchOptions
 	// Cooldown shares a site-wide bot-check pause across a worker pool.
 	Cooldown *SiteCooldown
 	// Owner uniquely identifies this dispatcher process. It must remain
@@ -150,6 +153,8 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
 	}
 	if factoryErr == nil {
 		options := jobOptions(job.Options)
+		options.Fetch.Proxy = d.RuntimeFetch.Proxy
+		options.Fetch.CookiesFile = d.RuntimeFetch.CookiesFile
 		options.OnEvent = onEvent
 		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, options)
 	}
@@ -253,7 +258,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	job.Identifier = first(result.Identifier, job.Identifier)
 	job.ItemURL = first(result.ItemURL, job.ItemURL)
 	job.ErrorKind = jobErrorKind(result.Err)
-	job.ErrorMessage = safeJobError(job, result.Err)
+	job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 
 	switch {
 	case result.Status == StatusDone:
@@ -270,7 +275,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusFailed && result.Err == nil:
 		result.Err = errors.New("archive failed without a reason")
 		job.ErrorKind = jobErrorKind(result.Err)
-		job.ErrorMessage = safeJobError(job, result.Err)
+		job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 	}
 
 	if job.Attempts >= d.maxAttempts() {
@@ -295,7 +300,7 @@ func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
 			return errors.Join(fmt.Errorf("prepare bot-check recovery: %w", err), failErr)
 		}
 		if changed {
-			job.Options = options
+			job.Options = options.Durable()
 		}
 	}
 	delay := d.retryAt(job.Attempts)
@@ -604,7 +609,7 @@ func jobErrorKind(err error) string {
 	}
 }
 
-func safeJobError(job domain.Job, err error) string {
+func safeJobError(job domain.Job, err error, runtimeFetch ...domain.FetchOptions) string {
 	if err == nil {
 		return ""
 	}
@@ -612,6 +617,13 @@ func safeJobError(job domain.Job, err error) string {
 	for _, secret := range jobSecrets(job.Options.Fetch) {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "****")
+		}
+	}
+	for _, fetch := range runtimeFetch {
+		for _, secret := range jobSecrets(fetch) {
+			if secret != "" {
+				message = strings.ReplaceAll(message, secret, "****")
+			}
 		}
 	}
 	message = strings.Map(func(r rune) rune {

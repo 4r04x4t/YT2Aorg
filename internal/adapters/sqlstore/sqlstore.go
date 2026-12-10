@@ -120,6 +120,7 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 	job.LeaseExpires = time.Time{}
 	job.CreatedAt = now
 	job.UpdatedAt = now
+	job.Options = job.Options.Durable()
 	options, err := json.Marshal(job.Options)
 	if err != nil {
 		return domain.Job{}, fmt.Errorf("enqueue job: encode options: %w", err)
@@ -200,7 +201,7 @@ func (s *Store) Update(ctx context.Context, job domain.Job) error {
 	if !activeState(job.State) {
 		return fmt.Errorf("update job: state %q is not active", job.State)
 	}
-	options, err := json.Marshal(job.Options)
+	options, err := json.Marshal(job.Options.Durable())
 	if err != nil {
 		return fmt.Errorf("update job: encode options: %w", err)
 	}
@@ -239,7 +240,7 @@ func (s *Store) Complete(ctx context.Context, job domain.Job) error {
 // Fail releases the owned job to queued at retryAt. A zero retryAt marks the
 // job terminally failed.
 func (s *Store) Fail(ctx context.Context, job domain.Job, retryAt time.Time) error {
-	options, err := json.Marshal(job.Options)
+	options, err := json.Marshal(job.Options.Durable())
 	if err != nil {
 		return fmt.Errorf("fail job: encode options: %w", err)
 	}

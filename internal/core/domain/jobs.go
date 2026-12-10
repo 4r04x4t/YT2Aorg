@@ -19,8 +19,8 @@ const (
 	JobCancelled   JobState = "cancelled"
 )
 
-// JobOptions is the immutable archiving-options snapshot captured at enqueue
-// time. A later configuration change cannot silently alter a queued video.
+// JobOptions is the durable archiving-options snapshot captured at enqueue
+// time. Machine-local proxy and cookie settings are injected at runtime instead.
 type JobOptions struct {
 	Collection         string              `json:"collection,omitempty"`
 	Fetch              FetchOptions        `json:"fetch,omitempty"`
@@ -28,6 +28,12 @@ type JobOptions struct {
 	FillIncomplete     bool                `json:"fill_incomplete,omitempty"`
 	IncludeMembersOnly bool                `json:"include_members_only,omitempty"`
 	DryRun             bool                `json:"dry_run,omitempty"`
+}
+
+// Durable returns a job snapshot without machine-local credentials.
+func (o JobOptions) Durable() JobOptions {
+	o.Fetch = o.Fetch.Durable()
+	return o
 }
 
 // Job is one persistent unit of archiving work.

@@ -184,10 +184,11 @@ func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 	recovery := &fakeRecovery{result: recoveryResult{
 		changed: true,
 		options: domain.JobOptions{Fetch: domain.FetchOptions{
-			Proxy:         "socks5://203.0.113.20:1080",
+			Proxy:         "socks5://recovery:stored-secret@203.0.113.20:1080",
 			SleepRequests: 2 * time.Second,
 		}},
 	}}
+	runtimeProxy := "socks5://runtime:runtime-secret@203.0.113.20:1080"
 	notifier := &recordingNotifier{}
 	runs := 0
 	d := Dispatcher{
@@ -199,13 +200,16 @@ func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 		BackoffMax:  10 * time.Minute,
 		Recovery:    recovery,
 		Notifier:    notifier,
-		Now:         func() time.Time { return now },
-		Jitter:      func(time.Duration) time.Duration { return time.Second },
+		RuntimeFetch: domain.FetchOptions{
+			Proxy: runtimeProxy,
+		},
+		Now:    func() time.Time { return now },
+		Jitter: func(time.Duration) time.Duration { return time.Second },
 		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 			return dispatchRunnerFunc(func(_ context.Context, _ []string, opts Options) (Report, error) {
 				runs++
-				if runs == 3 && opts.Fetch.Proxy == "" {
-					t.Fatal("third bot-check retry did not use the recovery proxy")
+				if runs == 3 && opts.Fetch.Proxy != runtimeProxy {
+					t.Fatal("third bot-check retry did not use the runtime proxy")
 				}
 				return Report{Results: []Result{{
 					URL: job.URL, Status: StatusBlocked, Err: domain.ErrBotCheck,
@@ -240,7 +244,7 @@ func TestDispatcherBotCheckLadderUsesFakeClock(t *testing.T) {
 	second := dispatch()
 	wantSecond := now.Add(2*time.Minute + time.Second)
 	requireRetryAt(t, second, wantSecond)
-	if recovery.calls != 1 || second.Options.Fetch.Proxy == "" {
+	if recovery.calls != 1 || second.Options.Fetch.Proxy != "" {
 		t.Fatalf("recovery calls=%d proxy=%q", recovery.calls, second.Options.Fetch.Proxy)
 	}
 
@@ -783,6 +787,50 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 	}
 }
 
+func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
+	t.Parallel()
+
+	store := openDispatchStore(t, time.Now)
+	queued := mustDispatchEnqueue(t, store, domain.Job{
+		URL: "https://example.test/runtime-fetch",
+		Options: domain.JobOptions{Fetch: domain.FetchOptions{
+			Proxy:       "socks5://stored:stored-secret@example.test:1080",
+			CookiesFile: "/stored/cookie-secret.txt",
+		}},
+	})
+	runtimeFetch := domain.FetchOptions{
+		Proxy:       "socks5://runtime:runtime-secret@example.test:1080",
+		CookiesFile: "/runtime/runtime-cookie.txt",
+	}
+	var factorySawSecrets bool
+	var runnerSawRuntime bool
+	d := Dispatcher{
+		Store:        store,
+		Owner:        "worker",
+		LeaseTTL:     time.Minute,
+		MaxAttempts:  3,
+		RuntimeFetch: runtimeFetch,
+		RunnerFactory: func(_ context.Context, job domain.Job, _ func(Event)) (ArchiveJobRunner, error) {
+			factorySawSecrets = job.Options.Fetch.Proxy != "" || job.Options.Fetch.CookiesFile != ""
+			return dispatchRunnerFunc(func(_ context.Context, _ []string, options Options) (Report, error) {
+				runnerSawRuntime = options.Fetch.Proxy == runtimeFetch.Proxy &&
+					options.Fetch.CookiesFile == runtimeFetch.CookiesFile
+				return Report{Results: []Result{{URL: queued.URL, Status: StatusDone}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	if factorySawSecrets {
+		t.Fatal("runner factory received a persisted secret")
+	}
+	if !runnerSawRuntime {
+		t.Fatal("archive runner did not receive runtime fetch secrets")
+	}
+}
+
 func TestDispatcherRedactsJobErrors(t *testing.T) {
 	t.Parallel()
 
@@ -795,6 +843,17 @@ func TestDispatcherRedactsJobErrors(t *testing.T) {
 	for _, secret := range []string{"secret", "/home/alice/cookies.txt"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("error leaked %q: %q", secret, got)
+		}
+	}
+	runtime := domain.FetchOptions{
+		Proxy:       "socks5://runtime:runtime-secret@example.test:1080",
+		CookiesFile: "/runtime/runtime-cookie.txt",
+	}
+	runtimeError := safeJobError(domain.Job{}, errors.New(
+		"failed runtime-secret at /runtime/runtime-cookie.txt"), runtime)
+	for _, secret := range []string{"runtime-secret", "/runtime/runtime-cookie.txt"} {
+		if strings.Contains(runtimeError, secret) {
+			t.Errorf("runtime error leaked %q: %q", secret, runtimeError)
 		}
 	}
 	if strings.ContainsAny(got, "\r\n\t") {

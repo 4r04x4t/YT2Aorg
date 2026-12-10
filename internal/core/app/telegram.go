@@ -313,7 +313,7 @@ func (b *TelegramBot) preview(
 		ChatID:     chatID,
 		SourceURL:  sourceURL,
 		Entries:    append([]ports.Entry(nil), entries...),
-		Options:    cloneJobOptions(b.defaultOptions),
+		Options:    cloneJobOptions(b.defaultOptions).Durable(),
 		Title:      first.Title,
 		Site:       telegramSite(first.WebpageURL, first.Extractor),
 		Duration:   time.Duration(first.Duration * float64(time.Second)),

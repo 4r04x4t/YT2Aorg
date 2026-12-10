@@ -74,6 +74,10 @@ Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
 
+The configured `proxy` and `cookies` paths are machine-local runtime settings. They are deliberately
+omitted from SQLite job options and are injected into each archive run from the active server
+configuration.
+
 Relative `server.database` paths stay inside the data directory. The parent and database are
 created with owner-only permissions.
 

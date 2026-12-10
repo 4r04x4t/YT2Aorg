@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -108,6 +109,41 @@ func TestEnqueueDeduplicatesUnfinishedURL(t *testing.T) {
 	}
 	if third.ID == first.ID {
 		t.Fatalf("completed job was reused: %q", third.ID)
+	}
+}
+
+func TestJobOptionsDoNotPersistLocalFetchSecrets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.sqlite")
+	store, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := "socks5://alice:proxy-secret@example.test:1080"
+	cookies := "/private/cookie-secret.txt"
+	enqueued, err := store.Enqueue(t.Context(), domain.Job{
+		URL: "https://example.test/private",
+		Options: domain.JobOptions{Fetch: domain.FetchOptions{
+			Proxy: proxy, CookiesFile: cookies, Streams: domain.StreamsSeparate,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- path is created in this test's temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"proxy-secret", "cookie-secret", proxy, cookies} {
+		if strings.Contains(string(data), marker) {
+			t.Fatalf("database contains fetch secret %q", marker)
+		}
+	}
+	if enqueued.Options.Fetch.Proxy != "" || enqueued.Options.Fetch.CookiesFile != "" ||
+		enqueued.Options.Fetch.Streams != domain.StreamsSeparate {
+		t.Fatalf("durable options = %+v", enqueued.Options.Fetch)
 	}
 }
 

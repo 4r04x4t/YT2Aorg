@@ -50,7 +50,7 @@ func (s JobSubmitter) Submit(
 func JobOptions(options Options) domain.JobOptions {
 	return domain.JobOptions{
 		Collection:         options.Collection,
-		Fetch:              options.Fetch,
+		Fetch:              options.Fetch.Durable(),
 		Meta:               cloneJobMetadata(options.Meta),
 		FillIncomplete:     options.FillIncomplete,
 		IncludeMembersOnly: options.IncludeMembersOnly,

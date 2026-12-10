@@ -135,6 +135,10 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 			BackoffMax:     cfg.Server.BackoffMax.Std(),
 			MaxAttempts:    cfg.Server.MaxAttempts,
 			Logger:         logger,
+			RuntimeFetch: domain.FetchOptions{
+				Proxy:       cfg.Proxy,
+				CookiesFile: cfg.Cookies,
+			},
 		}
 		go func() { results <- dispatcher.Run(runCtx) }()
 	}
