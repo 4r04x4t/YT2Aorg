@@ -53,4 +53,6 @@ type ExistingItem struct {
 	URL string
 	// HasMedia reports whether the item contains at least one video or audio file.
 	HasMedia bool
+	// Files lists filenames already present in the item.
+	Files []string
 }

@@ -66,6 +66,27 @@ func TestEstimatedSize(t *testing.T) {
 	}
 }
 
+func TestJobOptionsDurableRemovesLocalFetchSecrets(t *testing.T) {
+	original := JobOptions{
+		Collection: "preservation",
+		Fetch: FetchOptions{
+			Proxy:       "socks5://user:secret@example.test:1080",
+			CookiesFile: "/private/cookies.txt",
+			Streams:     StreamsSeparate,
+		},
+	}
+	durable := original.Durable()
+	if durable.Fetch.Proxy != "" || durable.Fetch.CookiesFile != "" {
+		t.Fatalf("durable fetch = %+v", durable.Fetch)
+	}
+	if durable.Collection != original.Collection || durable.Fetch.Streams != StreamsSeparate {
+		t.Fatalf("non-secret options changed: %+v", durable)
+	}
+	if original.Fetch.Proxy == "" || original.Fetch.CookiesFile == "" {
+		t.Fatal("durable conversion mutated the original")
+	}
+}
+
 func TestMetadataSetGet(t *testing.T) {
 	m := Metadata{}
 	m.Set("title", "A")

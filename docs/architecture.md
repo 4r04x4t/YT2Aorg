@@ -15,14 +15,16 @@ internal/
   core/                 standard library only
     domain/             video info, Internet Archive item, error sentinels
     ports/              interfaces the core needs (Resolver, Downloader, Archive,
-                        DiskSpace, DataBudget)
-    app/                use cases: the Archiver pipeline, report, worker pool
+                        DiskSpace, DataBudget, JobStore, Notifier, BotCheckRecovery)
+    app/                use cases: the Archiver pipeline, report, worker pool, Dispatcher
     metadata/           tubeup-compatible identifiers, file names and metadata
     links/              parses pasted links into canonical targets (no network I/O)
     i18n/               message catalogs (English, Hungarian) and lookup
   adapters/
+    sqlstore/           ports.JobStore: durable SQLite queue, leases and migrations
     iarchive/           ports.Archive: archive.org metadata, search and IA-S3 upload
     ytdlp/              ports.Resolver and ports.Downloader: runs yt-dlp
+    telegram/           ports.TelegramClient: long polling, webhook and file transport
     tools/              finds yt-dlp, Deno and ffmpeg; installs yt-dlp and Deno (setup, check)
     disk/               ports.DiskSpace: free space per directory
     budget/             ports.DataBudget: data cap counted in a JSON file
@@ -81,13 +83,24 @@ Every video ends with one status:
   worker. A bot check stops new work for the link: videos not yet started are reported as
   `blocked`.
 
-There is no job queue, database or per-video retry yet (the Internet Archive client and yt-dlp do retry
-network requests and fragments): each run processes its links and reports the
-result of every video.
+The `sqlstore` adapter provides the durable job queue used by the server and command-line job
+management: unfinished URLs are enqueued once, leases are exclusive and recover after expiry, and
+progress survives a process restart. The CLI archive command still runs without the queue; the
+Internet Archive client and yt-dlp retain their request-level retries.
+
+`app.Dispatcher` leases one durable video job, runs it through the existing `Archiver`, renews the
+lease and writes every pipeline transition. Failed jobs receive exponential backoff and a jittered
+retry time. A bot check pauses that site, increases the yt-dlp request delay on the next attempt,
+then asks `ports.BotCheckRecovery` for a healthier session or proxy. The interface has no-op
+behaviour until the access-management milestone adds concrete sessions and proxies.
+
+`app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
+behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:
+token loading, Bot API conversion, document download, long polling and secret-verified webhooks.
 
 ## Deployment tracks
 
-ADR [0002](adr/0002-hexagonal-two-tracks.md) plans two tracks that share the core: a self-hosted
-`yt2aorg serve` and a serverless control plane that starts one cloud job per video. Neither exists
-yet; today YT2Aorg is a command-line program. See [deployment](deploy/README.md) for what can be
-installed now.
+ADR [0002](adr/0002-hexagonal-two-tracks.md) plans two tracks that share the core. The self-hosted
+`yt2aorg serve` is now backed by the SQLite queue and a local worker pool; the workers share one
+`Archiver`, storage/data-cap claims, upload limiter and site cooldown. The serverless control plane
+does not exist yet. See [deployment](deploy/README.md) for installation options.

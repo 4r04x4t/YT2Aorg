@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -48,6 +49,14 @@ type need struct {
 
 // errWait means the claim fits only after other claims are released.
 var errWait = errors.New("wait for other downloads")
+
+type dataCapRetryError struct {
+	retryAt time.Time
+	message string
+}
+
+func (e *dataCapRetryError) Error() string { return e.message }
+func (e *dataCapRetryError) Unwrap() error { return domain.ErrDataCap }
 
 // needFor computes the room info needs in the given stream mode.
 func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) need {
@@ -184,6 +193,10 @@ func (a *Archiver) checkBudget(ctx context.Context, need, pending int64) error {
 		return nil
 	case pending > 0:
 		return errWait
+	}
+	message := fmt.Sprintf("%s: need %d bytes, %d left", domain.ErrDataCap, need, remaining)
+	if budget, ok := a.Budget.(interface{ ResetAt() time.Time }); ok {
+		return &dataCapRetryError{retryAt: budget.ResetAt(), message: message}
 	}
 	return fmt.Errorf("%w: need %d bytes, %d left", domain.ErrDataCap, need, remaining)
 }

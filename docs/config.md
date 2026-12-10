@@ -41,6 +41,33 @@ cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in se
 streams: mux                     # mux (join best video+audio losslessly) or separate
 include_members_only: false      # archive members-only videos instead of skipping them
 ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
+log:
+  level: info                    # debug, info, warn or error
+  format: text                   # text or json (logs go to stderr)
+server:
+  database: /srv/yt2aorg/jobs.sqlite # empty selects <data>/jobs.sqlite
+  lease: 2m                      # worker lease length
+  heartbeat: 30s                 # lease renewal interval; shorter than lease
+  poll: 1s                       # pause while no job is runnable
+  backoff_base: 30s              # first retry delay before jitter
+  backoff_max: 30m               # maximum exponential retry delay
+  max_attempts: 5                # terminal failure after this many runs
+  retention: 720h                # prune terminal jobs older than 30 days; 0 keeps history
+telegram:
+  token_file: /srv/yt2aorg/telegram-token # default: <config>/telegram-token
+  public_url: ""                 # empty: long polling; https URL: webhook mode
+  webhook_listen: 127.0.0.1:8090 # local listener behind the HTTPS reverse proxy
+  max_pending_previews: 5        # active previews per user
+  max_queued_jobs: 100           # active jobs submitted by each user
+  max_entries_per_link: 50       # videos accepted from one playlist or channel link
+  max_concurrent_resolves: 2     # bounded yt-dlp preview lookups
+  resolve_timeout: 30s           # timeout for one preview lookup
+  preview_ttl: 15m               # callback state expiry
+  allow_generic_urls: false      # public generic sites for non-admin users; admins always may
+  users:
+    - id: 123456789
+      role: admin                # admin or user; at least one admin
+      language: en               # optional: en or hu
 ```
 
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
@@ -49,4 +76,29 @@ Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
 
-> Command-line flags override the file. Per-site and per-channel overrides arrive with `yt2aorg serve`.
+The configured `proxy` and `cookies` paths are machine-local runtime settings. They are deliberately
+omitted from SQLite job options and are injected into each archive run from the active server
+configuration.
+
+yt-dlp, Deno and ffmpeg receive an allowlisted child environment containing only runtime paths,
+locale, temporary-directory and certificate settings. Bot tokens and Internet Archive keys are never
+inherited by tool processes.
+
+Relative `server.database` paths stay inside the data directory. The parent and database are
+created with owner-only permissions.
+
+Telegram abuse limits are per local server process and apply independently to every allowlisted
+user. Expired previews release their capacity, and resolver calls beyond the concurrency limit wait
+inside the configured timeout instead of starting extra yt-dlp processes.
+
+Known video sites continue to resolve normally. Other sites are administrator-only unless
+`allow_generic_urls` is enabled. Generic hosts, redirects and dial-time DNS results are checked and
+loopback, private, link-local, unspecified and reserved targets are refused before yt-dlp runs.
+
+For `telegram.token_file`, an environment token in `YT2AORG_TELEGRAM_TOKEN` takes precedence.
+Otherwise the file and its directory must be private (`0600` file, `0700` directory on Unix).
+Unlisted Telegram users receive no reply. With `public_url`, YT2Aorg derives a webhook secret from
+the bot token and verifies Telegram's `X-Telegram-Bot-Api-Secret-Token` header.
+
+> Command-line flags override the file. Per-site and per-channel overrides arrive with
+> `yt2aorg serve`.

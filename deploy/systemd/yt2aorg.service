@@ -1,0 +1,46 @@
+[Unit]
+Description=YT2Aorg durable video archive server
+Documentation=https://github.com/4r04x4t/YT2Aorg/tree/main/docs/deploy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=yt2aorg
+Group=yt2aorg
+Environment=HOME=/var/lib/yt2aorg
+Environment=YT2AORG_HOME=/var/lib/yt2aorg
+Environment=IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini
+EnvironmentFile=-/var/lib/yt2aorg/telegram.env
+WorkingDirectory=/var/lib/yt2aorg
+ExecStart=__BINARY__ serve
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=120s
+KillSignal=SIGTERM
+UMask=0077
+
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/yt2aorg
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+# Deno needs executable memory pages; keep the other hardening without denying
+# MAP_JIT for yt-dlp's JavaScript challenge solver.
+
+[Install]
+WantedBy=multi-user.target

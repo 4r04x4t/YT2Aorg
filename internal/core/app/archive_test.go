@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,6 +98,44 @@ func TestArchiveUploadsNewVideo(t *testing.T) {
 	}
 }
 
+func TestArchiveOptionsKeepConcurrentEventsIsolated(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv()
+	archiver := e.archiver(t)
+	var (
+		mu     sync.Mutex
+		events = map[string][]Event{}
+		wg     sync.WaitGroup
+	)
+	wg.Add(2)
+	for _, url := range []string{videoURL, video2URL} {
+		go func() {
+			defer wg.Done()
+			opts := Options{DryRun: true, OnEvent: func(event Event) {
+				mu.Lock()
+				events[url] = append(events[url], event)
+				mu.Unlock()
+			}}
+			if _, err := archiver.Archive(t.Context(), url, opts); err != nil {
+				t.Errorf("archive %s: %v", url, err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, eventsForRun := range events {
+		if len(eventsForRun) == 0 {
+			t.Fatal("run received no events")
+		}
+		url := eventsForRun[0].URL
+		for _, event := range eventsForRun {
+			if event.URL != url {
+				t.Fatalf("event crossed runs: %q and %q", url, event.URL)
+			}
+		}
+	}
+}
+
 func TestArchiveSkipsExistingWithoutProbeOrDownload(t *testing.T) {
 	e := newEnv()
 	e.archive.existing["youtube-aaaaaaaaaaa"] = domain.ExistingItem{Identifier: "youtube-aaaaaaaaaaa", URL: "https://archive.org/details/youtube-aaaaaaaaaaa", HasMedia: true}
@@ -108,6 +149,51 @@ func TestArchiveSkipsExistingWithoutProbeOrDownload(t *testing.T) {
 	}
 	if len(e.resolver.probed) != 0 || len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
 		t.Errorf("probed=%v downloaded=%v uploaded=%d", e.resolver.probed, e.downloader.downloaded, len(e.archive.uploaded))
+	}
+}
+
+func TestArchiveResumesAnInterruptedUploadOneFileAtATime(t *testing.T) {
+	t.Parallel()
+
+	for _, crashAfter := range []int{0, 1} {
+		t.Run(fmt.Sprintf("after file %d", crashAfter+1), func(t *testing.T) {
+			e := newEnv()
+			store := &partialUploadArchive{
+				existing:   map[string]domain.ExistingItem{},
+				crashAfter: crashAfter,
+			}
+			archiver := &Archiver{
+				Resolver: e.resolver, Downloader: e.downloader, Store: store,
+				Disk: e.disk, Items: e.items, WorkDir: t.TempDir(),
+			}
+			first, err := archiver.Archive(t.Context(), videoURL, Options{Collection: "preservation"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(first.Results) != 1 || first.Results[0].Status != StatusFailed {
+				t.Fatalf("first report = %+v", first)
+			}
+			identifier := first.Results[0].Identifier
+			second, err := archiver.Archive(t.Context(), videoURL, Options{
+				Collection: "preservation", ResumeIdentifier: identifier,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(second.Results) != 1 || second.Results[0].Status != StatusDone {
+				t.Fatalf("resumed report = %+v", second)
+			}
+			if store.verifyFiles != 2 {
+				t.Fatalf("verified files = %d, want 2", store.verifyFiles)
+			}
+			wantUploads := 2
+			if crashAfter == 1 {
+				wantUploads = 1
+			}
+			if store.uploadCalls != wantUploads {
+				t.Fatalf("upload calls = %d, want %d", store.uploadCalls, wantUploads)
+			}
+		})
 	}
 }
 
@@ -268,6 +354,7 @@ type fakeBudget struct {
 	limited   bool
 	err       error
 	recorded  int64
+	resetAt   time.Time
 }
 
 func (f *fakeBudget) Remaining(context.Context) (int64, bool, error) {
@@ -278,6 +365,8 @@ func (f *fakeBudget) Record(_ context.Context, n int64) error {
 	f.recorded += n
 	return nil
 }
+
+func (f *fakeBudget) ResetAt() time.Time { return f.resetAt }
 
 func TestArchiveDataAndStorageCaps(t *testing.T) {
 	tests := []struct {
@@ -292,7 +381,8 @@ func TestArchiveDataAndStorageCaps(t *testing.T) {
 		{name: "no cap", budget: &fakeBudget{}, wantStatus: StatusDone,
 			wantRecord: int64(5+len(testInfo("aaaaaaaaaaa", videoURL).Raw)) + int64(5+len(`{"scrubbed":true}`))},
 		{name: "cap with room", budget: &fakeBudget{remaining: 1000, limited: true}, wantStatus: StatusDone},
-		{name: "cap exhausted", budget: &fakeBudget{remaining: 150, limited: true}, wantStatus: StatusBlocked, wantErr: domain.ErrDataCap},
+		{name: "cap exhausted", budget: &fakeBudget{remaining: 150, limited: true,
+			resetAt: time.Now().Add(time.Hour)}, wantStatus: StatusBlocked, wantErr: domain.ErrDataCap},
 		{name: "budget error", budget: &fakeBudget{err: errors.New("db")}, wantStatus: StatusFailed},
 		{name: "storage cap too small", budget: &fakeBudget{}, maxWork: 50, wantStatus: StatusFailed, wantErr: domain.ErrNeedsSpace},
 		{name: "storage cap fits", budget: &fakeBudget{}, maxWork: 1000, wantStatus: StatusDone},
@@ -310,6 +400,10 @@ func TestArchiveDataAndStorageCaps(t *testing.T) {
 			r := rep.Results[0]
 			if r.Status != tt.wantStatus || (tt.wantErr != nil && !errors.Is(r.Err, tt.wantErr)) {
 				t.Fatalf("result = %s %v", r.Status, r.Err)
+			}
+			var capRetry *dataCapRetryError
+			if tt.wantErr == domain.ErrDataCap && !errors.As(r.Err, &capRetry) {
+				t.Fatalf("data cap error lacks reset time: %v", r.Err)
 			}
 			if tt.wantRecord != 0 && tt.budget.recorded != tt.wantRecord {
 				t.Errorf("recorded = %d, want %d", tt.budget.recorded, tt.wantRecord)
@@ -361,6 +455,68 @@ func (d loggingDownloader) Download(ctx context.Context, url, dir string, o doma
 type loggingArchive struct {
 	*fakeArchive
 	log *orderLog
+}
+
+type partialUploadArchive struct {
+	mu          sync.Mutex
+	existing    map[string]domain.ExistingItem
+	crashAfter  int
+	uploadCalls int
+	verifyFiles int
+}
+
+func (a *partialUploadArchive) Find(_ context.Context, info domain.Info) (domain.ExistingItem, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	item, ok := a.existing[testIdentifier(info)]
+	return item, ok, nil
+}
+
+func (a *partialUploadArchive) Upload(_ context.Context, item domain.Item) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.uploadCalls++
+	existing := a.existing[item.Identifier]
+	seen := append([]string(nil), existing.Files...)
+	if a.crashAfter >= 0 {
+		limit := min(a.crashAfter+1, len(item.Files))
+		for _, file := range item.Files[:limit] {
+			seen = append(seen, file.Name)
+		}
+		a.existing[item.Identifier] = domain.ExistingItem{
+			Identifier: item.Identifier,
+			Files:      seen,
+			HasMedia:   hasTestMedia(seen),
+		}
+		a.crashAfter = -1
+		return errors.New("interrupted upload")
+	}
+	for _, file := range item.Files {
+		seen = append(seen, file.Name)
+	}
+	a.existing[item.Identifier] = domain.ExistingItem{
+		Identifier: item.Identifier,
+		Files:      seen,
+		HasMedia:   hasTestMedia(seen),
+	}
+	return nil
+}
+
+func (a *partialUploadArchive) Verify(_ context.Context, item domain.Item) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.verifyFiles = len(item.Files)
+	return nil
+}
+
+func hasTestMedia(files []string) bool {
+	for _, file := range files {
+		switch filepath.Ext(file) {
+		case ".webm", ".mp4":
+			return true
+		}
+	}
+	return false
 }
 
 func (a loggingArchive) Upload(ctx context.Context, item domain.Item) error {

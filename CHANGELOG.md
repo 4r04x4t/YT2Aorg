@@ -34,6 +34,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Google Colab notebook in `deploy/colab/`.
 - Network timeouts for the Internet Archive client, including a watchdog that retries an upload
   when the server stops reading it.
+- A durable, owner-only SQLite job ledger and dispatcher with atomic enqueue and lease operations,
+  expired-lease recovery, heartbeats, exponential retry backoff, bot-check site pauses, cancellation,
+  pagination and queue statistics.
+- `yt2aorg serve` runs the persistent job queue with a shared local worker pool and handles
+  shutdown by finishing or releasing its active leases. `yt2aorg jobs list|show|retry|cancel`
+  inspects and controls queued work. Server lease, heartbeat, polling, backoff and attempt limits
+  are configurable under `server` in `config.yaml`.
+- `yt2aorg jobs add <url>...` resolves playlists and channel sections before enqueueing one job per
+  video. `serve` prints a startup readiness report and refuses to run without yt-dlp or Internet
+  Archive upload credentials.
+- A Go Telegram bot with an allowlist, English and Hungarian messages, long polling or a verified
+  webhook, link and `.txt` previews, quality and collection callbacks, editable job progress, and
+  queue/history/stats/check/user commands.
+- Hardened systemd, OpenRC, FreeBSD `rc.d`, launchd and Windows Service Control Manager profiles,
+  installed and removed with `install.sh --service` and `install.ps1 -Service`.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.
@@ -52,5 +67,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Signed media URLs (which identify the downloader) are removed from the uploaded `info.json`.
 - Website text is stripped of terminal control characters before it is printed.
 - The RAM disk directory must be private to the user.
+
+### Fixed
+
+- Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
+  outcome is already known; notification failures are best-effort and logged with the job ID.
+- One invalid Telegram update no longer stops polling or webhook dispatch; handler failures are
+  logged without update data and receive a localized generic reply, while invalid retry and cancel
+  states receive specific replies.
+- Server logging is structured and configurable as text or JSON; job state records include the job
+  ID, site and identifier without message text, tokens, proxy credentials or cookie paths.
+- Telegram output now caps interpolated fields, paginates long lists at Telegram's 4,096-unit
+  UTF-16 message limit and preserves intended line breaks.
+- Telegram previews, expanded links, resolver processes and active per-user queues are bounded and
+  time-limited; expired previews and terminal progress throttles are pruned.
+- Job storage no longer serializes proxy credentials or cookie paths; the server injects current
+  machine-local fetch settings only for each archive run and redacts them from persisted errors.
+- Telegram processing is restricted to private sender-owned chats and ignores edited messages,
+  groups, supergroups and channels.
+- Generic Telegram links are protected by public-host, redirect and dial-time DNS checks, are
+  administrator-only by default, and can be enabled for normal users explicitly.
+- Telegram templates retain intended line breaks while interpolated values replace control
+  characters with safe spacing instead of joining adjacent words.
+- Telegram webhooks now use constant-time secret checks, reject unsupported methods, oversized or
+  malformed bodies, and route library failures through payload-free structured logging.
+- yt-dlp, Deno and ffmpeg now receive an allowlisted child environment; Telegram and Internet
+  Archive credentials are no longer inherited from the server process.
+- Telegram diagnostics are administrator-only, collection prompts no longer swallow commands or
+  live forever, roles are localized, terminal jobs reject retry, and external text cannot inject
+  bidi controls, zero-width characters, mentions, URLs or commands.
+- The Telegram use case now lives in the focused `internal/core/bot` package, split into command,
+  callback, update, state, notification and formatting concerns, with 96.5% package coverage.
+- Server assembly is injectable for lifecycle testing; 1- and 3-worker runs, bot on/off, shutdown,
+  component failure and cleanup are covered, bringing wiring coverage to 90.1%.
+- M1 architecture decisions now document the renewable lease state machine, SQLite schema/migration
+  policy and Telegram roles/private-chat boundary in ADRs 0010–0012.
+- Dispatcher contention is exercised with 1 and 3 real workers, and the full internal test suite
+  passes under the race detector 20 times.
+- Interrupted uploads resume only missing files; per-job persistence/lease errors no longer stop the
+  server; deferrals and explicit retries use bounded attempts; bot-check cooldowns persist and grow
+  across restarts; data caps resume at the next period; inter-job pauses and shutdown completion are
+  preserved; runner construction retries; and queue retries, query escaping, migrations and
+  retention avoid the verified SQL-store edge cases.
+- Service installation keeps Deno executable on systemd, fixes OpenRC supervision and Alpine user
+  creation, runs Unix setup as the service account, and keeps Windows service tools administrator-owned.
+
+<!-- Development handoff: queue audit Q1/Q3/Q5–Q12 changed archive, dispatcher, sqlstore, budget,
+config and wiring tests; Q4 is M2-only. Next pending M1 review step: repeat race-count after these
+fixes, cross-platform service checks, PR evidence and owner real-service instructions. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

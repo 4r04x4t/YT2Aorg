@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // StreamMode selects how the original video and audio streams are stored.
 type StreamMode string
 
@@ -13,15 +15,28 @@ const (
 
 // FetchOptions controls how videos are resolved and downloaded.
 type FetchOptions struct {
-	// CookiesFile is a Netscape cookies.txt for a logged-in session, or "".
-	CookiesFile string
-	// Proxy is an http://, https:// or socks5:// proxy URL, or "".
-	Proxy string
+	// CookiesFile is a local Netscape cookies.txt for a logged-in session.
+	// It is never part of serialized job options.
+	CookiesFile string `json:"-"`
+	// Proxy is a local http://, https:// or socks5:// proxy URL.
+	// It is never part of serialized job options.
+	Proxy string `json:"-"`
 	// Streams selects muxing or separate streams; "" means StreamsMux.
-	Streams StreamMode
+	Streams StreamMode `json:"streams,omitempty"`
 	// MaxFilesize, when positive, makes the downloader refuse media larger
 	// than this many bytes (used when the size is not known in advance).
-	MaxFilesize int64
+	MaxFilesize int64 `json:"max_filesize,omitempty"`
+	// SleepRequests adds a pause between metadata requests for this job. A
+	// retried bot-check job raises this value before contacting the site
+	// again.
+	SleepRequests time.Duration `json:"sleep_requests,omitempty"`
+}
+
+// Durable returns fetch settings that are safe to persist with a queued job.
+func (o FetchOptions) Durable() FetchOptions {
+	o.CookiesFile = ""
+	o.Proxy = ""
+	return o
 }
 
 // Mode returns the effective stream mode.

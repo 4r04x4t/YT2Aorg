@@ -51,7 +51,10 @@ func TestPackageLevelDetect(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(helperEnv, "version")
-	got, err := Detect(context.Background(), t.TempDir(), Deno, WithLookPath(func(string) (string, error) { return self, nil }))
+	got, err := Detect(context.Background(), t.TempDir(), Deno,
+		WithLookPath(func(string) (string, error) { return self, nil }),
+		withToolHelperEnvironment(),
+	)
 	if err != nil {
 		t.Fatalf("Detect() error = %v", err)
 	}

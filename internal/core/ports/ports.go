@@ -5,6 +5,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -66,4 +67,91 @@ type DataBudget interface {
 	Remaining(ctx context.Context) (bytes int64, limited bool, err error)
 	// Record adds bytes transferred to the current period.
 	Record(ctx context.Context, bytes int64) error
+}
+
+// JobStore persists the durable queue. Implementations must make enqueue and
+// lease atomic across concurrent callers and recover jobs with expired leases.
+type JobStore interface {
+	// Enqueue persists a job once, returning an existing unfinished job for
+	// the same URL instead of creating a duplicate.
+	Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
+	// Lease claims the next runnable job. ok is false when no job is ready.
+	Lease(ctx context.Context, owner string, ttl time.Duration) (job domain.Job, ok bool, err error)
+	// Heartbeat renews an owned lease.
+	Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error
+	// Update persists progress fields while retaining the supplied lease.
+	Update(ctx context.Context, job domain.Job) error
+	// Complete finishes an owned job in a terminal state.
+	Complete(ctx context.Context, job domain.Job) error
+	// Fail releases an owned job for retry at retryAt, or marks it failed
+	// when retryAt is zero.
+	Fail(ctx context.Context, job domain.Job, retryAt time.Time) error
+	// Defer releases an owned job without counting the lease as an attempt.
+	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
+	// Retry makes a terminal or blocked job runnable at notBefore.
+	Retry(ctx context.Context, id string, notBefore time.Time) error
+	// Cancel marks a job cancelled and invalidates its lease.
+	Cancel(ctx context.Context, id string) error
+	// Get returns one job by ID.
+	Get(ctx context.Context, id string) (domain.Job, error)
+	// List returns a bounded, newest-first page matching filter.
+	List(ctx context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error)
+	// Stats returns totals grouped by state.
+	Stats(ctx context.Context) (domain.JobStats, error)
+}
+
+// BotCheckRecovery may replace a job's access options after a bot check, for
+// example with one of the user's cookie sessions or another proxy. changed is
+// false when no healthier access option is available yet.
+type BotCheckRecovery interface {
+	Prepare(ctx context.Context, job domain.Job) (options domain.JobOptions, changed bool, err error)
+}
+
+// Notifier reports persisted job progress and final outcomes. Implementations
+// may set Job.MessageID so the dispatcher persists an editable message.
+type Notifier interface {
+	Progress(ctx context.Context, job *domain.Job) error
+	Complete(ctx context.Context, job *domain.Job) error
+}
+
+// TelegramDocument is one uploaded text file attached to a bot update.
+type TelegramDocument struct {
+	ID   string
+	Name string
+	Size int64
+}
+
+// TelegramUpdate is the transport-neutral subset of a Telegram message or
+// callback query used by the bot use case.
+type TelegramUpdate struct {
+	UserID            int64
+	ChatID            int64
+	LanguageCode      string
+	MessageID         int
+	Text              string
+	Document          *TelegramDocument
+	CallbackID        string
+	CallbackData      string
+	CallbackMessageID int64
+}
+
+// TelegramButton is one inline keyboard action.
+type TelegramButton struct {
+	Text         string
+	CallbackData string
+}
+
+// TelegramMessage is the text and inline keyboard sent or edited in a chat.
+type TelegramMessage struct {
+	Text    string
+	Buttons [][]TelegramButton
+}
+
+// TelegramClient is the small transport boundary used by the bot use case.
+// The production adapter implements it with github.com/go-telegram/bot.
+type TelegramClient interface {
+	Send(ctx context.Context, chatID int64, message TelegramMessage) (messageID int64, err error)
+	Edit(ctx context.Context, chatID, messageID int64, message TelegramMessage) error
+	Answer(ctx context.Context, callbackID string) error
+	Download(ctx context.Context, fileID string) ([]byte, error)
 }

@@ -120,10 +120,15 @@ func (c *Client) Find(ctx context.Context, info domain.Info) (domain.ExistingIte
 }
 
 func (c *Client) existing(id string, md itemMetadata) domain.ExistingItem {
+	files := make([]string, 0, len(md.Files))
+	for _, file := range md.Files {
+		files = append(files, file.Name)
+	}
 	return domain.ExistingItem{
 		Identifier: id,
 		URL:        c.archiveURL + "/details/" + id,
 		HasMedia:   md.hasMedia(),
+		Files:      files,
 	}
 }
 

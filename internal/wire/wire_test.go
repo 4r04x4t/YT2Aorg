@@ -2,19 +2,30 @@ package wire
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
+	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	corebot "github.com/4r04x4t/YT2Aorg/internal/core/bot"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // testSystem returns a System rooted in a temporary home with no tools on PATH.
@@ -49,6 +60,45 @@ func TestSetS3Keys(t *testing.T) {
 				t.Errorf("got:\n%s\nwant:\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestServeReportsInjectedBuildFailure(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	buildErr := errors.New("build failed")
+	closeErr := errors.New("cleanup failed")
+	w.sys.BuildServer = func(
+		context.Context, config.Config, config.Paths, *slog.Logger,
+	) ([]ServerComponent, io.Closer, error) {
+		return nil, closerFunc(func() error { return closeErr }), buildErr
+	}
+	err = w.serve(t.Context(), config.Default(), paths)
+	if !errors.Is(err, buildErr) {
+		t.Fatalf("build error = %v", err)
+	}
+	if !errors.Is(err, closeErr) {
+		t.Fatalf("cleanup error = %v", err)
+	}
+	invalid := config.Default()
+	invalid.Log.Level = "invalid"
+	if err := w.serve(t.Context(), invalid, paths); err == nil {
+		t.Fatal("invalid config accepted")
+	}
+	// A path lookup error is surfaced without invoking server assembly.
+	pathsError := &wiring{sys: System{Home: func() (string, error) {
+		return "", errors.New("home failed")
+	}}}
+	if _, err := pathsError.paths(); err == nil {
+		t.Fatal("home error ignored")
 	}
 }
 
@@ -209,7 +259,8 @@ func TestNewRunnerBuildsArchiver(t *testing.T) {
 func TestDepsAndPaths(t *testing.T) {
 	sys, home := testSystem(t)
 	d := Deps(sys, buildinfo.Info{Version: "test"})
-	if d.Paths == nil || d.NewRunner == nil || d.Checker == nil || d.Setup == nil || d.Prompt == nil {
+	if d.Paths == nil || d.NewRunner == nil || d.Checker == nil || d.Setup == nil || d.Prompt == nil ||
+		d.NewJobs == nil || d.Serve == nil {
 		t.Fatalf("deps not complete: %+v", d)
 	}
 	p, err := d.Paths()
@@ -221,15 +272,798 @@ func TestDepsAndPaths(t *testing.T) {
 	}
 }
 
+func TestOpenJobsUsesPrivateConfiguredDatabase(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Server.Database = "queue/state.sqlite"
+	service, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatalf("open jobs: %v", err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	path := filepath.Join(paths.Data, cfg.Server.Database)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat database: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("database mode = %o", info.Mode().Perm())
+	}
+	stored, err := service.Enqueue(t.Context(), domain.Job{URL: "https://example.test/video"})
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if got, err := service.Get(t.Context(), stored.ID); err != nil || got.ID != stored.ID {
+		t.Fatalf("get = %+v %v", got, err)
+	}
+}
+
+func TestNewJobServiceOpensAndClosesQueue(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := w.newJobService(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatalf("new job service: %v", err)
+	}
+	if _, err := service.Get(t.Context(), "missing"); !errors.Is(err, domain.ErrJobNotFound) {
+		t.Fatalf("get missing = %v", err)
+	}
+	if _, err := service.Add(t.Context(), []string{"https://example.test/video"}, app.Options{}); err == nil {
+		t.Fatal("missing yt-dlp did not block job submission")
+	}
+	if err := service.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+func TestQueueServiceAddsResolvedJobs(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := w.openJobs(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	resolver := &wireResolver{entries: []ports.Entry{{
+		ID: "one", Extractor: "generic", URL: "https://example.test/one",
+	}}}
+	service := &queueService{
+		Store: store,
+		newResolver: func(context.Context) (ports.Resolver, error) {
+			return resolver, nil
+		},
+	}
+	jobs, err := service.Add(t.Context(), []string{"https://example.test/list"}, app.Options{
+		Collection: "preservation",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].URL != resolver.entries[0].URL {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+
+	failed := &queueService{
+		Store: store,
+		newResolver: func(context.Context) (ports.Resolver, error) {
+			return nil, errors.New("resolver failed")
+		},
+	}
+	if _, err := failed.Add(t.Context(), []string{"x"}, app.Options{}); err == nil {
+		t.Fatal("resolver error ignored")
+	}
+}
+
+func TestTelegramCheckFormatsReadinessSafely(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := w.telegramCheck(t.Context(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"!", "yt-dlp", "Internet Archive keys"} {
+		if !strings.Contains(text, marker) {
+			t.Fatalf("readiness output %q lacks %q", text, marker)
+		}
+	}
+}
+
+//nolint:gocyclo // Exercises related wiring credential and path failure branches.
+func TestSystemAndCredentialReadinessBranches(t *testing.T) {
+	real := OS()
+	if real.Getenv == nil || real.Home == nil || real.Exists == nil {
+		t.Fatal("OS wiring is incomplete")
+	}
+	_ = real.Exists(filepath.Join(t.TempDir(), "missing"))
+
+	sys, home := testSystem(t)
+	w := &wiring{sys: sys}
+	path, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // intentionally insecure fixture
+			t.Fatal(err)
+		}
+	}
+	item := w.keysItem()
+	if !item.OK || runtime.GOOS != "windows" && !strings.Contains(item.Detail, "chmod 600") {
+		t.Fatalf("insecure key item = %+v", item)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := sys.Getenv
+	sys.Getenv = func(key string) string {
+		if key == iarchive.EnvAccessKey {
+			return "partial"
+		}
+		return original(key)
+	}
+	w.sys = sys
+	item = w.keysItem()
+	if item.OK || item.Hint == "" {
+		t.Fatalf("partial credential item = %+v", item)
+	}
+
+	invalid := &wiring{sys: System{
+		GOOS: sys.GOOS, Getenv: sys.Getenv, Home: func() (string, error) { return home, nil },
+		ToolOptions: sys.ToolOptions,
+	}}
+	paths, err := invalid.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := config.Default()
+	bad.Server.Database = "../outside.sqlite"
+	if _, err := invalid.newJobService(t.Context(), bad, paths); err == nil {
+		t.Fatal("invalid database accepted")
+	}
+	brokenHome := &wiring{sys: System{Home: func() (string, error) {
+		return "", errors.New("home unavailable")
+	}}}
+	if _, err := brokenHome.SaveCredentials(t.Context(), "A", "S"); err == nil {
+		t.Fatal("home error ignored")
+	}
+	parentFile := filepath.Join(home, "parent-file")
+	if err := os.WriteFile(parentFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeS3Keys(filepath.Join(parentFile, "ia.ini"), "A", "S"); err == nil {
+		t.Fatal("non-directory parent accepted")
+	}
+	if err := writeS3Keys(home, "A", "S"); err == nil {
+		t.Fatal("directory read as credentials accepted")
+	}
+	if err := ensureDirs(filepath.Join(parentFile, "child")); err == nil {
+		t.Fatal("ensureDirs accepted a file parent")
+	}
+}
+
+//nolint:gocyclo // Exercises the readiness-item matrix in one isolated environment.
+func TestReadinessItemBranches(t *testing.T) {
+	sys, home := testSystem(t)
+	paths, err := (&wiring{sys: sys}).paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := configItem(paths, "", nil)
+	if !valid.OK || valid.Detail != paths.ConfigFile() {
+		t.Fatalf("valid config = %+v", valid)
+	}
+	warning := configItem(paths, "private config", nil)
+	if !strings.Contains(warning.Detail, "private config") {
+		t.Fatalf("warning = %+v", warning)
+	}
+	invalid := configItem(paths, "", errors.New("invalid config"))
+	if invalid.Hint == "" {
+		t.Fatalf("invalid config = %+v", invalid)
+	}
+	for _, goos := range []string{"linux", "darwin", "windows", "plan9"} {
+		if ffmpegHint(goos) == "" {
+			t.Fatalf("empty ffmpeg hint for %s", goos)
+		}
+	}
+
+	cfg := config.Default()
+	cfg.DataCap.Limit = 100
+	usage := budget.New(filepath.Join(paths.Data, "usage.json"), 100, budget.Month)
+	if err := usage.Record(t.Context(), 80); err != nil {
+		t.Fatal(err)
+	}
+	if item := dataCapItem(t.Context(), cfg, paths); item.OK || !item.Optional ||
+		!strings.Contains(item.Detail, "80%") {
+		t.Fatalf("80%% data cap = %+v", item)
+	}
+	if err := usage.Record(t.Context(), 20); err != nil {
+		t.Fatal(err)
+	}
+	usedUp := dataCapItem(t.Context(), cfg, paths)
+	if usedUp.Hint == "" {
+		t.Fatalf("used-up cap = %+v", usedUp)
+	}
+	if err := os.WriteFile(filepath.Join(paths.Data, "usage.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if item := dataCapItem(t.Context(), cfg, paths); item.OK || item.Detail == "" {
+		t.Fatalf("invalid usage = %+v", item)
+	}
+
+	cfg.Reserve = config.ByteSize(^uint64(0))
+	if item := workDirItem(cfg, paths); item.OK || item.Hint == "" {
+		t.Fatalf("low work space = %+v", item)
+	}
+	badPath := filepath.Join(home, "work-file")
+	if err := os.WriteFile(badPath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.WorkDir = badPath
+	if item := workDirItem(cfg, paths); item.Detail == "" || item.Hint == "" {
+		t.Fatalf("bad work path = %+v", item)
+	}
+
+	ram := filepath.Join(home, "ram")
+	if err := os.Mkdir(ram, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sys.Exists = func(path string) bool { return path == ram }
+	w := &wiring{sys: sys}
+	cfg.RAMDisk = ram
+	if item := w.ramItem(cfg); !item.OK {
+		t.Fatalf("RAM disk = %+v", item)
+	}
+	sys.Exists = func(string) bool { return false }
+	w.sys = sys
+	cfg.RAMDisk = "auto"
+	if item := w.ramItem(cfg); item.OK {
+		t.Fatalf("unavailable RAM disk = %+v", item)
+	}
+}
+
+func TestPrivateDirectoryChecks(t *testing.T) {
+	private := filepath.Join(t.TempDir(), "private")
+	if err := privateDir(private); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateDir(file); err == nil {
+		t.Fatal("regular file accepted as private directory")
+	}
+	if err := privateDir(filepath.Join(file, "child")); err == nil {
+		t.Fatal("non-directory parent accepted")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(private, 0o755); err != nil { //nolint:gosec // intentionally insecure fixture
+			t.Fatal(err)
+		}
+		if err := privateDir(private); err == nil {
+			t.Fatal("world-readable private directory accepted")
+		}
+	}
+}
+
+func TestServiceTemplatesKeepDenoAndSetupAccountSafe(t *testing.T) {
+	deploy := filepath.Join("..", "..", "deploy")
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(deploy, path)) // #nosec G304 -- fixed repository templates
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	systemd := read(filepath.Join("systemd", "yt2aorg.service"))
+	if strings.Contains(systemd, "MemoryDenyWriteExecute=true") ||
+		!strings.Contains(systemd, "EnvironmentFile=-") {
+		t.Fatalf("unsafe systemd template:\n%s", systemd)
+	}
+	openrc := read(filepath.Join("openrc", "yt2aorg"))
+	if strings.Contains(openrc, "supervisor_args=") ||
+		!strings.Contains(openrc, "supervise_daemon_args=") {
+		t.Fatalf("unsafe OpenRC template:\n%s", openrc)
+	}
+	installer := read("install.sh")
+	for _, required := range []string{"runuser", "adduser"} {
+		if !strings.Contains(installer, required) {
+			t.Fatalf("Unix installer lacks %q", required)
+		}
+	}
+	powershell := read("install.ps1")
+	if strings.Contains(powershell, "$home") ||
+		!strings.Contains(powershell, "$env:ProgramFiles") ||
+		!strings.Contains(powershell, "Protect-ServiceTools") {
+		t.Fatalf("unsafe PowerShell service installer")
+	}
+}
+
+func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Server.Poll = config.Duration(10 * time.Millisecond)
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := w.serve(ctx, cfg, paths); err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(paths.Data, "jobs.sqlite")); err != nil {
+		t.Fatalf("default database: %v", err)
+	}
+}
+
+func TestServeRunsEveryInjectedComponentAndClosesIt(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		workers int
+		bot     bool
+	}{
+		{"one worker without bot", 1, false},
+		{"three workers with bot", 3, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sys, _ := testSystem(t)
+			w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+			paths, err := w.paths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fakeYtDlp(t, w, paths)
+			if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Default()
+			cfg.Threads.Downloads = test.workers
+			count := test.workers
+			if test.bot {
+				count++
+			}
+			started := make(chan struct{}, count)
+			closed := make(chan struct{})
+			closeOnce := sync.Once{}
+			components := make([]ServerComponent, 0, count)
+			for range count {
+				components = append(components, func(ctx context.Context) error {
+					started <- struct{}{}
+					<-ctx.Done()
+					return nil
+				})
+			}
+			w.sys.BuildServer = func(
+				context.Context, config.Config, config.Paths, *slog.Logger,
+			) ([]ServerComponent, io.Closer, error) {
+				return components, closerFunc(func() error {
+					closeOnce.Do(func() { close(closed) })
+					return nil
+				}), nil
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- w.serve(ctx, cfg, paths) }()
+			for range count {
+				select {
+				case <-started:
+				case <-time.After(time.Second):
+					t.Fatal("component did not start")
+				}
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-closed:
+			default:
+				t.Fatal("server assembly was not closed")
+			}
+		})
+	}
+}
+
+func TestServeCancelsInjectedComponentsOnFailure(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	componentErr := errors.New("component failed")
+	closeErr := errors.New("close failed")
+	cancelled := make(chan struct{}, 2)
+	closed := false
+	w.sys.BuildServer = func(
+		context.Context, config.Config, config.Paths, *slog.Logger,
+	) ([]ServerComponent, io.Closer, error) {
+		wait := func(ctx context.Context) error {
+			<-ctx.Done()
+			cancelled <- struct{}{}
+			return nil
+		}
+		return []ServerComponent{
+			func(context.Context) error { return componentErr },
+			wait,
+			wait,
+		}, closerFunc(func() error {
+			closed = true
+			return closeErr
+		}), nil
+	}
+	err = w.serve(t.Context(), config.Default(), paths)
+	if !errors.Is(err, componentErr) {
+		t.Fatalf("serve error = %v", err)
+	}
+	if !errors.Is(err, closeErr) {
+		t.Fatalf("serve close error = %v", err)
+	}
+	for range 2 {
+		select {
+		case <-cancelled:
+		case <-time.After(time.Second):
+			t.Fatal("component was not cancelled")
+		}
+	}
+	if !closed {
+		t.Fatal("failed server assembly was not closed")
+	}
+}
+
+func TestBuildDefaultServerCleansUpTelegramFailure(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: corebot.RoleAdmin}}
+	cfg.Telegram.TokenFile = "../outside"
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components, closer, err := w.buildDefaultServer(t.Context(), cfg, paths, logger)
+	if err == nil || closer != nil || components != nil {
+		t.Fatalf("build = components %v closer %v err %v", components, closer, err)
+	}
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+type wireResolver struct {
+	entries []ports.Entry
+}
+
+func (r *wireResolver) Entries(context.Context, string, domain.FetchOptions) ([]ports.Entry, error) {
+	return append([]ports.Entry(nil), r.entries...), nil
+}
+
+func (r *wireResolver) Probe(context.Context, string, domain.FetchOptions) (domain.Info, error) {
+	return domain.Info{}, errors.New("probe not configured")
+}
+
+func TestServerLoggerHonorsFormatAndLevel(t *testing.T) {
+	var logs strings.Builder
+	sys, _ := testSystem(t)
+	sys.LogOutput = &logs
+	w := &wiring{sys: sys}
+	cfg := config.Default()
+	cfg.Log.Format = "json"
+	cfg.Log.Level = "warn"
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("hidden")
+	logger.Warn("visible", "job_id", "job-1")
+	output := logs.String()
+	if strings.Contains(output, "hidden") {
+		t.Fatalf("debug/info log passed warning level: %s", output)
+	}
+	for _, field := range []string{`"msg":"visible"`, `"job_id":"job-1"`} {
+		if !strings.Contains(output, field) {
+			t.Fatalf("JSON log lacks %q: %s", field, output)
+		}
+	}
+	cfg.Log.Format = "text"
+	cfg.Log.Level = "debug"
+	text, err := w.serverLogger(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text.Debug("text")
+	w.sys.LogOutput = nil
+	discarded, err := w.serverLogger(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discarded.Info("discarded")
+	cfg.Log.Level = "invalid"
+	if _, err := w.serverLogger(cfg); err == nil {
+		t.Fatal("invalid log level accepted")
+	}
+	cfg.Log.Level = "info"
+	cfg.Log.Format = "invalid"
+	if _, err := w.serverLogger(cfg); err == nil {
+		t.Fatal("invalid log format accepted")
+	}
+}
+
+func TestServeStatusRefusesMissingRuntime(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := w.serverStatus(t.Context(), config.Default(), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Ready {
+		t.Fatalf("missing runtime status = %+v", status)
+	}
+	if err := w.serve(t.Context(), config.Default(), paths); err == nil {
+		t.Fatal("serve started without yt-dlp and keys")
+	}
+}
+
+func TestServerStatusReportsBotDisabled(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: "admin"}}
+	status, err := w.serverStatus(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.BotEnabled || status.BotReason != "missing_token" || status.BotUsers != 1 {
+		t.Fatalf("bot status = %+v", status)
+	}
+	cfg.MaxWork = 1 << 30
+	cfg.DataCap.Limit = 1000
+	status, err = w.serverStatus(t.Context(), cfg, paths)
+	if err != nil || !checkNamed(status.Checks, "storage cap") || !checkNamed(status.Checks, "data cap") {
+		t.Fatalf("cap status = %+v %v", status, err)
+	}
+	cfg.Telegram.TokenFile = "../outside"
+	status, err = w.serverStatus(t.Context(), cfg, paths)
+	if err != nil || status.BotReason != "invalid_config" {
+		t.Fatalf("invalid bot status = %+v %v", status, err)
+	}
+}
+
+func TestJobDatabasePathAndDispatcherOwner(t *testing.T) {
+	base := t.TempDir()
+	absolute := filepath.Join(t.TempDir(), "outside.sqlite")
+	tests := []struct {
+		name    string
+		setting string
+		want    string
+		wantErr bool
+	}{
+		{name: "default", want: filepath.Join(base, "jobs.sqlite")},
+		{name: "relative", setting: "queue/jobs.sqlite", want: filepath.Join(base, "queue", "jobs.sqlite")},
+		{name: "absolute", setting: absolute, want: absolute},
+		{name: "escape", setting: "../outside.sqlite", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := jobDatabasePath(tt.setting, base)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, tt.wantErr)
+			}
+			if !tt.wantErr && got != tt.want {
+				t.Fatalf("path = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	first, err := dispatcherOwner(1)
+	if err != nil {
+		t.Fatalf("first owner: %v", err)
+	}
+	second, err := dispatcherOwner(1)
+	if err != nil {
+		t.Fatalf("second owner: %v", err)
+	}
+	if first == second || !strings.Contains(first, "worker-1") {
+		t.Fatalf("owners = %q %q", first, second)
+	}
+}
+
+func TestJobRunnerBuildsUploadArchiver(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := w.jobRunner(config.Default(), paths)(
+		t.Context(), domain.Job{URL: "https://example.test/video"}, nil)
+	if err != nil {
+		t.Fatalf("job runner: %v", err)
+	}
+	archiver, ok := runner.(*app.Archiver)
+	if !ok || archiver.WorkDir != paths.Work {
+		t.Fatalf("runner = %+v", runner)
+	}
+}
+
+func TestJobRunnerRetriesAfterConstructionFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := w.jobRunner(config.Default(), paths)
+	if _, err := factory(t.Context(), domain.Job{}, nil); err == nil {
+		t.Fatal("runner built without yt-dlp")
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := factory(t.Context(), domain.Job{}, nil)
+	if err != nil {
+		t.Fatalf("runner did not retry construction: %v", err)
+	}
+	if _, ok := runner.(*app.Archiver); !ok {
+		t.Fatalf("runner = %T", runner)
+	}
+}
+
+func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	getenv := sys.Getenv
+	sys.Getenv = func(key string) string {
+		if key == "YT2AORG_TELEGRAM_TOKEN" {
+			return "123456789:test-token"
+		}
+		return getenv(key)
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"Test","username":"test_bot"}}`)
+	}))
+	t.Cleanup(api.Close)
+	sys.TelegramOptions = []telegramadapter.Option{telegramadapter.WithServerURL(api.URL)}
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{
+		{ID: 10, Role: corebot.RoleAdmin, Language: "en"},
+		{ID: 20, Role: corebot.RoleUser, Language: "hu"},
+	}
+	store, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	service, transport, err := w.telegram(t.Context(), cfg, paths, store, nil)
+	if err != nil {
+		t.Fatalf("telegram wiring: %v", err)
+	}
+	if service == nil || transport == nil {
+		t.Fatal("configured bot was not wired")
+	}
+	if err := service.Handle(t.Context(), ports.TelegramUpdate{
+		UserID: 10, ChatID: 100, Text: "/start",
+	}); err != nil {
+		t.Fatalf("send through fake Bot API: %v", err)
+	}
+}
+
+func TestTelegramWiringRequiresToken(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: corebot.RoleAdmin}}
+	store, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	service, transport, err := w.telegram(t.Context(), cfg, paths, store, nil)
+	if err != nil || service != nil || transport != nil {
+		t.Fatalf("disabled Telegram bot = service %v transport %v err %v",
+			service != nil, transport != nil, err)
+	}
+}
+
+func TestServeRejectsEscapingRelativeDatabase(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Server.Database = "../outside.sqlite"
+	if err := w.serve(t.Context(), cfg, paths); err == nil {
+		t.Fatal("escaping database accepted")
+	}
+}
+
 func fakeYtDlp(t *testing.T, w *wiring, paths config.Paths) {
 	t.Helper()
-	fake := filepath.Join(w.tools(paths).BinDir(), "yt-dlp")
+	name := "yt-dlp"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	fake := filepath.Join(w.tools(paths).BinDir(), name)
 	if err := ensureDirs(filepath.Dir(fake)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 2026.12.06\n"), 0o700); err != nil { //nolint:gosec // test executable
 		t.Fatal(err)
 	}
+	w.sys.ToolOptions = append(w.sys.ToolOptions, tools.WithRunner(
+		func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("2026.12.06\n"), nil
+		},
+	))
 }
 
 func TestNewRunnerUploadNeedsKeysAndUsesAbsoluteDirs(t *testing.T) {

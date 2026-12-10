@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -45,6 +46,14 @@ type Threads struct {
 	Fragments int `yaml:"fragments"`
 }
 
+// Log configures structured server logging.
+type Log struct {
+	// Level is one of debug, info, warn or error.
+	Level string `yaml:"level"`
+	// Format is text or json.
+	Format string `yaml:"format"`
+}
+
 // RateLimit slows traffic down to stay polite and avoid bot checks.
 type RateLimit struct {
 	// Download caps download speed in bytes per second (0 = unlimited).
@@ -56,6 +65,62 @@ type RateLimit struct {
 	// SleepMin and SleepMax bound the random pause between two videos.
 	SleepMin Duration `yaml:"sleep_min"`
 	SleepMax Duration `yaml:"sleep_max"`
+}
+
+// Server configures the persistent queue and local dispatcher pool.
+type Server struct {
+	// Database is the SQLite file. Relative paths are resolved below the data
+	// directory; empty selects jobs.sqlite there.
+	Database string `yaml:"database"`
+	// Lease is how long a worker owns a job without a heartbeat.
+	Lease Duration `yaml:"lease"`
+	// Heartbeat renews an active lease.
+	Heartbeat Duration `yaml:"heartbeat"`
+	// Poll is the pause when no job is runnable.
+	Poll Duration `yaml:"poll"`
+	// BackoffBase is the first retry delay.
+	BackoffBase Duration `yaml:"backoff_base"`
+	// BackoffMax caps exponential retry delay before jitter.
+	BackoffMax Duration `yaml:"backoff_max"`
+	// MaxAttempts is the maximum number of leases before a normal failure
+	// becomes terminal.
+	MaxAttempts int `yaml:"max_attempts"`
+	// Retention deletes terminal jobs older than this duration. Zero keeps them.
+	Retention Duration `yaml:"retention"`
+}
+
+// TelegramUser is one allowlisted Telegram identity.
+type TelegramUser struct {
+	ID       int64  `yaml:"id"`
+	Role     string `yaml:"role"`
+	Language string `yaml:"language"`
+}
+
+// Telegram configures the optional bot transport and allowlist.
+type Telegram struct {
+	// TokenFile holds the bot token when it is not in
+	// YT2AORG_TELEGRAM_TOKEN. Relative paths are below the config directory.
+	TokenFile string `yaml:"token_file"`
+	// PublicURL enables webhook mode. Empty uses long polling.
+	PublicURL string `yaml:"public_url"`
+	// WebhookListen is the local HTTP address served behind a reverse proxy.
+	WebhookListen string `yaml:"webhook_listen"`
+	// AllowGenericURLs permits public generic sites for regular bot users.
+	AllowGenericURLs bool `yaml:"allow_generic_urls"`
+	// MaxPendingPreviews bounds unresolved and active previews per user.
+	MaxPendingPreviews int `yaml:"max_pending_previews"`
+	// MaxQueuedJobs bounds active jobs submitted by each bot user.
+	MaxQueuedJobs int `yaml:"max_queued_jobs"`
+	// MaxEntriesPerLink bounds expanded playlist or channel entries.
+	MaxEntriesPerLink int `yaml:"max_entries_per_link"`
+	// MaxConcurrentResolves bounds expensive resolver processes.
+	MaxConcurrentResolves int `yaml:"max_concurrent_resolves"`
+	// ResolveTimeout bounds one preview lookup.
+	ResolveTimeout Duration `yaml:"resolve_timeout"`
+	// PreviewTTL expires inactive callback state.
+	PreviewTTL Duration `yaml:"preview_ttl"`
+	// Users is the complete allowlist; at least one admin is required.
+	Users []TelegramUser `yaml:"users"`
 }
 
 // Config is the content of config.yaml. Every field is optional.
@@ -84,6 +149,12 @@ type Config struct {
 	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
 	// of a RAM-backed directory used for videos that fit in it.
 	RAMDisk string `yaml:"ramdisk"`
+	// Server configures `yt2aorg serve` and the jobs ledger.
+	Server Server `yaml:"server"`
+	// Telegram configures the optional self-hosted bot.
+	Telegram Telegram `yaml:"telegram"`
+	// Log configures structured server logging.
+	Log Log `yaml:"log"`
 }
 
 // Default returns the configuration used when no file exists.
@@ -98,6 +169,25 @@ func Default() Config {
 			SleepRequests: Duration(1e9),
 			SleepMin:      Duration(5e9),
 			SleepMax:      Duration(15e9),
+		},
+		Server: Server{
+			Lease:       Duration(2 * 60e9),
+			Heartbeat:   Duration(30e9),
+			Poll:        Duration(1e9),
+			BackoffBase: Duration(30e9),
+			BackoffMax:  Duration(30 * 60e9),
+			MaxAttempts: 5,
+			Retention:   Duration(30 * 24 * 60 * 60e9),
+		},
+		Log: Log{Level: "info", Format: "text"},
+		Telegram: Telegram{
+			WebhookListen:         "127.0.0.1:8090",
+			MaxPendingPreviews:    5,
+			MaxQueuedJobs:         100,
+			MaxEntriesPerLink:     50,
+			MaxConcurrentResolves: 2,
+			ResolveTimeout:        Duration(30 * 1e9),
+			PreviewTTL:            Duration(15 * 60 * 1e9),
 		},
 	}
 }
@@ -144,10 +234,129 @@ func (c Config) Validate() error {
 	if err := c.Threads.validate(); err != nil {
 		return err
 	}
+	if err := c.Server.validate(); err != nil {
+		return err
+	}
+	if err := c.Telegram.validate(); err != nil {
+		return err
+	}
+	if err := c.Log.validate(); err != nil {
+		return err
+	}
 	if c.RateLimit.SleepMin > c.RateLimit.SleepMax {
 		return fmt.Errorf("%w: rate_limit.sleep_min is greater than sleep_max", ErrInvalid)
 	}
 	return validateProxy(c.Proxy)
+}
+
+func (l Log) validate() error {
+	switch l.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("%w: log.level must be debug, info, warn or error", ErrInvalid)
+	}
+	switch l.Format {
+	case "text", "json":
+	default:
+		return fmt.Errorf("%w: log.format must be text or json", ErrInvalid)
+	}
+	return nil
+}
+
+func (s Server) validate() error {
+	switch {
+	case s.Lease <= 0:
+		return fmt.Errorf("%w: server.lease must be positive", ErrInvalid)
+	case s.Heartbeat <= 0 || s.Heartbeat >= s.Lease:
+		return fmt.Errorf("%w: server.heartbeat must be positive and shorter than server.lease", ErrInvalid)
+	case s.Poll <= 0:
+		return fmt.Errorf("%w: server.poll must be positive", ErrInvalid)
+	case s.BackoffBase <= 0:
+		return fmt.Errorf("%w: server.backoff_base must be positive", ErrInvalid)
+	case s.BackoffMax < s.BackoffBase:
+		return fmt.Errorf("%w: server.backoff_max must be at least server.backoff_base", ErrInvalid)
+	case s.MaxAttempts < 1 || s.MaxAttempts > 100:
+		return fmt.Errorf("%w: server.max_attempts must be 1-100", ErrInvalid)
+	case s.Retention < 0:
+		return fmt.Errorf("%w: server.retention must not be negative", ErrInvalid)
+	}
+	return nil
+}
+
+func (t Telegram) validate() error {
+	if err := validateTelegramListen(t.WebhookListen); err != nil {
+		return err
+	}
+	if err := validateTelegramPublicURL(t.PublicURL, len(t.Users)); err != nil {
+		return err
+	}
+	switch {
+	case t.MaxPendingPreviews <= 0:
+		return fmt.Errorf("%w: telegram.max_pending_previews must be positive", ErrInvalid)
+	case t.MaxQueuedJobs <= 0:
+		return fmt.Errorf("%w: telegram.max_queued_jobs must be positive", ErrInvalid)
+	case t.MaxEntriesPerLink <= 0:
+		return fmt.Errorf("%w: telegram.max_entries_per_link must be positive", ErrInvalid)
+	case t.MaxConcurrentResolves <= 0:
+		return fmt.Errorf("%w: telegram.max_concurrent_resolves must be positive", ErrInvalid)
+	case t.ResolveTimeout <= 0:
+		return fmt.Errorf("%w: telegram.resolve_timeout must be positive", ErrInvalid)
+	case t.PreviewTTL <= 0:
+		return fmt.Errorf("%w: telegram.preview_ttl must be positive", ErrInvalid)
+	}
+	return validateTelegramUsers(t.Users)
+}
+
+func validateTelegramListen(raw string) error {
+	if _, _, err := net.SplitHostPort(raw); err != nil {
+		return fmt.Errorf("%w: telegram.webhook_listen must be host:port", ErrInvalid)
+	}
+	_, port, _ := net.SplitHostPort(raw)
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("%w: telegram.webhook_listen port must be 1-65535", ErrInvalid)
+	}
+	return nil
+}
+
+func validateTelegramPublicURL(raw string, users int) error {
+	if raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("%w: telegram.public_url must be an https URL without credentials", ErrInvalid)
+		}
+		if users == 0 {
+			return fmt.Errorf("%w: telegram.public_url requires an allowlist", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+func validateTelegramUsers(users []TelegramUser) error {
+	seen := make(map[int64]bool, len(users))
+	admins := 0
+	for _, user := range users {
+		if user.ID <= 0 {
+			return fmt.Errorf("%w: telegram user IDs must be positive", ErrInvalid)
+		}
+		if seen[user.ID] {
+			return fmt.Errorf("%w: telegram user %d appears twice", ErrInvalid, user.ID)
+		}
+		seen[user.ID] = true
+		switch user.Role {
+		case "admin":
+			admins++
+		case "user":
+		default:
+			return fmt.Errorf("%w: telegram user %d role must be admin or user", ErrInvalid, user.ID)
+		}
+		if user.Language != "" && user.Language != "en" && user.Language != "hu" {
+			return fmt.Errorf("%w: telegram user %d language must be en or hu", ErrInvalid, user.ID)
+		}
+	}
+	if len(users) > 0 && admins == 0 {
+		return fmt.Errorf("%w: telegram allowlist needs an admin", ErrInvalid)
+	}
+	return nil
 }
 
 // validate checks the thread counts.

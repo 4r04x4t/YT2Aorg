@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +14,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/terminal"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/ytdlp"
@@ -34,16 +37,27 @@ type System struct {
 	ToolOptions []tools.Option
 	// ArchiveOptions are passed to the Internet Archive client.
 	ArchiveOptions []iarchive.Option
+	// TelegramOptions are passed to the Telegram transport (tests use an
+	// isolated Bot API server).
+	TelegramOptions []telegram.Option
+	// LogOutput receives structured server logs (stderr in OS).
+	LogOutput io.Writer
+	// BuildServer replaces the production server assembly in lifecycle tests.
+	BuildServer func(context.Context, config.Config, config.Paths, *slog.Logger) ([]ServerComponent, io.Closer, error)
 }
+
+// ServerComponent runs until context cancellation or a fatal runtime failure.
+type ServerComponent func(context.Context) error
 
 // OS returns the real operating system.
 func OS() System {
 	return System{
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Getenv: os.Getenv,
-		Home:   os.UserHomeDir,
-		Now:    time.Now,
-		Exists: func(p string) bool { _, err := os.Stat(p); return err == nil },
+		Getenv:    os.Getenv,
+		Home:      os.UserHomeDir,
+		Now:       time.Now,
+		Exists:    func(p string) bool { _, err := os.Stat(p); return err == nil },
+		LogOutput: os.Stderr,
 	}
 }
 
@@ -51,11 +65,14 @@ func OS() System {
 func Deps(sys System, info buildinfo.Info) cli.Deps {
 	w := &wiring{sys: sys, info: info}
 	return cli.Deps{
-		Paths:     w.paths,
-		NewRunner: w.newRunner,
-		Checker:   w,
-		Setup:     w,
-		Prompt:    terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+		Paths:        w.paths,
+		NewRunner:    w.newRunner,
+		Checker:      w,
+		Setup:        w,
+		Prompt:       terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+		NewJobs:      w.newJobService,
+		Serve:        w.serve,
+		ServerStatus: w.serverStatus,
 	}
 }
 
@@ -87,9 +104,9 @@ func (w *wiring) credentials() (iarchive.Credentials, error) {
 
 // newRunner builds the archiving engine for cfg.
 func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.Paths, upload bool, onEvent func(app.Event)) (cli.Runner, error) {
-	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
+	yt, err := w.newYtDlp(ctx, cfg, paths)
 	if err != nil {
-		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
+		return nil, err
 	}
 	creds, err := w.credentials()
 	switch {
@@ -115,14 +132,6 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 		return nil, err
 	}
 	ramDir := w.ramDir(cfg)
-	yt := ytdlp.New(ytdlp.Options{
-		Binary:    ytdlpTool.Path,
-		ExtraArgs: ytdlpArgs(cfg),
-		Env:       toolEnv(w.tools(paths).BinDir()),
-		// The private yt-dlp config that carries a proxy password lives in
-		// the owner-only work directory.
-		TempDir: workDir,
-	})
 	a := &app.Archiver{
 		Resolver:     yt,
 		Downloader:   yt,
@@ -145,10 +154,30 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 	return a, nil
 }
 
+func (w *wiring) newYtDlp(ctx context.Context, cfg config.Config, paths config.Paths) (*ytdlp.Runner, error) {
+	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
+	}
+	workDir, err := w.workDir(cfg, paths)
+	if err != nil {
+		return nil, err
+	}
+	return ytdlp.New(ytdlp.Options{
+		Binary:    ytdlpTool.Path,
+		ExtraArgs: ytdlpArgs(cfg),
+		Env:       toolEnv(w.tools(paths).BinDir()),
+		// The private yt-dlp config that carries a proxy password lives in
+		// the owner-only work directory.
+		TempDir: workDir,
+	}), nil
+}
+
 // compile-time checks
 var (
 	_ cli.Checker      = (*wiring)(nil)
 	_ cli.Setup        = (*wiring)(nil)
+	_ cli.JobService   = (*queueService)(nil)
 	_ ports.DiskSpace  = disk.Space{}
 	_ ports.DataBudget = (*budget.File)(nil)
 )
