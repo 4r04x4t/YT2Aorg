@@ -1,0 +1,351 @@
+package iarchive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+func tubeupID(info domain.Info) string { return info.Extractor + "-" + info.ID }
+
+const (
+	videoItem = `{"created":1,"metadata":{"identifier":"youtube-jNQXAC9IVRw"},"files":[
+		{"name":"jNQXAC9IVRw.info.json","size":"20824","format":"JSON","source":"original"},
+		{"name":"jNQXAC9IVRw.webm","size":"618670","format":"WebM","source":"original"}]}`
+	sideFilesOnly = `{"metadata":{},"files":[
+		{"name":"x.info.json","size":"1","format":"JSON"},
+		{"name":"x.jpg","size":"1","format":"JPEG"},
+		{"name":"x_meta.xml","format":"Metadata"}]}`
+	formatOnly = `{"files":[{"name":"stream","size":7,"format":"h.264"}]}`
+)
+
+var meInfo = domain.Info{
+	ID:         "jNQXAC9IVRw",
+	Extractor:  "youtube",
+	WebpageURL: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+}
+
+func TestFind(t *testing.T) {
+	tests := []struct {
+		name      string
+		info      domain.Info
+		items     map[string]string
+		docs      []map[string]any
+		wantFound bool
+		wantID    string
+		wantMedia bool
+		wantQuery bool
+	}{
+		{
+			name:      "tubeup identifier exists",
+			info:      meInfo,
+			items:     map[string]string{"youtube-jNQXAC9IVRw": videoItem},
+			wantFound: true, wantID: "youtube-jNQXAC9IVRw", wantMedia: true,
+		},
+		{
+			name:      "identifier exists without media",
+			info:      meInfo,
+			items:     map[string]string{"youtube-jNQXAC9IVRw": sideFilesOnly},
+			wantFound: true, wantID: "youtube-jNQXAC9IVRw",
+		},
+		{
+			name:      "absent everywhere",
+			info:      meInfo,
+			wantQuery: true,
+		},
+		{
+			name:      "found by exact originalurl under another identifier",
+			info:      meInfo,
+			items:     map[string]string{"jawed-jNQXAC9IVRw": formatOnly},
+			docs:      []map[string]any{{"identifier": "jawed-jNQXAC9IVRw", "originalurl": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}},
+			wantFound: true, wantID: "jawed-jNQXAC9IVRw", wantMedia: true, wantQuery: true,
+		},
+		{
+			name:      "found by video id in another youtube url form",
+			info:      meInfo,
+			docs:      []map[string]any{{"identifier": "me-at-the-zoo", "originalurl": []string{"https://youtu.be/jNQXAC9IVRw?si=x"}}},
+			wantFound: true, wantID: "me-at-the-zoo", wantQuery: true,
+		},
+		{
+			name: "id match on another site is ignored",
+			info: meInfo,
+			docs: []map[string]any{
+				{"identifier": "other", "originalurl": "https://example.com/jNQXAC9IVRw"},
+				{"identifier": "no-url"},
+			},
+			wantQuery: true,
+		},
+		{
+			name:      "found by video id in a scheme-less originalurl",
+			info:      meInfo,
+			docs:      []map[string]any{{"identifier": "x", "originalurl": "youtube.com/watch?v=jNQXAC9IVRw"}},
+			wantFound: true, wantID: "x", wantQuery: true,
+		},
+		{
+			name:      "scheme-less originalurl on another site is ignored",
+			info:      meInfo,
+			docs:      []map[string]any{{"identifier": "x", "originalurl": "example.com/jNQXAC9IVRw"}},
+			wantQuery: true,
+		},
+		{
+			name: "short id on other site needs same host",
+			info: domain.Info{ID: "123", Extractor: "vimeo", WebpageURL: "https://vimeo.com/123"},
+			docs: []map[string]any{
+				{"identifier": "unrelated", "originalurl": "https://example.org/page/123"},
+				{"identifier": "vimeo-copy", "originalurl": "https://www.vimeo.com/123"},
+			},
+			wantFound: true, wantID: "vimeo-copy", wantQuery: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			for id, doc := range tt.items {
+				fake.setItem(id, doc)
+			}
+			fake.searchDocs = tt.docs
+			c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+			item, found, err := c.Find(context.Background(), tt.info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found != tt.wantFound || item.Identifier != tt.wantID || item.HasMedia != tt.wantMedia {
+				t.Errorf("got %+v found=%v, want id %q found=%v media=%v", item, found, tt.wantID, tt.wantFound, tt.wantMedia)
+			}
+			if found && item.URL != c.archiveURL+"/details/"+tt.wantID {
+				t.Errorf("URL = %q", item.URL)
+			}
+			queries := fake.recordedQueries()
+			if (len(queries) > 0) != tt.wantQuery {
+				t.Errorf("queries = %v, want search %v", queries, tt.wantQuery)
+			}
+			if tt.wantQuery {
+				want := fmt.Sprintf(`originalurl:("%s") OR originalurl:("%s")`, tt.info.WebpageURL, tt.info.ID)
+				if queries[0] != want {
+					t.Errorf("query = %q, want %q", queries[0], want)
+				}
+			}
+		})
+	}
+}
+
+func TestFindEscapesQuery(t *testing.T) {
+	fake := newFakeIA(t)
+	c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+	info := domain.Info{ID: `a"b\c`, Extractor: "x", WebpageURL: `https://e.test/?q="x"`}
+	if _, _, err := c.Find(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	want := `originalurl:("https://e.test/?q=\"x\"") OR originalurl:("a\"b\\c")`
+	if got := fake.recordedQueries()[0]; got != want {
+		t.Errorf("query = %q, want %q", got, want)
+	}
+}
+
+func TestFindEmptyIdentifierSkipsMetadata(t *testing.T) {
+	fake := newFakeIA(t)
+	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+	if _, found, err := c.Find(context.Background(), domain.Info{WebpageURL: "https://e.test/v"}); err != nil || found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if n := fake.metadataCallCount(); n != 0 {
+		t.Errorf("metadata called %d times", n)
+	}
+	if q := fake.recordedQueries(); len(q) != 1 || q[0] != `originalurl:("https://e.test/v")` {
+		t.Errorf("queries = %q", q)
+	}
+}
+
+func TestFindByIDWithoutPageURL(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}}
+	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+	item, found, err := c.Find(context.Background(), domain.Info{ID: "jNQXAC9IVRw"})
+	if err != nil || !found || item.Identifier != "hit" {
+		t.Fatalf("item=%+v found=%v err=%v, want hit", item, found, err)
+	}
+	if q := fake.recordedQueries(); len(q) != 1 || q[0] != `originalurl:("jNQXAC9IVRw")` {
+		t.Errorf("queries = %q", q)
+	}
+}
+
+func TestFindNothingToSearch(t *testing.T) {
+	fake := newFakeIA(t)
+	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+	if _, found, err := c.Find(context.Background(), domain.Info{}); err != nil || found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if len(fake.recordedQueries()) != 0 {
+		t.Error("no search expected")
+	}
+}
+
+func TestFindErrors(t *testing.T) {
+	t.Run("no identifier function", func(t *testing.T) {
+		c, _ := newTestClient(t, newFakeIA(t))
+		if _, _, err := c.Find(context.Background(), meInfo); !errors.Is(err, ErrNoIdentifier) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("metadata API error", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil || !strings.Contains(err.Error(), "403") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("metadata not json", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.setItem("youtube-jNQXAC9IVRw", "<html>")
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil {
+			t.Error("want error")
+		}
+	})
+	t.Run("metadata bad file list", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.setItem("youtube-jNQXAC9IVRw", `{"files":[{"name":"a","size":"big"}]}`)
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil {
+			t.Error("want error")
+		}
+	})
+	t.Run("search error", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.searchCode = http.StatusBadRequest
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil {
+			t.Error("want error")
+		}
+	})
+	t.Run("search not json", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.searchCode = http.StatusOK
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil {
+			t.Error("want error")
+		}
+	})
+	for name, body := range map[string]string{
+		"search backend error":    `{"error":"[BACKEND_ERROR] Invalid or no response from Elasticsearch"}`,
+		"search query error":      `{"error":"a token is at an unexpected position"}`,
+		"search without response": `{"responseHeader":{"status":0}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.searchBody = body
+			c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+			_, found, err := c.Find(context.Background(), meInfo)
+			if err == nil || found {
+				t.Fatalf("found=%v err=%v, want error", found, err)
+			}
+			if !errors.Is(err, ErrSearch) {
+				t.Errorf("err = %v, want ErrSearch", err)
+			}
+		})
+	}
+	t.Run("metadata of search hit fails", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": meInfo.WebpageURL}}
+		fake.metadataHook = func(w http.ResponseWriter, id string, _ int) bool {
+			if id != "hit" {
+				return false
+			}
+			w.WriteHeader(http.StatusNotFound)
+			return true
+		}
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil {
+			t.Error("want error")
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		c, _ := newTestClient(t, newFakeIA(t), WithIdentifier(tubeupID))
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, _, err := c.Find(ctx, meInfo); !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
+func TestFindJSONSizeLimit(t *testing.T) {
+	if c, _ := New(Credentials{}); c.maxJSON != defaultMaxJSON {
+		t.Errorf("maxJSON = %d", c.maxJSON)
+	}
+	t.Run("oversized document", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.setItem("youtube-jNQXAC9IVRw", `{"files":[],"pad":"`+strings.Repeat("x", 4096)+`"}`)
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		c.maxJSON = 1024
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil || !strings.Contains(err.Error(), "larger than") {
+			t.Errorf("err = %v, want size limit error", err)
+		}
+	})
+	t.Run("document at the limit", func(t *testing.T) {
+		fake := newFakeIA(t)
+		doc := `{"files":[]}`
+		fake.setItem("youtube-jNQXAC9IVRw", doc)
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		c.maxJSON = int64(len(doc))
+		if _, found, err := c.Find(context.Background(), meInfo); err != nil || !found {
+			t.Errorf("found=%v err=%v", found, err)
+		}
+	})
+}
+
+func TestHasMedia(t *testing.T) {
+	tests := []struct {
+		file iaFile
+		want bool
+	}{
+		{iaFile{Name: "a.MKV"}, true},
+		{iaFile{Name: "a.m4a"}, true},
+		{iaFile{Name: "a.opus"}, true},
+		{iaFile{Name: "a.mp4", Format: "h.264"}, true},
+		{iaFile{Name: "noext", Format: "VBR MP3"}, true},
+		{iaFile{Name: "noext", Format: "Matroska"}, true},
+		{iaFile{Name: "a.info.json", Format: "JSON"}, false},
+		{iaFile{Name: "a.jpg", Format: "JPEG Thumb"}, false},
+		{iaFile{Name: "a.thumbs/x.jpg", Format: "Thumbnail"}, false},
+		{iaFile{Name: "a.en.vtt", Format: "Web Video Text Tracks"}, false},
+	}
+	for _, tt := range tests {
+		if got := (itemMetadata{Files: []iaFile{tt.file}}).hasMedia(); got != tt.want {
+			t.Errorf("hasMedia(%+v) = %v, want %v", tt.file, got, tt.want)
+		}
+	}
+}
+
+func TestSameSite(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://www.youtube.com/watch?v=x", "https://youtu.be/x", true},
+		{"https://m.youtube.com/watch?v=x", "https://music.youtube.com/watch?v=x", true},
+		{"https://www.youtube-nocookie.com/embed/x", "https://youtube.com/watch?v=x", true},
+		{"https://vimeo.com/1", "http://WWW.Vimeo.com/1", true},
+		{"https://vimeo.com/1", "https://example.com/1", false},
+		{"https://vimeo.com/1", "::bad", false},
+		{"youtube.com/watch?v=x", "https://www.youtube.com/watch?v=x", true},
+		{"www.youtube.com/watch?v=x", "youtu.be/x", true},
+		{"//vimeo.com/1", "https://vimeo.com/1", true},
+		{"example.com/x", "https://www.youtube.com/watch?v=x", false},
+		{"no-host", "no-host", false},
+	}
+	for _, tt := range tests {
+		if got := sameSite(tt.a, tt.b); got != tt.want {
+			t.Errorf("sameSite(%q, %q) = %v", tt.a, tt.b, got)
+		}
+	}
+}
