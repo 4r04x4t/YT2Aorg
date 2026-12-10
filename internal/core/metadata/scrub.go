@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,7 +31,19 @@ var pathKeys = map[string]bool{
 	"__finaldir":        true,
 }
 
+// signedURLKeys hold media URLs in yt-dlp's info.json; signed ones are
+// emptied. The url and path of a fragments entry are handled too.
+var signedURLKeys = map[string]bool{
+	"url":               true,
+	"manifest_url":      true,
+	"fragment_base_url": true,
+}
+
 var (
+	// expireParamRE and signatureParamRE find the expire= and the sig=,
+	// signature= or lsig= query parameters of a signed URL.
+	expireParamRE    = regexp.MustCompile(`(?i)(?:^|[?&;])expire=`)
+	signatureParamRE = regexp.MustCompile(`(?i)(?:^|[?&;])(?:sig|signature|lsig)=`)
 	// ipContextRE finds the value of an ip= query parameter (plain, or
 	// percent-encoded once or twice inside another URL) or of an ip/<addr>
 	// path segment, as used by YouTube's signed media URLs. Colons of IPv6
@@ -61,6 +74,10 @@ var (
 //   - IP addresses in ip= query parameters and /ip/<addr>/ path segments of
 //     signed media URLs, in plain or percent-encoded form, and any other
 //     literal IPv4 or IPv6 address in any string become 0.0.0.0 or ::;
+//   - signed media URLs, which work as bearer links until they expire, are
+//     emptied: the url, manifest_url and fragment_base_url values and the url
+//     and path of fragments entries whose host ends in googlevideo.com or
+//     that carry expire= together with sig=, signature= or lsig=;
 //   - Cookie headers inside http_headers and every "cookies" key are removed;
 //   - absolute local paths in filename, _filename, filepath, infojson_filename,
 //     __finaldir and __files_to_move are reduced to their base names.
@@ -109,6 +126,10 @@ func scrubObject(m map[string]any) map[string]any {
 		switch {
 		case strings.EqualFold(k, "cookies"):
 			delete(m, k)
+		case signedURLKeys[k] && isSignedMediaURL(x):
+			m[k] = ""
+		case k == "fragments":
+			m[k] = scrubValue(blankSignedFragments(x))
 		case k == "http_headers":
 			m[k] = scrubValue(dropCookieHeaders(x))
 		case pathKeys[k]:
@@ -120,6 +141,44 @@ func scrubObject(m map[string]any) map[string]any {
 		}
 	}
 	return m
+}
+
+// blankSignedFragments empties the signed url and path values of the entries
+// of a fragments list.
+func blankSignedFragments(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	for _, x := range list {
+		frag, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, k := range []string{"url", "path"} {
+			if isSignedMediaURL(frag[k]) {
+				frag[k] = ""
+			}
+		}
+	}
+	return list
+}
+
+// isSignedMediaURL reports whether v is a string holding a signed media URL:
+// one whose host ends in googlevideo.com, or that carries an expire=
+// parameter together with sig=, signature= or lsig=.
+func isSignedMediaURL(v any) bool {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return false
+	}
+	if u, err := url.Parse(s); err == nil {
+		host := strings.ToLower(u.Hostname())
+		if host == "googlevideo.com" || strings.HasSuffix(host, ".googlevideo.com") {
+			return true
+		}
+	}
+	return expireParamRE.MatchString(s) && signatureParamRE.MatchString(s)
 }
 
 // dropCookieHeaders removes Cookie headers from an http_headers object.

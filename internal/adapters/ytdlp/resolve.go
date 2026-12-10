@@ -20,19 +20,6 @@ func commonArgs() []string {
 	return []string{"--ignore-config", "--no-colors"}
 }
 
-// finishArgs appends the per-call session options, the configured extra
-// arguments, "--" and the URL.
-func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions) []string {
-	if opts.CookiesFile != "" {
-		args = append(args, "--cookies", opts.CookiesFile)
-	}
-	if opts.Proxy != "" {
-		args = append(args, "--proxy", opts.Proxy)
-	}
-	args = append(args, r.opts.ExtraArgs...)
-	return append(args, "--", url)
-}
-
 // Entries lists the videos behind url without downloading them, using
 // yt-dlp's flat playlist mode. Playlists nested inline (channel tabs) and
 // playlists referenced by URL (a channel's Playlists tab) are followed up to
@@ -49,7 +36,7 @@ func (r *Runner) Entries(ctx context.Context, url string, opts domain.FetchOptio
 // Probe returns the full metadata of one video without downloading it.
 func (r *Runner) Probe(ctx context.Context, url string, opts domain.FetchOptions) (domain.Info, error) {
 	args := append(commonArgs(), "-J", "--no-playlist", "--no-warnings")
-	out, err := r.run(ctx, runCall{args: r.finishArgs(args, url, opts), redactor: newRedactor(opts)})
+	out, err := r.runSession(ctx, runCall{args: args}, url, opts)
 	if err != nil {
 		return domain.Info{}, err
 	}
@@ -94,7 +81,7 @@ func (c *collector) resolve(ctx context.Context, url string, depth int) error {
 	}
 	c.visited[url] = true
 	args := append(commonArgs(), "--flat-playlist", "-J", "--no-warnings")
-	out, err := c.r.run(ctx, runCall{args: c.r.finishArgs(args, url, c.opts), redactor: newRedactor(c.opts)})
+	out, err := c.r.runSession(ctx, runCall{args: args}, url, c.opts)
 	if err != nil {
 		return err
 	}

@@ -34,6 +34,9 @@ type Options struct {
 	// Env holds extra "KEY=value" entries added to the inherited environment,
 	// e.g. a PATH that contains Deno and ffmpeg.
 	Env []string
+	// TempDir is where the private yt-dlp config file that carries the
+	// proxy is written for the length of one call. Empty means os.TempDir().
+	TempDir string
 	// OnProgress, when set, receives download progress. It is called from
 	// the goroutine that reads yt-dlp's output and must not block for long.
 	OnProgress func(Progress)

@@ -52,19 +52,16 @@ func (r *Runner) Download(ctx context.Context, url, dir string, opts domain.Fetc
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return ports.Download{}, fmt.Errorf("create download directory: %w", err)
 	}
-	call := runCall{
-		dir:      dir,
-		args:     r.downloadArgs(url, dir, opts),
-		onLine:   r.progressLine,
-		redactor: newRedactor(opts),
-	}
-	if _, err := r.run(ctx, call); err != nil {
+	call := runCall{dir: dir, args: downloadArgs(dir, opts), onLine: r.progressLine}
+	if _, err := r.runSession(ctx, call, url, opts); err != nil {
 		return ports.Download{}, err
 	}
 	return collect(dir, opts.Mode())
 }
 
-func (r *Runner) downloadArgs(url, dir string, opts domain.FetchOptions) []string {
+// downloadArgs returns the arguments of a download into dir, without the
+// session options and the URL that runSession appends.
+func downloadArgs(dir string, opts domain.FetchOptions) []string {
 	args := commonArgs()
 	if opts.Mode() == domain.StreamsSeparate {
 		args = append(args, "-f", "bv*,ba", "-P", dir,
@@ -83,7 +80,7 @@ func (r *Runner) downloadArgs(url, dir string, opts domain.FetchOptions) []strin
 		"--restrict-filenames", "--no-overwrites", "--continue",
 		"--retries", "20", "--fragment-retries", "20",
 		"--no-playlist", "--newline", "--progress-template", "download:"+progressTemplate)
-	return r.finishArgs(args, url, opts)
+	return args
 }
 
 func (r *Runner) progressLine(line string) {

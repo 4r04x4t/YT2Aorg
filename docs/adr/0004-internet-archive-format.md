@@ -24,6 +24,8 @@ metadata layout. Depending on its Python stack would defeat the single-binary go
   search are checked before any download; existing items are never modified.
 - `info.json` is scrubbed of the downloader's IP address, proxy addresses, session values and
   local paths before upload (tubeup issue #192).
+- Deliberate deviation: tubeup uploads the `live_chat` replay of `was_live` videos; YT2Aorg skips
+  live chat until milestone A2, which archives it with author names, badges and avatars (D23).
 
 ## Consequences
 
