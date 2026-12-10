@@ -11,5 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `yt2aorg version` command and `--version` flag that print the version, commit and build date.
 - Release builds for Linux, macOS, Windows and FreeBSD on amd64 and arm64.
+- Install scripts `deploy/install.sh` (Linux, macOS, FreeBSD) and `deploy/install.ps1` (Windows)
+  that verify the release checksum before installing, with `--version`, `--bin-dir`, `--dry-run` and
+  `--uninstall`.
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

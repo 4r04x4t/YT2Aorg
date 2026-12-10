@@ -5,7 +5,7 @@ when it is implemented.
 
 | Target | Status |
 |---|---|
-| Install script (`install.sh`, `install.ps1`) on Linux, macOS, FreeBSD, Windows | planned (v0.1) |
+| [Install script](install-script.md) (`install.sh`, `install.ps1`) on Linux, macOS, FreeBSD, Windows | binary install ready; service install comes with `serve` |
 | FreeBSD jail, systemd-nspawn, hardened systemd unit | planned |
 | Docker / Podman Compose | planned |
 | Oracle Cloud Always Free VM | planned |
