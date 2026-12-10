@@ -301,6 +301,31 @@ func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	}
 }
 
+func TestServerLoggerHonorsFormatAndLevel(t *testing.T) {
+	var logs strings.Builder
+	sys, _ := testSystem(t)
+	sys.LogOutput = &logs
+	w := &wiring{sys: sys}
+	cfg := config.Default()
+	cfg.Log.Format = "json"
+	cfg.Log.Level = "warn"
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("hidden")
+	logger.Warn("visible", "job_id", "job-1")
+	output := logs.String()
+	if strings.Contains(output, "hidden") {
+		t.Fatalf("debug/info log passed warning level: %s", output)
+	}
+	for _, field := range []string{`"msg":"visible"`, `"job_id":"job-1"`} {
+		if !strings.Contains(output, field) {
+			t.Fatalf("JSON log lacks %q: %s", field, output)
+		}
+	}
+}
+
 func TestServeStatusRefusesMissingRuntime(t *testing.T) {
 	sys, _ := testSystem(t)
 	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
@@ -435,7 +460,7 @@ func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	service, transport, err := w.telegram(t.Context(), cfg, paths, store)
+	service, transport, err := w.telegram(t.Context(), cfg, paths, store, nil)
 	if err != nil {
 		t.Fatalf("telegram wiring: %v", err)
 	}
@@ -463,7 +488,7 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	service, transport, err := w.telegram(t.Context(), cfg, paths, store)
+	service, transport, err := w.telegram(t.Context(), cfg, paths, store, nil)
 	if err != nil || service != nil || transport != nil {
 		t.Fatalf("disabled Telegram bot = service %v transport %v err %v",
 			service != nil, transport != nil, err)

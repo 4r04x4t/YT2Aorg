@@ -46,6 +46,14 @@ type Threads struct {
 	Fragments int `yaml:"fragments"`
 }
 
+// Log configures structured server logging.
+type Log struct {
+	// Level is one of debug, info, warn or error.
+	Level string `yaml:"level"`
+	// Format is text or json.
+	Format string `yaml:"format"`
+}
+
 // RateLimit slows traffic down to stay polite and avoid bot checks.
 type RateLimit struct {
 	// Download caps download speed in bytes per second (0 = unlimited).
@@ -129,6 +137,8 @@ type Config struct {
 	Server Server `yaml:"server"`
 	// Telegram configures the optional self-hosted bot.
 	Telegram Telegram `yaml:"telegram"`
+	// Log configures structured server logging.
+	Log Log `yaml:"log"`
 }
 
 // Default returns the configuration used when no file exists.
@@ -152,6 +162,7 @@ func Default() Config {
 			BackoffMax:  Duration(30 * 60e9),
 			MaxAttempts: 5,
 		},
+		Log:      Log{Level: "info", Format: "text"},
 		Telegram: Telegram{WebhookListen: "127.0.0.1:8090"},
 	}
 }
@@ -204,10 +215,27 @@ func (c Config) Validate() error {
 	if err := c.Telegram.validate(); err != nil {
 		return err
 	}
+	if err := c.Log.validate(); err != nil {
+		return err
+	}
 	if c.RateLimit.SleepMin > c.RateLimit.SleepMax {
 		return fmt.Errorf("%w: rate_limit.sleep_min is greater than sleep_max", ErrInvalid)
 	}
 	return validateProxy(c.Proxy)
+}
+
+func (l Log) validate() error {
+	switch l.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("%w: log.level must be debug, info, warn or error", ErrInvalid)
+	}
+	switch l.Format {
+	case "text", "json":
+	default:
+		return fmt.Errorf("%w: log.format must be text or json", ErrInvalid)
+	}
+	return nil
 }
 
 func (s Server) validate() error {

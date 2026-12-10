@@ -561,17 +561,24 @@ func TestDispatcherKeepsJobOutcomeWhenNotifierFails(t *testing.T) {
 	t.Run("progress notifier", func(t *testing.T) {
 		var logs bytes.Buffer
 		store := openDispatchStore(t, time.Now)
-		queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/progress"})
+		queued := mustDispatchEnqueue(t, store, domain.Job{
+			URL: "https://example.test/progress",
+			Options: domain.JobOptions{Fetch: domain.FetchOptions{
+				Proxy:       "socks5://proxy-user:proxy-secret@example.test:1080",
+				CookiesFile: "/private/cookie-secret.txt",
+			}},
+		})
+		notifyErr := errors.New("telegram token token-secret failed")
 		d := Dispatcher{
 			Store:       store,
 			Owner:       "worker",
 			LeaseTTL:    time.Minute,
-			Notifier:    &recordingNotifier{err: errors.New("telegram unavailable")},
+			Notifier:    &recordingNotifier{err: notifyErr},
 			Logger:      slog.New(slog.NewTextHandler(&logs, nil)),
 			MaxAttempts: 3,
 			RunnerFactory: func(_ context.Context, _ domain.Job, onEvent func(Event)) (ArchiveJobRunner, error) {
 				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
-					onEvent(Event{Kind: EventDownloading})
+					onEvent(Event{Kind: EventDownloading, Identifier: "video-id"})
 					return Report{Results: []Result{{
 						URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/example",
 					}}}, nil
@@ -589,8 +596,15 @@ func TestDispatcherKeepsJobOutcomeWhenNotifierFails(t *testing.T) {
 		if stored.State != domain.JobDone {
 			t.Fatalf("state = %q, want done", stored.State)
 		}
-		if !strings.Contains(logs.String(), queued.ID) {
-			t.Fatalf("notification log lacks job ID: %s", logs.String())
+		for _, field := range []string{queued.ID, "site=example.test", "identifier=video-id", "state=done"} {
+			if !strings.Contains(logs.String(), field) {
+				t.Fatalf("structured log lacks %q: %s", field, logs.String())
+			}
+		}
+		for _, secret := range []string{"proxy-secret", "cookie-secret", "token-secret"} {
+			if strings.Contains(logs.String(), secret) {
+				t.Fatalf("structured log leaked %q: %s", secret, logs.String())
+			}
 		}
 	})
 

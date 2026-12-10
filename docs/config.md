@@ -41,6 +41,9 @@ cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in se
 streams: mux                     # mux (join best video+audio losslessly) or separate
 include_members_only: false      # archive members-only videos instead of skipping them
 ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
+log:
+  level: info                    # debug, info, warn or error
+  format: text                   # text or json (logs go to stderr)
 server:
   database: /srv/yt2aorg/jobs.sqlite # empty selects <data>/jobs.sqlite
   lease: 2m                      # worker lease length

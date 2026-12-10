@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,10 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		return err
+	}
 	status, err := w.serverStatus(ctx, cfg, paths)
 	if err != nil {
 		return err
@@ -82,6 +87,7 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	if !status.Ready {
 		return errors.New("server is not ready; run `yt2aorg setup`")
 	}
+	workers := max(cfg.Threads.Downloads, 1)
 	store, err := w.openJobs(ctx, cfg, paths)
 	if err != nil {
 		return err
@@ -89,11 +95,16 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 
 	defer func() { err = errors.Join(err, store.Close()) }()
 
-	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store)
+	logger.Info(
+		"server ready",
+		"version", w.info.Version,
+		"database", status.Database,
+		"workers", workers,
+	)
+	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, logger)
 	if err != nil {
 		return err
 	}
-	workers := max(cfg.Threads.Downloads, 1)
 	components := workers
 	if telegramTransport != nil {
 		components++
@@ -123,6 +134,7 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 			BackoffBase:    cfg.Server.BackoffBase.Std(),
 			BackoffMax:     cfg.Server.BackoffMax.Std(),
 			MaxAttempts:    cfg.Server.MaxAttempts,
+			Logger:         logger,
 		}
 		go func() { results <- dispatcher.Run(runCtx) }()
 	}
@@ -231,6 +243,7 @@ func (w *wiring) telegram(
 	cfg config.Config,
 	paths config.Paths,
 	store *sqlstore.Store,
+	logger *slog.Logger,
 ) (*app.TelegramBot, *telegramadapter.Transport, error) {
 	if len(cfg.Telegram.Users) == 0 {
 		return nil, nil, nil
@@ -243,7 +256,9 @@ func (w *wiring) telegram(
 	if err != nil {
 		return nil, nil, nil
 	}
-	transport, err := telegramadapter.New(token, w.sys.TelegramOptions...)
+	transportOptions := append([]telegramadapter.Option(nil), w.sys.TelegramOptions...)
+	transportOptions = append(transportOptions, telegramadapter.WithLogger(logger))
+	transport, err := telegramadapter.New(token, transportOptions...)
 	if err != nil {
 		return nil, nil, err
 	}

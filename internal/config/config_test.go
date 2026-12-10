@@ -81,6 +81,9 @@ proxy: socks5://127.0.0.1:9050
 cookies: /etc/yt2aorg/cookies.txt
 streams: separate
 include_members_only: true
+log:
+  level: debug
+  format: json
 server:
   database: /srv/yt2aorg/jobs.sqlite
   lease: 3m
@@ -118,6 +121,7 @@ telegram:
 	want.Cookies = "/etc/yt2aorg/cookies.txt"
 	want.Streams = "separate"
 	want.IncludeMembersOnly = true
+	want.Log = Log{Level: "debug", Format: "json"}
 	want.Server = Server{
 		Database:    "/srv/yt2aorg/jobs.sqlite",
 		Lease:       Duration(3 * time.Minute),
@@ -164,6 +168,8 @@ func TestLoadRejectsBadFiles(t *testing.T) {
 		"proxy no host":  "proxy: http://\n",
 		"not yaml":       "collection: [\n",
 		"bad collection": "collection: \"has spaces\"\n",
+		"bad log level":  "log:\n  level: trace\n",
+		"bad log format": "log:\n  format: xml\n",
 	}
 	for name, content := range tests {
 		t.Run(name, func(t *testing.T) {

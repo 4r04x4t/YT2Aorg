@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,16 +39,19 @@ type System struct {
 	// TelegramOptions are passed to the Telegram transport (tests use an
 	// isolated Bot API server).
 	TelegramOptions []telegram.Option
+	// LogOutput receives structured server logs (stderr in OS).
+	LogOutput io.Writer
 }
 
 // OS returns the real operating system.
 func OS() System {
 	return System{
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Getenv: os.Getenv,
-		Home:   os.UserHomeDir,
-		Now:    time.Now,
-		Exists: func(p string) bool { _, err := os.Stat(p); return err == nil },
+		Getenv:    os.Getenv,
+		Home:      os.UserHomeDir,
+		Now:       time.Now,
+		Exists:    func(p string) bool { _, err := os.Stat(p); return err == nil },
+		LogOutput: os.Stderr,
 	}
 }
 

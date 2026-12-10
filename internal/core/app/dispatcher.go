@@ -114,10 +114,11 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	d.logJobState(job, domain.JobLeased)
 	if until, paused := d.pausedUntil(job.URL); paused && until.After(d.now()) {
 		job.ErrorKind = "bot_check"
 		job.ErrorMessage = "site requests are paused"
-		if err := d.Store.Fail(ctx, job, until); err != nil {
+		if err := d.failAt(ctx, job, until); err != nil {
 			return true, fmt.Errorf("defer paused job: %w", err)
 		}
 		return true, nil
@@ -229,6 +230,7 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 	if !ok {
 		return nil
 	}
+	previousState := job.State
 	job.State = state
 	if event.Identifier != "" {
 		job.Identifier = event.Identifier
@@ -240,6 +242,9 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 	updateErr := d.Store.Update(ctx, *job)
 	if notifyErr != nil {
 		d.logNotificationError(job.ID, notifyErr)
+	}
+	if updateErr == nil && previousState != state {
+		d.logJobState(*job, state)
 	}
 	return updateErr
 }
@@ -286,7 +291,7 @@ func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
 	} else if d.Recovery != nil {
 		options, changed, err := d.Recovery.Prepare(ctx, job)
 		if err != nil {
-			failErr := d.Store.Fail(ctx, job, d.retryAt(job.Attempts))
+			failErr := d.failAt(ctx, job, d.retryAt(job.Attempts))
 			return errors.Join(fmt.Errorf("prepare bot-check recovery: %w", err), failErr)
 		}
 		if changed {
@@ -295,11 +300,19 @@ func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
 	}
 	delay := d.retryAt(job.Attempts)
 	d.pauseSite(job.URL, delay)
-	return d.Store.Fail(ctx, job, delay)
+	return d.failAt(ctx, job, delay)
 }
 
 func (d *Dispatcher) retry(ctx context.Context, job domain.Job) error {
-	return d.Store.Fail(ctx, job, d.retryAt(job.Attempts))
+	return d.failAt(ctx, job, d.retryAt(job.Attempts))
+}
+
+func (d *Dispatcher) failAt(ctx context.Context, job domain.Job, retryAt time.Time) error {
+	if err := d.Store.Fail(ctx, job, retryAt); err != nil {
+		return err
+	}
+	d.logJobState(job, domain.JobQueued)
+	return nil
 }
 
 func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
@@ -312,13 +325,36 @@ func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
 	if err := d.Store.Complete(ctx, *job); err != nil {
 		return fmt.Errorf("complete job: %w", err)
 	}
+	d.logJobState(*job, job.State)
 	return nil
 }
 
 func (d *Dispatcher) logNotificationError(jobID string, err error) {
 	if d.Logger != nil {
-		d.Logger.Warn("job notification failed", "job_id", jobID, "error", err)
+		d.Logger.Warn(
+			"job notification failed",
+			"job_id", jobID,
+			"error_type", fmt.Sprintf("%T", err),
+		)
 	}
+}
+
+func (d *Dispatcher) logJobState(job domain.Job, state domain.JobState) {
+	if d.Logger == nil {
+		return
+	}
+	site := "unknown"
+	parsed, err := url.Parse(job.URL)
+	if err == nil && parsed.Hostname() != "" {
+		site = strings.ToLower(parsed.Hostname())
+	}
+	d.Logger.Info(
+		"job state changed",
+		"job_id", job.ID,
+		"state", state,
+		"site", site,
+		"identifier", job.Identifier,
+	)
 }
 
 func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error {
@@ -327,9 +363,13 @@ func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error
 	job.ErrorMessage = context.Canceled.Error()
 	job.State = domain.JobQueued
 	releaseCtx := context.WithoutCancel(ctx)
-	if err := d.Store.Fail(releaseCtx, job, now); err != nil && !errors.Is(err, domain.ErrJobLeaseLost) {
+	if err := d.Store.Fail(releaseCtx, job, now); err != nil {
+		if errors.Is(err, domain.ErrJobLeaseLost) {
+			return nil
+		}
 		return fmt.Errorf("release cancelled job: %w", err)
 	}
+	d.logJobState(job, domain.JobQueued)
 	return nil
 }
 

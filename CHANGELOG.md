@@ -75,9 +75,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One invalid Telegram update no longer stops polling or webhook dispatch; handler failures are
   logged without update data and receive a localized generic reply, while invalid retry and cancel
   states receive specific replies.
+- Server logging is structured and configurable as text or JSON; job state records include the job
+  ID, site and identifier without message text, tokens, proxy credentials or cookie paths.
 
-<!-- Development handoff: T1 changed internal/adapters/telegram/transport.go and telegram_test.go,
-internal/core/app/telegram.go and telegram_test.go, and internal/core/i18n/locales/{en,hu}.json.
-Next pending review fix: T3 channel authorization and conflict ownership. -->
+<!-- Development handoff: F3 changed internal/config/config.go and config_test.go,
+internal/core/app/dispatcher.go and dispatcher_test.go, internal/wire/{server,wire,logging}.go and
+wire_test.go, docs/config.md, and CHANGELOG.md. Next pending M1 review fix: T4 Telegram message
+length limits. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
