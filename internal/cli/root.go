@@ -57,6 +57,6 @@ func newRootCmd(info buildinfo.Info, deps Deps) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetVersionTemplate("{{.Version}}\n")
-	root.AddCommand(newVersionCmd(info), newArchiveCmd(deps))
+	root.AddCommand(newVersionCmd(info), newArchiveCmd(deps), newCheckCmd(deps), newSetupCmd(deps))
 	return root
 }
