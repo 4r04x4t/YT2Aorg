@@ -174,13 +174,30 @@ install_binary() {
 	esac
 
 	if [ "$run_setup" -eq 1 ]; then
-		if "$bin_dir/$NAME" setup --help >/dev/null 2>&1; then
-			say "running guided setup (yt-dlp, Deno, Internet Archive keys)"
-			"$bin_dir/$NAME" setup
-		else
-			say "this version has no 'setup' command yet; skipping guided setup"
-		fi
+		run_setup_command
 	fi
+}
+
+# run_setup_command starts "yt2aorg setup" after a successful install. It asks
+# questions only when stdin and stdout are terminals; otherwise it installs the
+# tools without asking for keys. A failing setup never fails the install.
+run_setup_command() {
+	if ! "$bin_dir/$NAME" setup --help >/dev/null 2>&1; then
+		say "this version has no 'setup' command yet; skipping guided setup"
+		return 0
+	fi
+	if [ -t 0 ] && [ -t 1 ]; then
+		say "running guided setup (yt-dlp, Deno, Internet Archive keys)"
+		set -- setup
+	else
+		say "no terminal: running setup without questions (yt-dlp, Deno; no keys)"
+		set -- setup --non-interactive --skip-keys
+	fi
+	if "$bin_dir/$NAME" "$@"; then
+		return 0
+	fi
+	say "setup did not finish; the binary is installed. Run '$NAME setup' again in a terminal to finish it"
+	return 0
 }
 
 uninstall_binary() {

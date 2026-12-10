@@ -115,10 +115,20 @@ jobs:
         run: |
           version=$(ls dist/yt2aorg_*_linux_amd64.tar.gz | sed 's/.*yt2aorg_\(.*\)_linux_amd64.tar.gz/\1/')
           export YT2AORG_DOWNLOAD_URL="file://$PWD/dist"
-          sh deploy/install.sh --version "$version" --bin-dir "$RUNNER_TEMP/bin"
+          sh deploy/install.sh --version "$version" --bin-dir "$RUNNER_TEMP/bin" --no-setup
           "$RUNNER_TEMP/bin/yt2aorg" version
           sh deploy/install.sh --uninstall --bin-dir "$RUNNER_TEMP/bin"
           test ! -e "$RUNNER_TEMP/bin/yt2aorg"
+      # Without a terminal the installer runs setup without questions; setup
+      # fails here (no Internet Archive keys), but the install must still pass.
+      - name: Install with non-interactive setup (sh)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          version=$(ls dist/yt2aorg_*_linux_amd64.tar.gz | sed 's/.*yt2aorg_\(.*\)_linux_amd64.tar.gz/\1/')
+          export YT2AORG_DOWNLOAD_URL="file://$PWD/dist"
+          sh deploy/install.sh --version "$version" --bin-dir "$RUNNER_TEMP/bin-setup" </dev/null
+          "$RUNNER_TEMP/bin-setup/yt2aorg" version
       - name: Install, run and uninstall (PowerShell)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -131,3 +141,14 @@ jobs:
           & (Join-Path $bin 'yt2aorg.exe') version
           ./deploy/install.ps1 -Uninstall -BinDir $bin
           if (Test-Path (Join-Path $bin 'yt2aorg.exe')) { throw 'uninstall failed' }
+      - name: Install with non-interactive setup (PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist -Filter 'yt2aorg_*_windows_amd64.zip' | Select-Object -First 1
+          $version = $zip.Name -replace '^yt2aorg_(.*)_windows_amd64\.zip$', '$1'
+          $env:YT2AORG_DOWNLOAD_URL = ([Uri](Resolve-Path dist).Path).AbsoluteUri
+          $bin = Join-Path $env:RUNNER_TEMP 'bin-setup'
+          $null | pwsh -NoProfile -File ./deploy/install.ps1 -Version $version -BinDir $bin
+          if ($LASTEXITCODE -ne 0) { throw "installer exited with $LASTEXITCODE" }
+          & (Join-Path $bin 'yt2aorg.exe') version
