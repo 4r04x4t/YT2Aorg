@@ -21,6 +21,7 @@ internal/
     links/              parses pasted links into canonical targets (no network I/O)
     i18n/               message catalogs (English, Hungarian) and lookup
   adapters/
+    sqlstore/           ports.JobStore: durable SQLite queue, leases and migrations
     iarchive/           ports.Archive: archive.org metadata, search and IA-S3 upload
     ytdlp/              ports.Resolver and ports.Downloader: runs yt-dlp
     tools/              finds yt-dlp, Deno and ffmpeg; installs yt-dlp and Deno (setup, check)
@@ -81,9 +82,10 @@ Every video ends with one status:
   worker. A bot check stops new work for the link: videos not yet started are reported as
   `blocked`.
 
-There is no job queue, database or per-video retry yet (the Internet Archive client and yt-dlp do retry
-network requests and fragments): each run processes its links and reports the
-result of every video.
+The `sqlstore` adapter provides the durable job queue used by the server and command-line job
+management: unfinished URLs are enqueued once, leases are exclusive and recover after expiry, and
+progress survives a process restart. The CLI archive command still runs without the queue; the
+Internet Archive client and yt-dlp retain their request-level retries.
 
 ## Deployment tracks
 

@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Google Colab notebook in `deploy/colab/`.
 - Network timeouts for the Internet Archive client, including a watchdog that retries an upload
   when the server stops reading it.
+- A durable, owner-only SQLite job ledger with atomic enqueue and lease operations, expired-lease
+  recovery, retries, cancellation, pagination and queue statistics.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.

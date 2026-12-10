@@ -29,4 +29,9 @@ var (
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.
 	ErrUnsupportedURL = errors.New("unsupported URL")
+	// ErrJobNotFound reports an unknown persisted job ID.
+	ErrJobNotFound = errors.New("job not found")
+	// ErrJobLeaseLost reports a heartbeat or update by a stale or cancelled
+	// worker lease.
+	ErrJobLeaseLost = errors.New("job lease lost")
 )
