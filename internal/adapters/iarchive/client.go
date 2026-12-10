@@ -163,7 +163,7 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 		creds:         creds,
 		archiveURL:    DefaultArchiveURL,
 		s3URL:         DefaultS3URL,
-		http:          &http.Client{CheckRedirect: httpsOnlyRedirect},
+		http:          &http.Client{},
 		retry:         DefaultRetryPolicy(),
 		sleep:         sleepContext,
 		now:           time.Now,
@@ -179,7 +179,32 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 			return nil, fmt.Errorf("%w: %q", ErrInsecureURL, u)
 		}
 	}
+	c.http = withRedirectPolicy(c.http)
 	return c, nil
+}
+
+// withRedirectPolicy returns a shallow copy of h whose redirect policy
+// enforces the client's rules before h's own: redirects of requests other
+// than GET and HEAD (the authenticated IA-S3 PUTs) are never followed, and
+// redirects only go to https URLs. h itself is left unchanged.
+func withRedirectPolicy(h *http.Client) *http.Client {
+	hc := *h
+	next := h.CheckRedirect
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if m := via[0].Method; m != http.MethodGet && m != http.MethodHead {
+			// Hand the 3xx back to the caller: following it could resend
+			// the Authorization header, and turns a PUT into a GET.
+			return http.ErrUseLastResponse
+		}
+		if err := httpsOnlyRedirect(req, via); err != nil {
+			return err
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		return nil
+	}
+	return &hc
 }
 
 // String describes the client without its credentials.
