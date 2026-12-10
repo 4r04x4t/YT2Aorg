@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -251,7 +252,7 @@ func TestResolveRAMDisk(t *testing.T) {
 		want          string
 	}{
 		{"off", "linux", exists, ""},
-		{"auto", "linux", exists, "/dev/shm/yt2aorg"},
+		{"auto", "linux", exists, "/dev/shm/yt2aorg-" + strconv.Itoa(os.Getuid())},
 		{"auto", "linux", missing, ""},
 		{"auto", "darwin", exists, ""},
 		{"auto", "windows", exists, ""},

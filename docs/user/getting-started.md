@@ -58,6 +58,10 @@ A playlist, a channel or several links need a collection of your own:
 yt2aorg archive --collection my_collection https://www.youtube.com/@example/videos
 ```
 
+Channel links (also a bare `@handle`) cover the Videos, Shorts and Live tabs by default; choose
+others with `--sections videos,shorts,streams,playlists,podcasts,releases,courses,posts` or
+`--sections all`. A video link that also names a playlist (`&list=`) archives just that video.
+
 A list of links, one per line (`#` starts a comment):
 
 ```bash
@@ -66,7 +70,9 @@ yt2aorg archive --collection my_collection --batch-file links.txt
 
 ### What happens
 
-- Videos already on archive.org are **skipped** (nothing is downloaded).
+- Videos already on archive.org are **skipped** (nothing is downloaded). If an item exists but has
+  no video file (for example an interrupted upload of yours), it is reported; rerun with
+  `--fill-incomplete` to complete it.
 - Each video is downloaded at the **best quality, without conversion**, uploaded right away,
   verified and **deleted before the next one starts**, so the disk only ever holds one video.
 - The item uses tubeup's format: identifier `youtube-<id>`, the video, `info.json` (with your IP

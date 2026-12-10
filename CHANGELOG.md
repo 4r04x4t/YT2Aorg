@@ -13,7 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the Internet Archive in tubeup's item format. Each video is downloaded at the best quality
   without transcoding, uploaded right away, verified and deleted before the next one starts.
   Videos already on archive.org are skipped. Options: `--batch-file`, `--collection`, `--meta`,
-  `--cookies`, `--proxy`, `--streams`, `--dry-run`, `--include-members-only`, `--config`.
+  `--cookies`, `--proxy`, `--streams`, `--sections`, `--fill-incomplete`, `--dry-run`,
+  `--include-members-only`, `--config`. Every YouTube link form is understood: a video link with
+  `list=` archives only that video, a channel link (also a bare `@handle`) expands to the chosen
+  sections (default Videos, Shorts and Live). All links of one run share the pause between videos,
+  the parallel workers and the stop after a bot check; a video listed twice is archived once.
 - `yt2aorg check` reports whether yt-dlp, Deno, ffmpeg, the Internet Archive keys and the work
   directory are ready, with a fix for each problem.
 - `yt2aorg setup` installs checksum-verified yt-dlp and Deno and stores the Internet Archive keys in
@@ -22,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   daily or monthly data cap, parallel downloads, fragment threads, speed limits, pauses between
   requests and videos, proxy, cookies, stream mode and RAM disk.
 - The IP address of the downloader is removed from `info.json` before it is uploaded.
+- Size checks sum the selected video and audio formats, reserve room for merging, and assume a
+  conservative size (capped by the storage cap) when the site does not tell; failed transfers count
+  against the data cap; an archive.org item without media is reported instead of skipped.
 - Members-only videos are skipped unless `--include-members-only` is given; age-restricted videos
   without a cookie session, bot checks and exhausted data caps are reported as blocked with a hint.
 - Google Colab notebook in `deploy/colab/`.

@@ -2,14 +2,15 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -20,15 +21,17 @@ import (
 
 // archiveFlags are the command-line options of `yt2aorg archive`.
 type archiveFlags struct {
-	configPath  string
-	collection  string
-	cookies     string
-	proxy       string
-	streams     string
-	batchFile   string
-	meta        []string
-	dryRun      bool
-	membersOnly bool
+	configPath     string
+	collection     string
+	cookies        string
+	proxy          string
+	streams        string
+	batchFile      string
+	meta           []string
+	sections       string
+	dryRun         bool
+	membersOnly    bool
+	fillIncomplete bool
 }
 
 // newArchiveCmd returns the "archive" command.
@@ -55,6 +58,8 @@ func newArchiveCmd(deps Deps, u *ui) *cobra.Command {
 	fl.StringArrayVar(&f.meta, "meta", nil, "custom metadata key=value (repeatable)")
 	fl.BoolVar(&f.dryRun, "dry-run", false, "show what would be uploaded without downloading")
 	fl.BoolVar(&f.membersOnly, "include-members-only", false, "archive members-only videos you may publish")
+	fl.StringVar(&f.sections, "sections", "", "channel sections for channel links: "+sectionNames()+" or all (default videos,shorts,streams)")
+	fl.BoolVar(&f.fillIncomplete, "fill-incomplete", false, "upload into existing items of yours that have no media file")
 	return cmd
 }
 
@@ -63,7 +68,15 @@ func runArchive(cmd *cobra.Command, deps Deps, u *ui, f archiveFlags, args []str
 	if deps.Paths == nil || deps.NewRunner == nil {
 		return errNotWired
 	}
-	urls, err := collectURLs(args, f.batchFile)
+	inputs, err := collectURLs(args, f.batchFile)
+	if err != nil {
+		return err
+	}
+	sections, err := parseSections(f.sections)
+	if err != nil {
+		return err
+	}
+	urls, err := expandLinks(inputs, sections)
 	if err != nil {
 		return err
 	}
@@ -72,43 +85,32 @@ func runArchive(cmd *cobra.Command, deps Deps, u *ui, f archiveFlags, args []str
 		return err
 	}
 	if len(urls) > 1 && opts.Collection == "" {
-		return errors.New("more than one link: set --collection (dumping many videos into the community collections is not allowed)")
+		return errCollection
 	}
 	paths, err := deps.Paths()
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	runner, err := deps.NewRunner(cmd.Context(), cfg, paths, func(ev app.Event) { u.printEvent(out, ev) })
+	runner, err := deps.NewRunner(cmd.Context(), cfg, paths, !opts.DryRun, func(ev app.Event) { u.printEvent(out, ev) })
 	if err != nil {
 		return err
 	}
-	var total app.Report
-	for _, url := range urls {
-		rep, err := runner.Archive(cmd.Context(), url, opts)
-		total.Results = append(total.Results, rep.Results...)
-		if err == nil {
-			continue
-		}
-		if fatal(err) {
-			u.printSummary(out, total)
-			return err
-		}
-		// One bad link (unavailable, unsupported) must not stop a bulk list.
-		total.Results = append(total.Results, app.ResultFor(url, err))
-	}
-	u.printSummary(out, total)
-	if total.HasFailures() {
+	rep, err := runner.ArchiveMany(cmd.Context(), urls, opts)
+	u.printSummary(out, rep)
+	switch {
+	case errors.Is(err, app.ErrCollectionRequired):
+		return errCollection
+	case err != nil:
+		return err
+	case rep.HasFailures():
 		return errIncomplete
 	}
 	return nil
 }
 
-// fatal reports errors that stop the whole run rather than one link.
-func fatal(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, app.ErrCollectionRequired)
-}
+// errCollection explains why a collection is required.
+var errCollection = errors.New("more than one video: set --collection (dumping many videos into the community collections is not allowed)")
 
 // resolveSettings merges the config file with the command-line flags; flags
 // that were set win.
@@ -135,6 +137,13 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 	if changed("cookies") {
 		cfg.Cookies = f.cookies
 	}
+	if cfg.Cookies != "" {
+		abs, err := cookiesPath(cfg.Cookies)
+		if err != nil {
+			return config.Config{}, app.Options{}, err
+		}
+		cfg.Cookies = abs
+	}
 	if changed("proxy") {
 		cfg.Proxy = f.proxy
 	}
@@ -154,6 +163,7 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 	opts := app.Options{
 		Collection:         cfg.Collection,
 		DryRun:             f.dryRun,
+		FillIncomplete:     f.fillIncomplete,
 		IncludeMembersOnly: cfg.IncludeMembersOnly,
 		Meta:               meta,
 		Fetch: domain.FetchOptions{
@@ -163,6 +173,23 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 		},
 	}
 	return cfg, opts, nil
+}
+
+// cookiesPath makes the cookies file absolute (yt-dlp runs in other
+// directories) and checks that it is a readable regular file.
+func cookiesPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", fmt.Errorf("cookies file: %w", err)
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("cookies file: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("cookies file %s is not a regular file", abs)
+	}
+	return abs, nil
 }
 
 // parseMeta turns key=value pairs into metadata; a key may repeat.
@@ -226,7 +253,7 @@ func (u *ui) printEvent(w io.Writer, ev app.Event) {
 	if ev.Title != "" {
 		name += " (" + ev.Title + ")"
 	}
-	_, _ = fmt.Fprintln(w, u.t("cli.event."+string(ev.Kind), "name", name))
+	_, _ = fmt.Fprintln(w, u.t("cli.event."+string(ev.Kind), "name", sanitize(name)))
 }
 
 // printSummary prints one line per video and the totals.
@@ -256,7 +283,7 @@ func (u *ui) printResult(w io.Writer, r app.Result) {
 		}
 		line += "  (" + reason + ")"
 	}
-	_, _ = fmt.Fprintln(w, line)
+	_, _ = fmt.Fprintln(w, sanitize(line))
 	if key := hintKey(r.Err); key != "" {
 		_, _ = fmt.Fprintln(w, "           "+u.t("cli.hint", "text", u.t(key)))
 	}
@@ -278,6 +305,8 @@ func hintKey(err error) string {
 		return "cli.hint.needs_space"
 	case errors.Is(err, domain.ErrDataCap):
 		return "cli.hint.data_cap"
+	case errors.Is(err, domain.ErrIncompleteItem):
+		return "cli.hint.incomplete"
 	}
 	return ""
 }
@@ -290,6 +319,17 @@ func printMetadata(w io.Writer, md domain.Metadata) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		_, _ = fmt.Fprintf(w, "           %s: %s\n", k, strings.Join(md[k], "; "))
+		_, _ = fmt.Fprintf(w, "           %s: %s\n", sanitize(k), sanitize(strings.Join(md[k], "; ")))
 	}
+}
+
+// sanitize removes control characters (terminal escape sequences, carriage
+// returns, newlines) from text that came from a website.
+func sanitize(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
 }

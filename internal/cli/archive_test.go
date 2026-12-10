@@ -23,19 +23,24 @@ type fakeRunner struct {
 	onEvent func(app.Event)
 }
 
-func (f *fakeRunner) Archive(_ context.Context, url string, opts app.Options) (app.Report, error) {
-	f.calls = append(f.calls, url)
+func (f *fakeRunner) ArchiveMany(_ context.Context, urls []string, opts app.Options) (app.Report, error) {
 	f.opts = append(f.opts, opts)
-	if f.onEvent != nil {
-		f.onEvent(app.Event{Kind: app.EventDownloading, URL: url, Identifier: "youtube-x", Title: "A title"})
+	var rep app.Report
+	for _, url := range urls {
+		f.calls = append(f.calls, url)
+		if f.onEvent != nil {
+			f.onEvent(app.Event{Kind: app.EventDownloading, URL: url, Identifier: "youtube-x", Title: "A title"})
+		}
+		rep.Results = append(rep.Results, f.reports[url].Results...)
 	}
 	if f.err != nil {
-		return app.Report{}, f.err
+		return rep, f.err
 	}
-	return f.reports[url], nil
+	return rep, nil
 }
 
 type harness struct {
+	upload  bool
 	lang    string
 	runner  *fakeRunner
 	gotCfg  config.Config
@@ -59,8 +64,9 @@ func (h *harness) run(args ...string) int {
 	deps := Deps{
 		Lang:  h.lang,
 		Paths: func() (config.Paths, error) { return h.paths, nil },
-		NewRunner: func(_ context.Context, cfg config.Config, _ config.Paths, onEvent func(app.Event)) (Runner, error) {
+		NewRunner: func(_ context.Context, cfg config.Config, _ config.Paths, upload bool, onEvent func(app.Event)) (Runner, error) {
 			h.gotCfg = cfg
+			h.upload = upload
 			h.runner.onEvent = onEvent
 			if h.factErr != nil {
 				return nil, h.factErr
@@ -92,13 +98,20 @@ func TestArchiveCommandFlagsOverrideConfig(t *testing.T) {
 	if err := os.WriteFile(h.paths.ConfigFile(), []byte("collection: from_config\nproxy: http://cfg:1\nstreams: separate\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code := h.run("archive", "--collection", "from_flag", "--cookies", "c.txt", "--dry-run", "--include-members-only",
-		"--meta", "subject=one", "--meta", "language=eng", vURL)
+	cookies := filepath.Join(t.TempDir(), "c.txt")
+	if err := os.WriteFile(cookies, []byte("# Netscape HTTP Cookie File\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := h.run("archive", "--collection", "from_flag", "--cookies", cookies, "--dry-run", "--include-members-only",
+		"--fill-incomplete", "--meta", "subject=one", "--meta", "language=eng", vURL)
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, h.stderr.String())
 	}
 	o := h.runner.opts[0]
-	if o.Collection != "from_flag" || !o.DryRun || !o.IncludeMembersOnly || o.Fetch.CookiesFile != "c.txt" ||
+	if h.upload {
+		t.Error("dry run must not require upload")
+	}
+	if o.Collection != "from_flag" || !o.DryRun || !o.IncludeMembersOnly || !o.FillIncomplete || o.Fetch.CookiesFile != cookies ||
 		o.Fetch.Proxy != "http://cfg:1" || o.Fetch.Streams != domain.StreamsSeparate {
 		t.Errorf("opts = %+v", o)
 	}
@@ -151,9 +164,12 @@ func TestArchiveCommandExitCodes(t *testing.T) {
 		{name: "failed", status: app.StatusFailed, err: errors.New("upload: boom"), want: 3, wantOut: "upload: boom"},
 		{name: "blocked", status: app.StatusBlocked, err: domain.ErrBotCheck, want: 3, wantOut: "cookies"},
 		{name: "age restricted hint", status: app.StatusBlocked, err: domain.ErrAgeRestricted, want: 3, wantOut: "--cookies"},
-		{name: "unresolvable link is reported, not fatal", runErr: domain.ErrUnsupportedURL, want: 3, wantOut: "unsupported URL"},
 		{name: "cancelled run is fatal", runErr: context.Canceled, want: 1},
-		{name: "collection required is fatal", runErr: app.ErrCollectionRequired, want: 1},
+		{name: "collection required", runErr: app.ErrCollectionRequired, want: 1, wantOut: "--collection"},
+		{name: "missing cookies file", args: []string{"archive", "--cookies", "/nonexistent/cookies.txt", vURL}, want: 1, wantOut: "cookies file"},
+		{name: "bad sections", args: []string{"archive", "--sections", "nope", vURL}, want: 1, wantOut: "--sections"},
+		{name: "bad link", args: []string{"archive", "javascript:alert(1)"}, want: 1},
+		{name: "incomplete item hint", status: app.StatusBlocked, err: domain.ErrIncompleteItem, want: 3, wantOut: "--fill-incomplete"},
 		{name: "factory error", factErr: errors.New("yt-dlp not found"), want: 1},
 		{name: "no urls", args: []string{"archive"}, want: 1},
 		{name: "bad meta", args: []string{"archive", "--meta", "novalue", vURL}, want: 1},
@@ -273,5 +289,39 @@ func TestDetectLanguage(t *testing.T) {
 	t.Setenv("LANG", "")
 	if got := detectLanguage("", ""); got != "en" {
 		t.Errorf("empty = %q", got)
+	}
+}
+
+func TestArchiveCommandExpandsLinks(t *testing.T) {
+	h := newHarness(t)
+	if code := h.run("archive", "--collection", "c", "--sections", "videos,streams", "@example",
+		"https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLx"); code != 0 {
+		t.Fatalf("code = %d %s", code, h.stderr.String())
+	}
+	want := "https://www.youtube.com/@example/videos https://www.youtube.com/@example/streams https://www.youtube.com/watch?v=jNQXAC9IVRw"
+	if got := strings.Join(h.runner.calls, " "); got != want {
+		t.Errorf("calls = %s", got)
+	}
+	if !h.upload {
+		t.Error("a real run must require upload")
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	if got := sanitize("ok\x1b]0;pwned\x07\r\nline\u009b2J"); got != "ok]0;pwnedline2J" {
+		t.Errorf("sanitize = %q", got)
+	}
+}
+
+func TestArchiveCommandSanitizesTitles(t *testing.T) {
+	h := newHarness(t)
+	md := domain.Metadata{}
+	md.Set("title", "evil\x1b[2Jtitle")
+	h.runner.reports[vURL] = app.Report{Results: []app.Result{{URL: vURL, Identifier: "youtube-x\x1b[31m", Status: app.StatusPlanned, Metadata: md}}}
+	if code := h.run("archive", "--dry-run", vURL); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if strings.ContainsRune(h.stdout.String(), 0x1b) {
+		t.Errorf("escape sequence reached the terminal: %q", h.stdout.String())
 	}
 }

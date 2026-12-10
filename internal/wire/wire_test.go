@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
@@ -166,7 +167,7 @@ func TestNewRunnerNeedsYtDlp(t *testing.T) {
 	sys, _ := testSystem(t)
 	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
 	paths, _ := w.paths()
-	_, err := w.newRunner(context.Background(), config.Default(), paths, nil)
+	_, err := w.newRunner(context.Background(), config.Default(), paths, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "yt2aorg setup") {
 		t.Fatalf("err = %v", err)
 	}
@@ -192,7 +193,7 @@ func TestNewRunnerBuildsArchiver(t *testing.T) {
 	cfg := config.Default()
 	cfg.Threads.Downloads = 2
 	cfg.DataCap.Limit = 1_000_000
-	r, err := w.newRunner(context.Background(), cfg, paths, func(app.Event) {})
+	r, err := w.newRunner(context.Background(), cfg, paths, false, func(app.Event) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +218,106 @@ func TestDepsAndPaths(t *testing.T) {
 	}
 	if OS().Getenv == nil {
 		t.Error("OS() incomplete")
+	}
+}
+
+func fakeYtDlp(t *testing.T, w *wiring, paths config.Paths) {
+	t.Helper()
+	fake := filepath.Join(w.tools(paths).BinDir(), "yt-dlp")
+	if err := ensureDirs(filepath.Dir(fake)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 2026.12.06\n"), 0o700); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+}
+
+func TestNewRunnerUploadNeedsKeysAndUsesAbsoluteDirs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, _ := w.paths()
+	fakeYtDlp(t, w, paths)
+	if _, err := w.newRunner(context.Background(), config.Default(), paths, true, nil); err == nil || !strings.Contains(err.Error(), "--dry-run") {
+		t.Fatalf("upload without keys: err = %v", err)
+	}
+	t.Chdir(t.TempDir())
+	cfg := config.Default()
+	cfg.WorkDir = "relwork"
+	r, err := w.newRunner(context.Background(), cfg, paths, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := r.(*app.Archiver); !filepath.IsAbs(a.WorkDir) {
+		t.Errorf("WorkDir = %q, want absolute", a.WorkDir)
+	}
+}
+
+func TestRAMDirMustBePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	w := &wiring{sys: System{GOOS: "linux", Exists: func(string) bool { return true }}}
+	good := filepath.Join(t.TempDir(), "ram")
+	if got := w.ramDir(config.Config{RAMDisk: good}); got != good {
+		t.Errorf("private dir rejected: %q", got)
+	}
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil { //nolint:gosec // simulates a shared directory
+		t.Fatal(err)
+	}
+	if got := w.ramDir(config.Config{RAMDisk: shared}); got != "" {
+		t.Errorf("world-writable dir accepted: %q", got)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.ramDir(config.Config{RAMDisk: link}); got != "" {
+		t.Errorf("symlink accepted: %q", got)
+	}
+	if got := w.ramDir(config.Config{RAMDisk: "off"}); got != "" {
+		t.Errorf("off = %q", got)
+	}
+}
+
+func TestCheckShowsCaps(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, _ := w.paths()
+	if err := ensureDirs(paths.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.ConfigFile(), []byte("max_work: 5GB\ndata_cap:\n  limit: 1000\n  period: day\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := budget.New(filepath.Join(paths.Data, "usage.json"), 1000, budget.Day)
+	if err := b.Record(context.Background(), 850); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := w.Check(context.Background(), paths)
+	got := map[string]cli.CheckItem{}
+	for _, it := range items {
+		got[it.Name] = it
+	}
+	if !strings.Contains(got["storage cap"].Detail, "5.0 GB") {
+		t.Errorf("storage cap = %+v", got["storage cap"])
+	}
+	if dc := got["data cap"]; dc.OK || !dc.Optional || !strings.Contains(dc.Detail, "80%") {
+		t.Errorf("data cap = %+v", dc)
+	}
+	if err := b.Record(context.Background(), 200); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = w.Check(context.Background(), paths)
+	for _, it := range items {
+		if it.Name == "data cap" && (it.OK || it.Optional) {
+			t.Errorf("exhausted cap = %+v", it)
+		}
 	}
 }

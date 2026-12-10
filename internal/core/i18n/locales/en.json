@@ -93,5 +93,6 @@
   "cli.setup.access_prompt": "Access key: ",
   "cli.setup.secret_prompt": "Secret key (not shown): ",
   "cli.setup.keys_saved": "Keys saved to {path} (readable only by you).",
-  "cli.setup.checking": "Checking everything:"
+  "cli.setup.checking": "Checking everything:",
+  "cli.hint.incomplete": "the item exists on archive.org but holds no video file (an interrupted upload?); if it is your item, rerun with --fill-incomplete"
 }

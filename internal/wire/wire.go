@@ -86,13 +86,16 @@ func (w *wiring) credentials() (iarchive.Credentials, error) {
 }
 
 // newRunner builds the archiving engine for cfg.
-func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.Paths, onEvent func(app.Event)) (cli.Runner, error) {
+func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.Paths, upload bool, onEvent func(app.Event)) (cli.Runner, error) {
 	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
 	if err != nil {
 		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
 	}
 	creds, err := w.credentials()
-	if err != nil && !errors.Is(err, iarchive.ErrNoCredentials) {
+	switch {
+	case errors.Is(err, iarchive.ErrNoCredentials) && upload:
+		return nil, fmt.Errorf("%w (or use --dry-run to try without keys)", err)
+	case err != nil && !errors.Is(err, iarchive.ErrNoCredentials):
 		return nil, err
 	}
 	opts := append([]iarchive.Option{
@@ -104,14 +107,14 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 	if err != nil {
 		return nil, err
 	}
-	workDir := cfg.WorkDir
-	if workDir == "" {
-		workDir = paths.Work
-	}
-	ramDir := config.ResolveRAMDisk(cfg.RAMDisk, w.sys.GOOS, w.sys.Exists)
-	if err := ensureDirs(workDir, ramDir, paths.Data); err != nil {
+	workDir, err := w.workDir(cfg, paths)
+	if err != nil {
 		return nil, err
 	}
+	if err := ensureDirs(workDir, paths.Data); err != nil {
+		return nil, err
+	}
+	ramDir := w.ramDir(cfg)
 	yt := ytdlp.New(ytdlp.Options{
 		Binary:    ytdlpTool.Path,
 		ExtraArgs: ytdlpArgs(cfg),
@@ -146,3 +149,32 @@ var (
 	_ ports.DiskSpace  = disk.Space{}
 	_ ports.DataBudget = (*budget.File)(nil)
 )
+
+// workDir returns the absolute work directory: yt-dlp runs inside it and the
+// archiver compares paths, so a relative work_dir is resolved once here.
+func (w *wiring) workDir(cfg config.Config, paths config.Paths) (string, error) {
+	dir := cfg.WorkDir
+	if dir == "" {
+		dir = paths.Work
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("work directory %s: %w", dir, err)
+	}
+	return abs, nil
+}
+
+// ramDir returns the RAM disk directory to use, or "" when none is set up or
+// it is not safe: it must be a real directory owned by this user and not
+// accessible to others (see privateDir).
+func (w *wiring) ramDir(cfg config.Config) string {
+	dir := config.ResolveRAMDisk(cfg.RAMDisk, w.sys.GOOS, w.sys.Exists)
+	if dir == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil || privateDir(abs) != nil {
+		return ""
+	}
+	return abs
+}

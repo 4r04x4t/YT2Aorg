@@ -93,5 +93,6 @@
   "cli.setup.access_prompt": "Hozzáférési kulcs (access key): ",
   "cli.setup.secret_prompt": "Titkos kulcs (secret key, nem jelenik meg): ",
   "cli.setup.keys_saved": "A kulcsok mentve ide: {path} (csak Ön olvashatja).",
-  "cli.setup.checking": "Minden ellenőrzése:"
+  "cli.setup.checking": "Minden ellenőrzése:",
+  "cli.hint.incomplete": "az elem létezik az archive.org-on, de nincs benne videófájl (megszakadt feltöltés?); ha az Ön eleme, futtassa újra a --fill-incomplete kapcsolóval"
 }

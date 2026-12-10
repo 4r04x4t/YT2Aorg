@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -214,15 +215,16 @@ func RedactURL(raw string) string {
 }
 
 // ResolveRAMDisk turns the ramdisk setting into a directory, or "" for none.
-// "auto" means /dev/shm/yt2aorg on Linux when /dev/shm exists; other systems
-// have no RAM-backed directory by default.
+// "auto" means /dev/shm/yt2aorg-<uid> on Linux when /dev/shm exists (one
+// private directory per user); other systems have no RAM-backed directory by
+// default.
 func ResolveRAMDisk(setting, goos string, exists func(string) bool) string {
 	switch setting {
 	case "off", "":
 		return ""
 	case "auto":
 		if goos == "linux" && exists("/dev/shm") {
-			return "/dev/shm/" + appName
+			return "/dev/shm/" + appName + "-" + strconv.Itoa(os.Getuid())
 		}
 		return ""
 	}
