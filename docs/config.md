@@ -49,6 +49,14 @@ server:
   backoff_base: 30s              # first retry delay before jitter
   backoff_max: 30m               # maximum exponential retry delay
   max_attempts: 5                # terminal failure after this many runs
+telegram:
+  token_file: /srv/yt2aorg/telegram-token # default: <config>/telegram-token
+  public_url: ""                 # empty: long polling; https URL: webhook mode
+  webhook_listen: 127.0.0.1:8090 # local listener behind the HTTPS reverse proxy
+  users:
+    - id: 123456789
+      role: admin                # admin or user; at least one admin
+      language: en               # optional: en or hu
 ```
 
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
@@ -59,6 +67,11 @@ If the file contains a proxy password and other users can read it, YT2Aorg warns
 
 Relative `server.database` paths stay inside the data directory. The parent and database are
 created with owner-only permissions.
+
+For `telegram.token_file`, an environment token in `YT2AORG_TELEGRAM_TOKEN` takes precedence.
+Otherwise the file and its directory must be private (`0600` file, `0700` directory on Unix).
+Unlisted Telegram users receive no reply. With `public_url`, YT2Aorg derives a webhook secret from
+the bot token and verifies Telegram's `X-Telegram-Bot-Api-Secret-Token` header.
 
 > Command-line flags override the file. Per-site and per-channel overrides arrive with
 > `yt2aorg serve`.

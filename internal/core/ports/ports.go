@@ -111,3 +111,45 @@ type Notifier interface {
 	Progress(ctx context.Context, job *domain.Job) error
 	Complete(ctx context.Context, job *domain.Job) error
 }
+
+// TelegramDocument is one uploaded text file attached to a bot update.
+type TelegramDocument struct {
+	ID   string
+	Name string
+	Size int64
+}
+
+// TelegramUpdate is the transport-neutral subset of a Telegram message or
+// callback query used by the bot use case.
+type TelegramUpdate struct {
+	UserID            int64
+	ChatID            int64
+	LanguageCode      string
+	MessageID         int
+	Text              string
+	Document          *TelegramDocument
+	CallbackID        string
+	CallbackData      string
+	CallbackMessageID int64
+}
+
+// TelegramButton is one inline keyboard action.
+type TelegramButton struct {
+	Text         string
+	CallbackData string
+}
+
+// TelegramMessage is the text and inline keyboard sent or edited in a chat.
+type TelegramMessage struct {
+	Text    string
+	Buttons [][]TelegramButton
+}
+
+// TelegramClient is the small transport boundary used by the bot use case.
+// The production adapter implements it with github.com/go-telegram/bot.
+type TelegramClient interface {
+	Send(ctx context.Context, chatID int64, message TelegramMessage) (messageID int64, err error)
+	Edit(ctx context.Context, chatID, messageID int64, message TelegramMessage) error
+	Answer(ctx context.Context, callbackID string) error
+	Download(ctx context.Context, fileID string) ([]byte, error)
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -88,6 +89,17 @@ server:
   backoff_base: 15s
   backoff_max: 10m
   max_attempts: 7
+telegram:
+  token_file: /srv/yt2aorg/telegram.token
+  public_url: https://bot.example.test/telegram
+  webhook_listen: 127.0.0.1:9090
+  users:
+    - id: 101
+      role: admin
+      language: en
+    - id: 202
+      role: user
+      language: hu
 `, 0o600)
 	cfg, warn, err := Load(path)
 	if err != nil {
@@ -115,7 +127,16 @@ server:
 		BackoffMax:  Duration(10 * time.Minute),
 		MaxAttempts: 7,
 	}
-	if cfg != want {
+	want.Telegram = Telegram{ //nolint:gosec // invented documentation-only path and IDs
+		TokenFile:     "/srv/yt2aorg/telegram.token",
+		PublicURL:     "https://bot.example.test/telegram",
+		WebhookListen: "127.0.0.1:9090",
+		Users: []TelegramUser{
+			{ID: 101, Role: "admin", Language: "en"},
+			{ID: 202, Role: "user", Language: "hu"},
+		},
+	}
+	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
@@ -125,7 +146,7 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg != Default() {
+	if !reflect.DeepEqual(cfg, Default()) {
 		t.Errorf("cfg = %+v, want defaults", cfg)
 	}
 	if cfg.Reserve != 1_000_000_000 || cfg.Streams != "mux" || cfg.DataCap.Period != PeriodMonth {
@@ -134,7 +155,7 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 }
 
 func TestLoadRejectsBadFiles(t *testing.T) {
-	tests := map[string]string{
+	tests := map[string]string{ //nolint:gosec // invented documentation URLs and account IDs
 		"unknown key":    "colection: typo\n",
 		"bad size":       "reserve: lots\n",
 		"bad period":     "data_cap:\n  limit: 1GB\n  period: fortnight\n",
@@ -241,6 +262,11 @@ func TestServerDefaults(t *testing.T) {
 		server.MaxAttempts != 5 {
 		t.Fatalf("server defaults = %+v", server)
 	}
+	telegram := Default().Telegram
+	if telegram.WebhookListen != "127.0.0.1:8090" || telegram.TokenFile != "" ||
+		telegram.PublicURL != "" || len(telegram.Users) != 0 {
+		t.Fatalf("telegram defaults = %+v", telegram)
+	}
 }
 
 func TestLoadRejectsInvalidServerConfig(t *testing.T) {
@@ -253,6 +279,28 @@ func TestLoadRejectsInvalidServerConfig(t *testing.T) {
 		"zero attempts":     "server:\n  max_attempts: 0\n",
 		"too many attempts": "server:\n  max_attempts: 101\n",
 		"bad duration":      "server:\n  lease: later\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Load(writeConfig(t, content, 0o600))
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidTelegramConfig(t *testing.T) {
+	tests := map[string]string{ //nolint:gosec // invented documentation URLs and account IDs
+		"no admin":        "telegram:\n  users:\n    - id: 1\n      role: user\n",
+		"zero ID":         "telegram:\n  users:\n    - id: 0\n      role: admin\n",
+		"bad role":        "telegram:\n  users:\n    - id: 1\n      role: owner\n",
+		"duplicate ID":    "telegram:\n  users:\n    - id: 1\n      role: admin\n    - id: 1\n      role: user\n",
+		"bad language":    "telegram:\n  users:\n    - id: 1\n      role: admin\n      language: de\n",
+		"http webhook":    "telegram:\n  public_url: http://bot.example.test/hook\n  users:\n    - id: 1\n      role: admin\n",
+		"credential URL":  "telegram:\n  public_url: https://token@bot.example.test/hook\n  users:\n    - id: 1\n      role: admin\n",
+		"bad listen":      "telegram:\n  webhook_listen: invalid\n  users:\n    - id: 1\n      role: admin\n",
+		"public no users": "telegram:\n  public_url: https://bot.example.test/hook\n",
 	}
 	for name, content := range tests {
 		t.Run(name, func(t *testing.T) {

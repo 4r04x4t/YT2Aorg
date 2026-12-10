@@ -13,6 +13,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/terminal"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/ytdlp"
@@ -35,6 +36,9 @@ type System struct {
 	ToolOptions []tools.Option
 	// ArchiveOptions are passed to the Internet Archive client.
 	ArchiveOptions []iarchive.Option
+	// TelegramOptions are passed to the Telegram transport (tests use an
+	// isolated Bot API server).
+	TelegramOptions []telegram.Option
 }
 
 // OS returns the real operating system.
@@ -90,9 +94,9 @@ func (w *wiring) credentials() (iarchive.Credentials, error) {
 
 // newRunner builds the archiving engine for cfg.
 func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.Paths, upload bool, onEvent func(app.Event)) (cli.Runner, error) {
-	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
+	yt, err := w.newYtDlp(ctx, cfg, paths)
 	if err != nil {
-		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
+		return nil, err
 	}
 	creds, err := w.credentials()
 	switch {
@@ -118,14 +122,6 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 		return nil, err
 	}
 	ramDir := w.ramDir(cfg)
-	yt := ytdlp.New(ytdlp.Options{
-		Binary:    ytdlpTool.Path,
-		ExtraArgs: ytdlpArgs(cfg),
-		Env:       toolEnv(w.tools(paths).BinDir()),
-		// The private yt-dlp config that carries a proxy password lives in
-		// the owner-only work directory.
-		TempDir: workDir,
-	})
 	a := &app.Archiver{
 		Resolver:     yt,
 		Downloader:   yt,
@@ -146,6 +142,25 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 			int64(min(uint64(cfg.DataCap.Limit), 1<<62)), budget.Period(cfg.DataCap.Period))
 	}
 	return a, nil
+}
+
+func (w *wiring) newYtDlp(ctx context.Context, cfg config.Config, paths config.Paths) (*ytdlp.Runner, error) {
+	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
+	}
+	workDir, err := w.workDir(cfg, paths)
+	if err != nil {
+		return nil, err
+	}
+	return ytdlp.New(ytdlp.Options{
+		Binary:    ytdlpTool.Path,
+		ExtraArgs: ytdlpArgs(cfg),
+		Env:       toolEnv(w.tools(paths).BinDir()),
+		// The private yt-dlp config that carries a proxy password lives in
+		// the owner-only work directory.
+		TempDir: workDir,
+	}), nil
 }
 
 // compile-time checks

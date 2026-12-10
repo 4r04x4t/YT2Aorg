@@ -24,6 +24,7 @@ internal/
     sqlstore/           ports.JobStore: durable SQLite queue, leases and migrations
     iarchive/           ports.Archive: archive.org metadata, search and IA-S3 upload
     ytdlp/              ports.Resolver and ports.Downloader: runs yt-dlp
+    telegram/           ports.TelegramClient: long polling, webhook and file transport
     tools/              finds yt-dlp, Deno and ffmpeg; installs yt-dlp and Deno (setup, check)
     disk/               ports.DiskSpace: free space per directory
     budget/             ports.DataBudget: data cap counted in a JSON file
@@ -92,6 +93,10 @@ lease and writes every pipeline transition. Failed jobs receive exponential back
 retry time. A bot check pauses that site, increases the yt-dlp request delay on the next attempt,
 then asks `ports.BotCheckRecovery` for a healthier session or proxy. The interface has no-op
 behaviour until the access-management milestone adds concrete sessions and proxies.
+
+`app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
+behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:
+token loading, Bot API conversion, document download, long polling and secret-verified webhooks.
 
 ## Deployment tracks
 
