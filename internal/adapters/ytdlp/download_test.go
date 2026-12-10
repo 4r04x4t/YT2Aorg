@@ -19,9 +19,12 @@ import (
 func TestLiveRecorderArgumentsKeepStreamCopy(t *testing.T) {
 	request := ports.LiveRecordRequest{
 		JobID: "job", ID: "video", Dir: t.TempDir(),
-		ResumeSequence: 3, SegmentDuration: 30 * time.Minute,
+		ResumeSequence: 3, SegmentDuration: 30 * time.Minute, Chat: domain.ChatMessages,
 	}
 	ytArgs := liveYtDlpArgs(request)
+	if !slices.Contains(ytArgs, "live_chat") || !slices.Contains(ytArgs, "--write-subs") {
+		t.Errorf("yt-dlp chat args missing: %q", ytArgs)
+	}
 	for _, want := range []string{"--wait-for-video", "--live-from-start", "-o", "-"} {
 		if !slices.Contains(ytArgs, want) {
 			t.Errorf("yt-dlp args %q lack %q", ytArgs, want)

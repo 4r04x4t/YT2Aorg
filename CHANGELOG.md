@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live jobs record from the available beginning, stream-copy into 45-minute fragments, append each
   closed fragment to one Internet Archive item, delete it after a durable upload checkpoint, and
   resume failed segments without re-uploading completed ones.
+- Live chat can be captured as public yt-dlp `live_chat.json` data and rendered into an escaped,
+  self-contained offline HTML replay plus a bounded avatar zip; the raw chat and generated files
+  are appended to the same item.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.

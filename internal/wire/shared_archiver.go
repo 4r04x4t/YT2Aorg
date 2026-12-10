@@ -3,11 +3,14 @@ package wire
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/avatar"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -16,6 +19,8 @@ type sharedArchiver struct {
 	cfg      config.Config
 	paths    config.Paths
 	segments ports.LiveSegmentStore
+	chatOnce sync.Once
+	chat     *livechat.Processor
 
 	mu   sync.Mutex
 	real *app.Archiver
@@ -63,8 +68,19 @@ func (s *sharedArchiver) runner(
 		Job: job, Recorder: recorder, Resolver: archiver.Resolver,
 		Archive: archiver.Store, Segments: s.segments, Items: archiver.Items,
 		WorkDir: archiver.WorkDir, Fetch: job.Options.Fetch, Chat: job.Options.Chat,
-		OnEvent: onEvent,
+		OnEvent:       onEvent,
+		ChatProcessor: s.chatProcessor(),
+		OnWarning: func(err error) {
+			_, _ = fmt.Fprintln(os.Stderr, "yt2aorg live chat:", err)
+		},
 	}, nil
+}
+
+func (s *sharedArchiver) chatProcessor() *livechat.Processor {
+	s.chatOnce.Do(func() {
+		s.chat = &livechat.Processor{AvatarFetcher: avatar.New(0)}
+	})
+	return s.chat
 }
 
 func (s *sharedArchiver) Entries(

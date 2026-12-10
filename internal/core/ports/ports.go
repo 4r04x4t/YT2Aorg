@@ -167,6 +167,7 @@ type LiveRecordResult struct {
 	LiveFromStart   bool
 	FirstCapturedAt time.Time
 	Ended           bool
+	Files           []domain.File
 }
 
 // LiveRecorder records a stream and calls onSegment for each closed fragment.
@@ -178,6 +179,12 @@ type LiveRecorder interface {
 		request LiveRecordRequest,
 		onSegment func(context.Context, domain.LiveSegment) error,
 	) (LiveRecordResult, error)
+}
+
+// ChatAvatarFetcher downloads one avatar URL already present in public chat
+// data. It must not crawl profiles or follow to an unrelated host.
+type ChatAvatarFetcher interface {
+	Fetch(ctx context.Context, url string) (data []byte, contentType string, err error)
 }
 
 // BotCheckRecovery may replace a job's access options after a bot check, for

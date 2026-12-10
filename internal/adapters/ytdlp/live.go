@@ -49,10 +49,15 @@ func (r *Runner) Record(
 	if err := r.waitLiveProcesses(ctx, processes, request, onSegment); err != nil {
 		return ports.LiveRecordResult{}, err
 	}
+	files, err := collectLiveFiles(request)
+	if err != nil {
+		return ports.LiveRecordResult{}, err
+	}
 	return ports.LiveRecordResult{
 		LiveFromStart:   request.ResumeSequence == 1,
 		FirstCapturedAt: time.Now().UTC(),
 		Ended:           true,
+		Files:           files,
 	}, nil
 }
 
@@ -217,8 +222,8 @@ func validateLiveRequest(request ports.LiveRecordRequest) error {
 	}
 }
 
-func liveYtDlpArgs(_ ports.LiveRecordRequest) []string {
-	return append(commonArgs(),
+func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
+	args := append(commonArgs(),
 		"--wait-for-video", "--live-from-start",
 		"--no-playlist", "--no-overwrites",
 		"-f", "bv*+ba/b", "--merge-output-format", "mkv",
@@ -226,6 +231,12 @@ func liveYtDlpArgs(_ ports.LiveRecordRequest) []string {
 		"--no-part",
 		"--retries", "20", "--fragment-retries", "20",
 	)
+	if request.Chat != "" && request.Chat != domain.ChatOff {
+		args = append(args,
+			"--write-subs", "--sub-langs", "live_chat",
+			"-o", "subtitle:"+filepath.Join(request.Dir, request.ID+".%(ext)s"))
+	}
+	return args
 }
 
 func liveFFmpegArgs(request ports.LiveRecordRequest) []string {
@@ -278,6 +289,22 @@ func closedLiveSegments(dir, id string) ([]closedLiveFile, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].sequence < files[j].sequence })
 	return files, nil
+}
+
+func collectLiveFiles(request ports.LiveRecordRequest) ([]domain.File, error) {
+	name := request.ID + ".live_chat.json"
+	path := filepath.Join(request.Dir, name)
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stat live chat: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("live chat %s is not a regular file", path)
+	}
+	return []domain.File{{Name: name, Path: path, Size: info.Size()}}, nil
 }
 
 var _ ports.LiveRecorder = (*Runner)(nil)

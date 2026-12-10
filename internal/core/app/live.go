@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -29,6 +30,8 @@ type LiveArchiver struct {
 	WorkDir         string
 	Fetch           domain.FetchOptions
 	Chat            domain.ChatMode
+	ChatProcessor   *livechat.Processor
+	OnWarning       func(error)
 	SegmentDuration time.Duration
 	OnEvent         func(Event)
 }
@@ -88,6 +91,9 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	})
 	if err != nil {
 		return Report{Results: []Result{result.fail(fmt.Errorf("record live stream: %w", err))}}, nil
+	}
+	if err := a.processLiveFiles(ctx, result, recorded.Files); err != nil {
+		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	a.Job.LiveFromStart = recorded.LiveFromStart
 	a.Job.FirstCapturedAt = recorded.FirstCapturedAt
@@ -170,6 +176,65 @@ func (a *LiveArchiver) uploadSegment(
 	return a.finishSegment(ctx, segment, path)
 }
 
+func (a *LiveArchiver) processLiveFiles(
+	ctx context.Context,
+	result Result,
+	rawFiles []domain.File,
+) error {
+	if (a.Chat == "" || a.Chat == domain.ChatOff) || len(rawFiles) == 0 {
+		return nil
+	}
+	if a.ChatProcessor == nil {
+		return errors.New("live chat processor is nil")
+	}
+	files := append([]domain.File(nil), rawFiles...)
+	for _, raw := range rawFiles {
+		processed, err := a.ChatProcessor.Process(ctx, raw, result.Identifier, a.Chat)
+		if err != nil {
+			return fmt.Errorf("process live chat: %w", err)
+		}
+		for _, warning := range processed.Warnings {
+			if a.OnWarning != nil {
+				a.OnWarning(warning)
+			}
+		}
+		files = append(files, processed.Files...)
+	}
+	return a.appendLiveFiles(ctx, result.Identifier, files)
+}
+
+func (a *LiveArchiver) appendLiveFiles(
+	ctx context.Context,
+	identifier string,
+	files []domain.File,
+) error {
+	var missing []domain.File
+	for _, file := range files {
+		item := domain.Item{
+			Identifier: identifier,
+			Files:      []domain.File{file},
+		}
+		if err := a.Archive.Verify(ctx, item); err != nil {
+			missing = append(missing, file)
+		}
+	}
+	if len(missing) > 0 {
+		item := domain.Item{Identifier: identifier, Files: missing}
+		if err := a.Archive.Append(ctx, item); err != nil {
+			return err
+		}
+		if err := a.Archive.Verify(ctx, item); err != nil {
+			return err
+		}
+	}
+	for _, file := range files {
+		if err := removeLiveSegment(file.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *LiveArchiver) finishSegment(
 	ctx context.Context,
 	segment domain.LiveSegment,
@@ -218,6 +283,8 @@ func (a *LiveArchiver) validate() error {
 		return errors.New("live item factory is nil")
 	case a.WorkDir == "":
 		return errors.New("live work directory is empty")
+	case a.Chat != "" && a.Chat != domain.ChatOff && a.ChatProcessor == nil:
+		return errors.New("live chat processor is nil")
 	default:
 		return nil
 	}

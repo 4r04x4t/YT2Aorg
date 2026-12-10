@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -19,6 +21,7 @@ type fakeLiveRecorder struct {
 	batches   [][]int
 	requests  []ports.LiveRecordRequest
 	liveStart bool
+	chatFile  bool
 }
 
 func (r *fakeLiveRecorder) Record(
@@ -57,10 +60,21 @@ func (r *fakeLiveRecorder) Record(
 			return ports.LiveRecordResult{}, ctx.Err()
 		}
 	}
-	return ports.LiveRecordResult{
+	result := ports.LiveRecordResult{
 		LiveFromStart:   r.liveStart,
 		FirstCapturedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-	}, nil
+		Ended:           true,
+	}
+	if r.chatFile {
+		name := request.ID + ".live_chat.json"
+		path := filepath.Join(request.Dir, name)
+		data := []byte(`{"replayChatItemAction":{"actions":[]}}`)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return ports.LiveRecordResult{}, err
+		}
+		result.Files = []domain.File{{Name: name, Path: path, Size: int64(len(data))}}
+	}
+	return result, nil
 }
 
 type liveArchive struct {
@@ -297,6 +311,50 @@ func TestLiveArchiverDoesNotModifyExistingUnknownItem(t *testing.T) {
 	}
 	if report.Count(StatusSkipped) != 1 || len(recorder.requests) != 0 {
 		t.Fatalf("report=%+v requests=%d", report, len(recorder.requests))
+	}
+}
+
+func TestLiveArchiverAppendsRenderedChatToSameItem(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job, err := store.Enqueue(t.Context(), domain.Job{
+		ID: "live-job", Kind: domain.JobLive,
+		URL:     "https://example.test/live",
+		Options: domain.JobOptions{Collection: "preservation", Chat: domain.ChatMessages},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := domain.Info{ID: "live", Extractor: "generic", WebpageURL: job.URL, LiveStatus: "is_live"}
+	archive := &liveArchive{files: make(map[string]bool)}
+	recorder := &fakeLiveRecorder{batches: [][]int{{1}}, chatFile: true}
+	runner := LiveArchiver{
+		Job: job, Recorder: recorder,
+		Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: info}},
+		Archive:  archive, Segments: store, Items: fakeItems{},
+		WorkDir: t.TempDir(), Chat: domain.ChatMessages,
+		ChatProcessor: &livechat.Processor{},
+	}
+	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, jobOptions(job.Options))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusDone)
+	archive.mu.Lock()
+	appends := archive.appends
+	archive.mu.Unlock()
+	foundHTML := false
+	for _, append := range appends {
+		for _, file := range append.Files {
+			if strings.HasSuffix(file.Name, ".live_chat.html") {
+				foundHTML = true
+			}
+		}
+	}
+	if !foundHTML {
+		t.Fatalf("chat side files not appended: %+v", appends)
 	}
 }
 
