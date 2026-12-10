@@ -44,7 +44,9 @@ telegram:
 ```
 
 YT2Aorg derives a `secret_token` from the bot token, registers it with Telegram and verifies the
-matching request header. Terminate TLS in a reverse proxy in front of the loopback listener.
+matching request header in constant time. Webhook bodies are bounded and decoded before they reach
+the Telegram library; malformed, oversized or unauthenticated requests never reach update
+handlers. Terminate TLS in a reverse proxy in front of the loopback listener.
 
 Each allowlisted user has bounded pending previews and active jobs. Link expansion, resolver
 concurrency and preview time are capped independently; expired previews stop consuming capacity.

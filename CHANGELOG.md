@@ -89,9 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   administrator-only by default, and can be enabled for normal users explicitly.
 - Telegram templates retain intended line breaks while interpolated values replace control
   characters with safe spacing instead of joining adjacent words.
+- Telegram webhooks now use constant-time secret checks, reject unsupported methods, oversized or
+  malformed bodies, and route library failures through payload-free structured logging.
 
-<!-- Development handoff: T9 changed internal/core/app/telegram.go and telegram_test.go plus
-CHANGELOG.md. Next pending M1 review fix: T10 webhook constant-time secret, body cap and safe error
-handling. -->
+<!-- Development handoff: T10 changed internal/adapters/telegram/transport.go and telegram_test.go,
+docs/user/telegram-bot.md and CHANGELOG.md. Next pending M1 review fix: T11 child-process
+environment allowlist / bot-token removal. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

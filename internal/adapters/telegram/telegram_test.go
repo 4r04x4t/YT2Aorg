@@ -432,6 +432,51 @@ func TestTransportLongPollingAndWebhook(t *testing.T) {
 	})
 }
 
+func TestTransportWebhookHandlerGuardsRequests(t *testing.T) {
+	t.Parallel()
+
+	transport := newTransport(newFakeBackend(), fakeToken)
+	secret := WebhookSecret(fakeToken)
+	innerCalls := 0
+	handler := transport.webhookHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		innerCalls++
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	tests := []struct {
+		name   string
+		method string
+		secret string
+		body   string
+		want   int
+		inner  int
+	}{
+		{"method", http.MethodGet, secret, `{"update_id":1}`, http.StatusMethodNotAllowed, 0},
+		{"missing secret", http.MethodPost, "", `{"update_id":1}`, http.StatusUnauthorized, 0},
+		{"wrong secret", http.MethodPost, "wrong", `{"update_id":1}`, http.StatusUnauthorized, 0},
+		{"malformed", http.MethodPost, secret, `{"update_id":`, http.StatusBadRequest, 0},
+		{"oversized", http.MethodPost, secret, strings.Repeat("x", maxWebhookBody+1), http.StatusRequestEntityTooLarge, 0},
+		{"valid", http.MethodPost, secret, `{"update_id":1}`, http.StatusOK, 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			before := innerCalls
+			request := httptest.NewRequest(test.method, "https://example.test/telegram", strings.NewReader(test.body))
+			if test.secret != "" {
+				request.Header.Set("X-Telegram-Bot-Api-Secret-Token", test.secret)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != test.want {
+				t.Fatalf("status = %d, want %d", recorder.Code, test.want)
+			}
+			if innerCalls-before != test.inner {
+				t.Fatalf("inner calls = %d, want %d", innerCalls-before, test.inner)
+			}
+		})
+	}
+}
+
 func TestTransportHandlesStartupFailuresAndUpdates(t *testing.T) {
 	t.Parallel()
 

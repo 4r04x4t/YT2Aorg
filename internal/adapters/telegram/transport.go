@@ -1,9 +1,13 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,6 +38,8 @@ type newOptions struct {
 	serverURL string
 	logger    *slog.Logger
 }
+
+const maxWebhookBody = 1 << 20
 
 // Option configures the Telegram Bot API transport.
 type Option func(*newOptions)
@@ -79,6 +85,12 @@ func New(token string, options ...Option) (*Transport, error) {
 	botOptions := []tgbot.Option{
 		tgbot.WithWebhookSecretToken(WebhookSecret(token)),
 		tgbot.WithDefaultHandler(transport.handleUpdate),
+		tgbot.WithErrorsHandler(func(err error) {
+			transport.ensureLogger().Error(
+				"telegram worker failed",
+				"error_type", fmt.Sprintf("%T", err),
+			)
+		}),
 	}
 	if settings.serverURL != "" {
 		botOptions = append(botOptions, tgbot.WithServerURL(settings.serverURL))
@@ -180,12 +192,51 @@ func (t *Transport) prepareWebhook(
 		return nil, nil, fmt.Errorf("listen for Telegram webhook: %w", err)
 	}
 	server := &http.Server{
-		Handler:           t.backend.WebhookHandler(),
+		Handler:           t.webhookHandler(t.backend.WebhookHandler()),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}
 	return server, listener, nil
+}
+
+func (t *Transport) webhookHandler(next http.Handler) http.Handler {
+	secret := []byte(WebhookSecret(t.token))
+	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		provided := []byte(request.Header.Get("X-Telegram-Bot-Api-Secret-Token"))
+		if subtle.ConstantTimeCompare(provided, secret) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if request.ContentLength > maxWebhookBody {
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		body := http.MaxBytesReader(w, request.Body, maxWebhookBody)
+		data, err := io.ReadAll(body)
+		_ = body.Close()
+		var maxBytes *http.MaxBytesError
+		switch {
+		case errors.As(err, &maxBytes):
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			return
+		case err != nil:
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		var update models.Update
+		if err := json.Unmarshal(data, &update); err != nil || update.ID <= 0 {
+			http.Error(w, "invalid update", http.StatusBadRequest)
+			return
+		}
+		request.Body = io.NopCloser(bytes.NewReader(data))
+		request.ContentLength = int64(len(data))
+		next.ServeHTTP(w, request)
+	})
 }
 
 func (t *Transport) waitWebhook(ctx context.Context, server *http.Server, listener net.Listener) error {
