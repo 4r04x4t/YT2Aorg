@@ -1,0 +1,52 @@
+# GoReleaser v2 configuration. Try it locally with `make snapshot`.
+version: 2
+
+project_name: yt2aorg
+
+builds:
+  - id: yt2aorg
+    main: ./cmd/yt2aorg
+    binary: yt2aorg
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/4r04x4t/YT2Aorg/internal/buildinfo.version={{ .Version }}
+      - -X github.com/4r04x4t/YT2Aorg/internal/buildinfo.commit={{ .ShortCommit }}
+      - -X github.com/4r04x4t/YT2Aorg/internal/buildinfo.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+
+# Release notes come from CHANGELOG.md (Keep a Changelog), passed with
+# --release-notes by the release workflow, not from the commit list.
+changelog:
+  disable: true
+
+release:
+  prerelease: auto

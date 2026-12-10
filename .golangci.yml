@@ -1,0 +1,58 @@
+# golangci-lint v2 configuration. Run with `make lint`.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - gocyclo
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - revive
+    - staticcheck
+    - unparam
+    - unused
+  settings:
+    gocyclo:
+      min-complexity: 15
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: error-return
+        - name: error-naming
+        - name: context-as-argument
+        - name: var-naming
+        - name: unused-parameter
+    depguard:
+      rules:
+        # Hexagonal architecture: the core holds the domain and use cases and
+        # may import only the standard library and itself. Adapters, the CLI
+        # and third-party packages depend on the core, never the reverse.
+        core:
+          list-mode: strict
+          files:
+            - "**/internal/core/**"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/4r04x4t/YT2Aorg/internal/core
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/4r04x4t/YT2Aorg
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
