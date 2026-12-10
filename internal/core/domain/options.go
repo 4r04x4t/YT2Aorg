@@ -14,14 +14,14 @@ const (
 // FetchOptions controls how videos are resolved and downloaded.
 type FetchOptions struct {
 	// CookiesFile is a Netscape cookies.txt for a logged-in session, or "".
-	CookiesFile string
+	CookiesFile string `json:"cookies_file,omitempty"`
 	// Proxy is an http://, https:// or socks5:// proxy URL, or "".
-	Proxy string
+	Proxy string `json:"proxy,omitempty"`
 	// Streams selects muxing or separate streams; "" means StreamsMux.
-	Streams StreamMode
+	Streams StreamMode `json:"streams,omitempty"`
 	// MaxFilesize, when positive, makes the downloader refuse media larger
 	// than this many bytes (used when the size is not known in advance).
-	MaxFilesize int64
+	MaxFilesize int64 `json:"max_filesize,omitempty"`
 }
 
 // Mode returns the effective stream mode.

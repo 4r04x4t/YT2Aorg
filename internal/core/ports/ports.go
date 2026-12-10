@@ -5,6 +5,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -66,4 +67,33 @@ type DataBudget interface {
 	Remaining(ctx context.Context) (bytes int64, limited bool, err error)
 	// Record adds bytes transferred to the current period.
 	Record(ctx context.Context, bytes int64) error
+}
+
+// JobStore persists the durable queue. Implementations must make enqueue and
+// lease atomic across concurrent callers and recover jobs with expired leases.
+type JobStore interface {
+	// Enqueue persists a job once, returning an existing unfinished job for
+	// the same URL instead of creating a duplicate.
+	Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
+	// Lease claims the next runnable job. ok is false when no job is ready.
+	Lease(ctx context.Context, owner string, ttl time.Duration) (job domain.Job, ok bool, err error)
+	// Heartbeat renews an owned lease.
+	Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error
+	// Update persists progress fields while retaining the supplied lease.
+	Update(ctx context.Context, job domain.Job) error
+	// Complete finishes an owned job in a terminal state.
+	Complete(ctx context.Context, job domain.Job) error
+	// Fail releases an owned job for retry at retryAt, or marks it failed
+	// when retryAt is zero.
+	Fail(ctx context.Context, job domain.Job, retryAt time.Time) error
+	// Retry makes a terminal or blocked job runnable at notBefore.
+	Retry(ctx context.Context, id string, notBefore time.Time) error
+	// Cancel marks a job cancelled and invalidates its lease.
+	Cancel(ctx context.Context, id string) error
+	// Get returns one job by ID.
+	Get(ctx context.Context, id string) (domain.Job, error)
+	// List returns a bounded, newest-first page matching filter.
+	List(ctx context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error)
+	// Stats returns totals grouped by state.
+	Stats(ctx context.Context) (domain.JobStats, error)
 }
