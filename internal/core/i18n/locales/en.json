@@ -156,6 +156,8 @@
   "bot.check_unavailable": "Readiness checks are not configured.",
   "bot.admin_only": "This command is available to administrators only.",
   "bot.users": "Allowed users:\n{users}",
+  "bot.role.admin": "administrator",
+  "bot.role.user": "user",
   "bot.progress.leased": "Queued for processing: {name}",
   "bot.progress.downloading": "Downloading: {name}",
   "bot.progress.uploading": "Uploading: {name}",

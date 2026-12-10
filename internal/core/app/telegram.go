@@ -213,10 +213,10 @@ func (b *TelegramBot) Handle(ctx context.Context, update ports.TelegramUpdate) e
 	var err error
 	if update.CallbackData != "" {
 		err = b.handleCallback(ctx, user, update, lang)
-	} else if token := b.awaitingToken(user.ID, update.ChatID); token != "" {
-		err = b.handleCollectionReply(ctx, user, update, token, lang)
 	} else if strings.HasPrefix(strings.TrimSpace(update.Text), "/") {
 		err = b.handleCommand(ctx, user, update, lang)
+	} else if token := b.awaitingToken(user.ID, update.ChatID); token != "" {
+		err = b.handleCollectionReply(ctx, user, update, token, lang)
 	} else if update.Document != nil {
 		err = b.handleDocument(ctx, user, update, lang)
 	} else {
@@ -266,7 +266,7 @@ func (b *TelegramBot) handleLinks(
 				key = "bot.link_unsafe"
 			}
 			if sendErr := b.sendText(ctx, update.ChatID,
-				b.t(lang, key, map[string]string{"url": botText(raw)})); sendErr != nil {
+				b.t(lang, key, map[string]string{"url": botURL(raw)})); sendErr != nil {
 				return sendErr
 			}
 			continue
@@ -404,10 +404,16 @@ func (b *TelegramBot) handleCommand(
 	case "/cancel":
 		return b.commandCancel(ctx, user, update, lang, parts)
 	case "/stats":
+		if user.Role != TelegramRoleAdmin {
+			return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
+		}
 		return b.commandStats(ctx, update.ChatID, lang)
 	case "/lang":
 		return b.commandLanguage(ctx, user, update.ChatID, lang, parts)
 	case "/check":
+		if user.Role != TelegramRoleAdmin {
+			return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
+		}
 		return b.commandCheck(ctx, update.ChatID, lang)
 	case "/users":
 		return b.commandUsers(ctx, user, update.ChatID, lang)
@@ -583,7 +589,8 @@ func (b *TelegramBot) commandUsers(ctx context.Context, user TelegramUser, chatI
 	}
 	lines := make([]string, 0, len(b.users))
 	for _, configured := range b.users {
-		lines = append(lines, fmt.Sprintf("%d: %s", configured.ID, configured.Role))
+		lines = append(lines, fmt.Sprintf("%d: %s",
+			configured.ID, b.t(lang, "bot.role."+configured.Role)))
 	}
 	return b.sendText(ctx, chatID, b.t(lang, "bot.users", map[string]string{"users": strings.Join(lines, "\n")}))
 }
@@ -850,10 +857,10 @@ func (b *TelegramBot) sendOrEdit(ctx context.Context, job *domain.Job, message p
 func (b *TelegramBot) completionText(lang string, job domain.Job) string {
 	switch job.State {
 	case domain.JobDone:
-		return b.t(lang, "bot.done", map[string]string{"url": botText(job.ItemURL)})
+		return b.t(lang, "bot.done", map[string]string{"url": botURL(job.ItemURL)})
 	case domain.JobSkipped:
 		if job.ItemURL != "" {
-			return b.t(lang, "bot.skipped_link", map[string]string{"url": botText(job.ItemURL)})
+			return b.t(lang, "bot.skipped_link", map[string]string{"url": botURL(job.ItemURL)})
 		}
 		return b.t(lang, "bot.skipped")
 	case domain.JobCancelled:
@@ -884,7 +891,7 @@ func (b *TelegramBot) previewMessage(lang string, preview *telegramPreview) port
 	return ports.TelegramMessage{
 		Text: b.t(lang, "bot.preview", map[string]string{
 			"title":       botText(preview.Title),
-			"site":        botText(preview.Site),
+			"site":        botURL(preview.Site),
 			"duration":    preview.Duration.Round(time.Second).String(),
 			"size":        humanBytes(preview.Size),
 			"collection":  botText(preview.Options.Collection),
@@ -1123,8 +1130,8 @@ func (b *TelegramBot) formatTelegramJob(lang string, job domain.Job) string {
 	return b.t(lang, "bot.job_line", map[string]string{
 		"state":    botText(string(job.State)),
 		"id":       botText(job.ID),
-		"url":      botText(job.URL),
-		"item_url": botText(job.ItemURL),
+		"url":      botURL(job.URL),
+		"item_url": botURL(job.ItemURL),
 		"error":    botText(job.ErrorKind),
 	})
 }
@@ -1138,18 +1145,53 @@ func countTelegramJobs(stats domain.JobStats, states ...domain.JobState) string 
 }
 
 func botText(value string) string {
-	value = strings.Map(func(r rune) rune {
+	value = sanitizeBotText(value)
+	value = strings.Join(strings.Fields(value), " ")
+	value = strings.NewReplacer(
+		"@", "＠",
+		"/", "／",
+		".", "．",
+	).Replace(value)
+	return boundBotText(value)
+}
+
+func botURL(value string) string {
+	return boundBotText(sanitizeBotText(value))
+}
+
+func sanitizeBotText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if isBidiOrZeroWidth(r) {
+			return -1
+		}
 		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) {
 			return ' '
 		}
 		return r
 	}, value)
-	value = strings.Join(strings.Fields(value), " ")
+}
+
+func boundBotText(value string) string {
 	runes := []rune(value)
 	if len(runes) > maxTelegramTextRunes {
 		return string(runes[:maxTelegramTextRunes])
 	}
 	return value
+}
+
+func isBidiOrZeroWidth(r rune) bool {
+	switch {
+	case r >= 0x200b && r <= 0x200f:
+		return true
+	case r >= 0x202a && r <= 0x202e:
+		return true
+	case r >= 0x2060 && r <= 0x206f:
+		return true
+	case r == 0x061c || r == 0xfeff:
+		return true
+	default:
+		return false
+	}
 }
 
 func telegramBoundedMessage(message ports.TelegramMessage) ports.TelegramMessage {

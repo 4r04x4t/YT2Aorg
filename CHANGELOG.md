@@ -93,9 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed bodies, and route library failures through payload-free structured logging.
 - yt-dlp, Deno and ffmpeg now receive an allowlisted child environment; Telegram and Internet
   Archive credentials are no longer inherited from the server process.
+- Telegram diagnostics are administrator-only, collection prompts no longer swallow commands or
+  live forever, roles are localized, terminal jobs reject retry, and external text cannot inject
+  bidi controls, zero-width characters, mentions, URLs or commands.
 
-<!-- Development handoff: T11 added internal/childenv, updated ytdlp/tools process launching and
-focused tests/docs. Next pending M1 review fix: T12 smaller bot localization, visibility,
-awaiting-state and retry-policy gaps. -->
+<!-- Development handoff: T12 changed internal/core/app/telegram.go and tests, wire/server.go,
+locales and CHANGELOG.md. Next pending M1 review fix: F4 split the oversized bot use case into a
+focused package/files and raise its coverage to at least 95%. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

@@ -314,9 +314,9 @@ func (w *wiring) telegramCheck(ctx context.Context, paths config.Paths) (string,
 	}
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
-		status := "ERROR"
+		status := "!"
 		if item.OK {
-			status = "OK"
+			status = "✓"
 		}
 		lines = append(lines, fmt.Sprintf("%s %s: %s", status, item.Name, item.Detail))
 	}

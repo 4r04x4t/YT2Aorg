@@ -156,6 +156,8 @@
   "bot.check_unavailable": "Az állapotellenőrzés nincs beállítva.",
   "bot.admin_only": "Ez a parancs csak rendszergazdáknak érhető el.",
   "bot.users": "Engedélyezett felhasználók:\n{users}",
+  "bot.role.admin": "rendszergazda",
+  "bot.role.user": "felhasználó",
   "bot.progress.leased": "Feldolgozásra vár: {name}",
   "bot.progress.downloading": "Letöltés: {name}",
   "bot.progress.uploading": "Feltöltés: {name}",

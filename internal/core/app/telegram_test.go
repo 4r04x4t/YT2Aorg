@@ -814,6 +814,100 @@ func TestTelegramBotSanitizesValuesWithoutFlatteningTemplates(t *testing.T) {
 	}
 }
 
+//nolint:gocyclo // The subtests form one authorization and text-hardening matrix.
+func TestTelegramBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("commands bypass awaiting collection", func(t *testing.T) {
+		bot, client, _ := newTestTelegramBot(t)
+		bot.mu.Lock()
+		bot.awaiting["1:100"] = "preview"
+		bot.mu.Unlock()
+		if err := bot.Handle(t.Context(), telegramUserUpdate("/help")); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "/queue") {
+			t.Fatalf("command was swallowed while awaiting collection: %q", sent[len(sent)-1].message.Text)
+		}
+	})
+
+	t.Run("global diagnostics require admin", func(t *testing.T) {
+		bot, client, _ := newTestTelegramBot(t)
+		checks := 0
+		bot.check = func(context.Context) (string, error) {
+			checks++
+			return "secret configuration", nil
+		}
+		user := ports.TelegramUpdate{UserID: 2, ChatID: 101, LanguageCode: "hu"}
+		for _, command := range []string{"/stats", "/check"} {
+			user.Text = command
+			if err := bot.Handle(t.Context(), user); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if checks != 0 {
+			t.Fatal("normal user ran readiness check")
+		}
+		sent, _, _ := client.snapshot()
+		for _, outgoing := range sent {
+			if strings.Contains(outgoing.message.Text, "Total") ||
+				strings.Contains(outgoing.message.Text, "secret configuration") {
+				t.Fatalf("global diagnostics leaked: %+v", outgoing)
+			}
+		}
+	})
+
+	t.Run("external titles cannot spoof text or links", func(t *testing.T) {
+		text := botText("\u202e@example https://evil.test /help \u200b")
+		for _, forbidden := range []string{"\u202e", "\u200b", "@example", "https://", "/help"} {
+			if strings.Contains(text, forbidden) {
+				t.Fatalf("unsafe external text kept %q: %q", forbidden, text)
+			}
+		}
+		if got := botURL("https://archive.org/details/item\u200b"); got !=
+			"https://archive.org/details/item" {
+			t.Fatalf("safe URL = %q", got)
+		}
+	})
+
+	t.Run("done jobs cannot be retried", func(t *testing.T) {
+		bot, client, store := newTestTelegramBot(t)
+		job := mustDispatchEnqueue(t, store, domain.Job{
+			ID: "done-job", URL: "https://example.test/done", UserID: 1, ChatID: 100,
+		})
+		leased, ok, err := store.Lease(t.Context(), "worker", time.Minute)
+		if err != nil || !ok || leased.ID != job.ID {
+			t.Fatalf("lease: ok=%t err=%v job=%+v", ok, err, leased)
+		}
+		leased.State = domain.JobDone
+		if err := store.Complete(t.Context(), leased); err != nil {
+			t.Fatal(err)
+		}
+		if err := bot.Handle(t.Context(), telegramUserUpdate("/retry "+job.ID)); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "cannot be retried") {
+			t.Fatalf("retry reply = %q", sent[len(sent)-1].message.Text)
+		}
+	})
+
+	t.Run("roles are localized", func(t *testing.T) {
+		bot, client, _ := newTestTelegramBot(t)
+		if err := bot.Handle(t.Context(), telegramUserUpdate("/lang hu")); err != nil {
+			t.Fatal(err)
+		}
+		if err := bot.Handle(t.Context(), telegramUserUpdate("/users")); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ := client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "rendszergazda") {
+			t.Fatalf("localized roles = %q", sent[len(sent)-1].message.Text)
+		}
+	})
+}
+
 func testTelegramUTF16Units(value string) int {
 	units := 0
 	for _, r := range value {
