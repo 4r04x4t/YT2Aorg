@@ -1,0 +1,566 @@
+{
+ "_format_sort_fields": [
+  "quality",
+  "res",
+  "fps",
+  "hdr:12",
+  "source",
+  "vcodec",
+  "channels",
+  "acodec",
+  "lang",
+  "proto"
+ ],
+ "_has_drm": null,
+ "_type": "video",
+ "_version": {
+  "current_git_head": null,
+  "release_git_head": "c91f8de0bfb3577894abad716eaaa01659e6bd14",
+  "repository": "yt-dlp/yt-dlp",
+  "version": "2026.10.26"
+ },
+ "abr": 106.064,
+ "acodec": "opus",
+ "age_limit": 0,
+ "aspect_ratio": 1.33,
+ "asr": 48000,
+ "audio_channels": 2,
+ "automatic_captions": {},
+ "availability": "public",
+ "average_rating": null,
+ "categories": [
+  "Film & Animation"
+ ],
+ "channel": "jawed",
+ "channel_follower_count": 6760000,
+ "channel_id": "UC4QobU6STFB0P71PMvOGN5A",
+ "channel_is_verified": true,
+ "channel_url": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A",
+ "chapters": [
+  {
+   "end_time": 5,
+   "start_time": 0,
+   "title": "Intro"
+  },
+  {
+   "end_time": 17,
+   "start_time": 5,
+   "title": "The cool thing"
+  },
+  {
+   "end_time": 19,
+   "start_time": 17,
+   "title": "End"
+  }
+ ],
+ "comment_count": 10000000,
+ "creators": null,
+ "description": "Microplastics are accumulating in human brains at an alarming rate\nhttps://www.youtube.com/watch?v=0PT5c1z3LL8\n\n“Nanoplastics and Human Health” with Matthew J Campen, PhD, MSPH\nhttps://www.youtube.com/watch?v=RRBN_4L09Mg\n\n00:00 Intro\n00:05 The cool thing\n00:17 End",
+ "display_id": "jNQXAC9IVRw",
+ "duration": 19,
+ "duration_string": "19",
+ "dynamic_range": "SDR",
+ "epoch": 1796896617,
+ "ext": "webm",
+ "extractor": "youtube",
+ "extractor_key": "Youtube",
+ "filesize_approx": 475961,
+ "format": "395 - 320x240 (240p)+251 - audio only (medium)",
+ "format_id": "395+251",
+ "format_note": "240p+medium",
+ "formats": [
+  {
+   "abr": 129.796,
+   "acodec": "mp4a.40.2",
+   "aspect_ratio": null,
+   "asr": 44100,
+   "audio_channels": 2,
+   "audio_ext": "m4a",
+   "available_at": 1796896615,
+   "container": "m4a_dash",
+   "downloader_options": {
+    "http_chunk_size": 10485760
+   },
+   "dynamic_range": null,
+   "ext": "m4a",
+   "filesize": 309288,
+   "filesize_approx": 309287,
+   "format": "140 - audio only (medium)",
+   "format_id": "140",
+   "format_note": "medium",
+   "fps": null,
+   "has_drm": false,
+   "height": null,
+   "http_headers": {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+   },
+   "language": null,
+   "language_preference": -1,
+   "preference": null,
+   "protocol": "https",
+   "quality": 3.0,
+   "resolution": "audio only",
+   "source_preference": -1,
+   "tbr": 129.796,
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=140&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=audio%2Fmp4&rqh=1&gir=yes&clen=309288&dur=19.063&lmt=1767107011597808&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530534&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRgIhAM0PvOCqxUAYucIAtcORZrGXCzqc6fUWG6UqS1Rn5O4RAiEAm7OiME1XNwTOowMpnbkv4jSG-iOcj4ZKNY5dJy7gX1c%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+   "vbr": 0,
+   "vcodec": "none",
+   "video_ext": "none",
+   "width": null
+  },
+  {
+   "abr": 106.064,
+   "acodec": "opus",
+   "aspect_ratio": null,
+   "asr": 48000,
+   "audio_channels": 2,
+   "audio_ext": "webm",
+   "available_at": 1796896615,
+   "container": "webm_dash",
+   "downloader_options": {
+    "http_chunk_size": 10485760
+   },
+   "dynamic_range": null,
+   "ext": "webm",
+   "filesize": 252182,
+   "filesize_approx": 252180,
+   "format": "251 - audio only (medium)",
+   "format_id": "251",
+   "format_note": "medium",
+   "fps": null,
+   "has_drm": false,
+   "height": null,
+   "http_headers": {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+   },
+   "language": null,
+   "language_preference": -1,
+   "preference": null,
+   "protocol": "https",
+   "quality": 3.0,
+   "resolution": "audio only",
+   "source_preference": -1,
+   "tbr": 106.064,
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=251&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=audio%2Fwebm&rqh=1&gir=yes&clen=252182&dur=19.021&lmt=1680501254853292&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530434&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRgIhAMzxJpaR4WAK4-ACGtqFv-Xrd1AduD1NunhWmu1n454UAiEA_6eH_yQXsm1HutYBujobmPTB_fTflZ3a0oy_bQGS4sI%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+   "vbr": 0,
+   "vcodec": "none",
+   "video_ext": "none",
+   "width": null
+  },
+  {
+   "abr": 0,
+   "acodec": "none",
+   "aspect_ratio": 1.33,
+   "asr": null,
+   "audio_channels": null,
+   "audio_ext": "none",
+   "available_at": 1796896615,
+   "container": "mp4_dash",
+   "downloader_options": {
+    "http_chunk_size": 10485760
+   },
+   "dynamic_range": "SDR",
+   "ext": "mp4",
+   "filesize": 223779,
+   "filesize_approx": 223778,
+   "format": "395 - 320x240 (240p)",
+   "format_id": "395",
+   "format_note": "240p",
+   "fps": 15,
+   "has_drm": false,
+   "height": 240,
+   "http_headers": {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+   },
+   "language": null,
+   "language_preference": -1,
+   "preference": null,
+   "protocol": "https",
+   "quality": 5.0,
+   "resolution": "320x240",
+   "source_preference": -1,
+   "tbr": 94.556,
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=395&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=video%2Fmp4&rqh=1&gir=yes&clen=223779&dur=18.933&lmt=1767107300523129&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530534&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRQIhAMdHEshDEeG7E0gFr8QeFLEM3WR1FtxqR-AtrsmM9rhYAiAz_5yL6y1CuPkZZOw_g_1cGJIOA3t2anWoAgjfxun-qA%3D%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+   "vbr": 94.556,
+   "vcodec": "av01.0.00M.08.0.110.05.01.06.0",
+   "video_ext": "mp4",
+   "width": 320
+  }
+ ],
+ "fps": 15,
+ "fulltitle": "Me at the zoo",
+ "heatmap": [
+  {
+   "end_time": 0.19,
+   "start_time": 0.0,
+   "value": 1.0
+  },
+  {
+   "end_time": 0.38,
+   "start_time": 0.19,
+   "value": 0.8434473979276071
+  }
+ ],
+ "height": 240,
+ "id": "jNQXAC9IVRw",
+ "is_live": false,
+ "language": null,
+ "like_count": 20175192,
+ "live_status": "not_live",
+ "location": "SAN DIEGO ZOO",
+ "media_type": "video",
+ "original_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+ "playable_in_embed": true,
+ "playlist": null,
+ "playlist_index": null,
+ "protocol": "https+https",
+ "release_timestamp": null,
+ "release_year": null,
+ "requested_downloads": [
+  {
+   "__write_download_archive": false,
+   "_filename": "Me at the zoo [jNQXAC9IVRw].webm",
+   "abr": 106.064,
+   "acodec": "opus",
+   "aspect_ratio": 1.33,
+   "asr": 48000,
+   "audio_channels": 2,
+   "dynamic_range": "SDR",
+   "ext": "webm",
+   "filename": "Me at the zoo [jNQXAC9IVRw].webm",
+   "filesize_approx": 475961,
+   "format": "395 - 320x240 (240p)+251 - audio only (medium)",
+   "format_id": "395+251",
+   "format_note": "240p+medium",
+   "fps": 15,
+   "height": 240,
+   "protocol": "https+https",
+   "requested_formats": [
+    {
+     "abr": 0,
+     "acodec": "none",
+     "aspect_ratio": 1.33,
+     "asr": null,
+     "audio_channels": null,
+     "audio_ext": "none",
+     "available_at": 1796896615,
+     "container": "mp4_dash",
+     "downloader_options": {
+      "http_chunk_size": 10485760
+     },
+     "dynamic_range": "SDR",
+     "ext": "mp4",
+     "filesize": 223779,
+     "filesize_approx": 223778,
+     "format": "395 - 320x240 (240p)",
+     "format_id": "395",
+     "format_note": "240p",
+     "fps": 15,
+     "has_drm": false,
+     "height": 240,
+     "http_headers": {
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-us,en;q=0.5",
+      "Sec-Fetch-Mode": "navigate",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+     },
+     "language": null,
+     "language_preference": -1,
+     "preference": null,
+     "protocol": "https",
+     "quality": 5.0,
+     "resolution": "320x240",
+     "source_preference": -1,
+     "tbr": 94.556,
+     "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=395&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=video%2Fmp4&rqh=1&gir=yes&clen=223779&dur=18.933&lmt=1767107300523129&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530534&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRQIhAMdHEshDEeG7E0gFr8QeFLEM3WR1FtxqR-AtrsmM9rhYAiAz_5yL6y1CuPkZZOw_g_1cGJIOA3t2anWoAgjfxun-qA%3D%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+     "vbr": 94.556,
+     "vcodec": "av01.0.00M.08.0.110.05.01.06.0",
+     "video_ext": "mp4",
+     "width": 320
+    },
+    {
+     "abr": 106.064,
+     "acodec": "opus",
+     "aspect_ratio": null,
+     "asr": 48000,
+     "audio_channels": 2,
+     "audio_ext": "webm",
+     "available_at": 1796896615,
+     "container": "webm_dash",
+     "downloader_options": {
+      "http_chunk_size": 10485760
+     },
+     "dynamic_range": null,
+     "ext": "webm",
+     "filesize": 252182,
+     "filesize_approx": 252180,
+     "format": "251 - audio only (medium)",
+     "format_id": "251",
+     "format_note": "medium",
+     "fps": null,
+     "has_drm": false,
+     "height": null,
+     "http_headers": {
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-us,en;q=0.5",
+      "Sec-Fetch-Mode": "navigate",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+     },
+     "language": null,
+     "language_preference": -1,
+     "preference": null,
+     "protocol": "https",
+     "quality": 3.0,
+     "resolution": "audio only",
+     "source_preference": -1,
+     "tbr": 106.064,
+     "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=251&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=audio%2Fwebm&rqh=1&gir=yes&clen=252182&dur=19.021&lmt=1680501254853292&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530434&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRgIhAMzxJpaR4WAK4-ACGtqFv-Xrd1AduD1NunhWmu1n454UAiEA_6eH_yQXsm1HutYBujobmPTB_fTflZ3a0oy_bQGS4sI%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+     "vbr": 0,
+     "vcodec": "none",
+     "video_ext": "none",
+     "width": null
+    }
+   ],
+   "resolution": "320x240",
+   "tbr": 200.62,
+   "vbr": 94.556,
+   "vcodec": "av01.0.00M.08.0.110.05.01.06.0",
+   "width": 320
+  }
+ ],
+ "requested_formats": [
+  {
+   "abr": 0,
+   "acodec": "none",
+   "aspect_ratio": 1.33,
+   "asr": null,
+   "audio_channels": null,
+   "audio_ext": "none",
+   "available_at": 1796896615,
+   "container": "mp4_dash",
+   "downloader_options": {
+    "http_chunk_size": 10485760
+   },
+   "dynamic_range": "SDR",
+   "ext": "mp4",
+   "filesize": 223779,
+   "filesize_approx": 223778,
+   "format": "395 - 320x240 (240p)",
+   "format_id": "395",
+   "format_note": "240p",
+   "fps": 15,
+   "has_drm": false,
+   "height": 240,
+   "http_headers": {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+   },
+   "language": null,
+   "language_preference": -1,
+   "preference": null,
+   "protocol": "https",
+   "quality": 5.0,
+   "resolution": "320x240",
+   "source_preference": -1,
+   "tbr": 94.556,
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=395&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=video%2Fmp4&rqh=1&gir=yes&clen=223779&dur=18.933&lmt=1767107300523129&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530534&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRQIhAMdHEshDEeG7E0gFr8QeFLEM3WR1FtxqR-AtrsmM9rhYAiAz_5yL6y1CuPkZZOw_g_1cGJIOA3t2anWoAgjfxun-qA%3D%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+   "vbr": 94.556,
+   "vcodec": "av01.0.00M.08.0.110.05.01.06.0",
+   "video_ext": "mp4",
+   "width": 320
+  },
+  {
+   "abr": 106.064,
+   "acodec": "opus",
+   "aspect_ratio": null,
+   "asr": 48000,
+   "audio_channels": 2,
+   "audio_ext": "webm",
+   "available_at": 1796896615,
+   "container": "webm_dash",
+   "downloader_options": {
+    "http_chunk_size": 10485760
+   },
+   "dynamic_range": null,
+   "ext": "webm",
+   "filesize": 252182,
+   "filesize_approx": 252180,
+   "format": "251 - audio only (medium)",
+   "format_id": "251",
+   "format_note": "medium",
+   "fps": null,
+   "has_drm": false,
+   "height": null,
+   "http_headers": {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.7 Safari/537.36"
+   },
+   "language": null,
+   "language_preference": -1,
+   "preference": null,
+   "protocol": "https",
+   "quality": 3.0,
+   "resolution": "audio only",
+   "source_preference": -1,
+   "tbr": 106.064,
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=Z3caa7TTE6jGi9oPzs2RkAE&ip=203.0.113.7&id=o-AMTRyze7sThohqFKtxb-4NC4loLNV6krWrri_lo2sXg2&itag=251&source=youtube&requiressl=yes&xpc=EgVo2aDSNQ%3D%3D&cps=691&met=1796896615%2C&mh=VD&mm=18%2C29&mn=sn-qpbpu8-91qe%2Csn-4g5ednd7&ms=aub%2Crdu&mv=m&mvi=2&pcm2cms=yes&pl=24&rms=aub%2Caub&pcm2=no&initcwndbps=2775875&bui=AZFAFb_DjejiKL1zfBAny22DXwAKW7AxLl15XFz2TzBn1v-J19_lbs7XM022sQZVHmyP2JDaGBSWriq3&spc=nfZ8ZnvSBI7o4JAUgfFGGPiDgnOPm85QxPrL1YvmlDg8aMgIdIARvFWw4hQL&vprv=1&svpuc=1&mime=audio%2Fwebm&rqh=1&gir=yes&clen=252182&dur=19.021&lmt=1680501254853292&mt=1796896169&fvip=5&epbp=1&keepalive=yes&fexp=51565115%2C52390982&c=VISIONOS&txp=4530434&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Crequiressl%2Cxpc%2Cpcm2%2Cbui%2Cspc%2Cvprv%2Csvpuc%2Cmime%2Crqh%2Cgir%2Cclen%2Cdur%2Clmt&sig=AE0s2JYwRgIhAMzxJpaR4WAK4-ACGtqFv-Xrd1AduD1NunhWmu1n454UAiEA_6eH_yQXsm1HutYBujobmPTB_fTflZ3a0oy_bQGS4sI%3D&lsparams=cps%2Cmet%2Cmh%2Cmm%2Cmn%2Cms%2Cmv%2Cmvi%2Cpcm2cms%2Cpl%2Crms%2Cinitcwndbps&lsig=APaTxxMwRQIgUQgYZa_Q49tHciS-rU4YNIY4wHTj5aeELISllQRKalICIQCTwdAfAV_4QDTVStBS2pfuosTVYC123hOy6bedchVFxw%3D%3D",
+   "vbr": 0,
+   "vcodec": "none",
+   "video_ext": "none",
+   "width": null
+  }
+ ],
+ "requested_subtitles": null,
+ "resolution": "320x240",
+ "stretched_ratio": null,
+ "subtitles": {
+  "de": [
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "json3",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=json3"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srv1",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=srv1"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srv2",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=srv2"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srv3",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=srv3"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "ttml",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=ttml"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srt",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=srt"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "vtt",
+    "impersonate": true,
+    "name": "German",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=de&fmt=vtt"
+   }
+  ],
+  "en": [
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "json3",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=json3"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srv1",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=srv1"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srv2",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=srv2"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srv3",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=srv3"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "ttml",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=ttml"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "srt",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=srt"
+   },
+   {
+    "__yt_dlp_client": "tv_samsung",
+    "ext": "vtt",
+    "impersonate": true,
+    "name": "English",
+    "url": "https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&ei=Z3caa7bSCsnN8uMPgb2voA8&opi=112496729&xoaf=5&xowf=1&hl=en&ip=203.0.113.7&ipbits=0&expire=1796921815&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Copi%2Cxoaf&signature=ABC7EE8CD5BF976440699396C128F8436ABA9F07.EB8815C13BDFB18DD78A49173199506C4653AA9E&key=yt8&lang=en&fmt=vtt"
+   }
+  ]
+ },
+ "tags": [
+  "me at the zoo",
+  "jawed karim",
+  "first youtube video"
+ ],
+ "tbr": 200.62,
+ "thumbnail": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg?sqp=-oaymwEmCOADEOgC8quKqQMa8AEB-AG-AoAC8AGKAgwIABABGFUgWShlMA8=&rs=AOn4CLA9eLBatYv9WbkD4BbZ2Im-biSPTw",
+ "thumbnails": [
+  {
+   "id": "42",
+   "preference": -1,
+   "url": "https://i.ytimg.com/vi/jNQXAC9IVRw/maxresdefault.jpg"
+  },
+  {
+   "id": "43",
+   "preference": 0,
+   "url": "https://i.ytimg.com/vi_webp/jNQXAC9IVRw/maxresdefault.webp"
+  }
+ ],
+ "timestamp": 1114313512,
+ "title": "Me at the zoo",
+ "upload_date": "20050424",
+ "uploader": "jawed",
+ "uploader_id": "@jawed",
+ "uploader_url": "https://www.youtube.com/@jawed",
+ "vbr": 94.556,
+ "vcodec": "av01.0.00M.08.0.110.05.01.06.0",
+ "view_count": 450785290,
+ "was_live": false,
+ "webpage_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+ "webpage_url_basename": "watch",
+ "webpage_url_domain": "youtube.com",
+ "width": 320
+}

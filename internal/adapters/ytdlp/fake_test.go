@@ -161,7 +161,8 @@ func newFake(t *testing.T, cfg fakeConfig, opts Options) (*Runner, *fake) {
 		t.Fatal(err)
 	}
 	opts.Binary = os.Args[0]
-	opts.Env = append(opts.Env, fakeEnv+"="+cfgPath)
+	// The race detector sleeps a second at exit by default; skip that in the fake.
+	opts.Env = append(opts.Env, fakeEnv+"="+cfgPath, "GORACE=atexit_sleep_ms=0")
 	return New(opts), &fake{t: t, log: cfg.Log}
 }
 
