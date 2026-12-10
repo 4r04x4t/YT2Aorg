@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.yt2aorg.server</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__BINARY__</string>
+		<string>serve</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>YT2AORG_HOME</key>
+		<string>__HOME__/Library/Application Support/yt2aorg</string>
+		<key>IA_CONFIG_FILE</key>
+		<string>__HOME__/Library/Application Support/yt2aorg/ia.ini</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>__HOME__/Library/Application Support/yt2aorg</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/yt2aorg.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/yt2aorg.log</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>NetworkState</key>
+		<true/>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>LowPriorityIO</key>
+	<true/>
+	<key>LowPriorityBackgroundIO</key>
+	<true/>
+	<key>Umask</key>
+	<integer>63</integer>
+</dict>
+</plist>

@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	os.Exit(run())
+	os.Exit(runPlatform())
 }
 
 // run executes the CLI with a context that is cancelled on SIGINT, SIGTERM
@@ -21,6 +21,12 @@ func main() {
 func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	defer stop()
+	return execute(ctx, os.Args[1:])
+}
+
+// execute runs one CLI invocation with ctx and args independent of process
+// globals, so the Windows service handler can reuse the same command tree.
+func execute(ctx context.Context, args []string) int {
 	info := buildinfo.Current()
-	return cli.Execute(ctx, os.Args[1:], os.Stdout, os.Stderr, info, wire.Deps(wire.OS(), info))
+	return cli.Execute(ctx, args, os.Stdout, os.Stderr, info, wire.Deps(wire.OS(), info))
 }

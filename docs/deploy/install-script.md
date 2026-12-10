@@ -20,6 +20,7 @@ sh install.sh
 | `--version vX.Y.Z` | Install a specific release (default: latest) |
 | `--bin-dir DIR` | Install directory (default: `/usr/local/bin` as root, otherwise `~/.local/bin`) |
 | `--no-setup` | Do not start `yt2aorg setup` afterwards (see [After installing](#after-installing)) |
+| `--service` | Install and start the native systemd, OpenRC, FreeBSD `rc.d` or launchd service |
 | `--dry-run` | Print what would happen |
 | `--uninstall` | Remove the binary (configuration and data stay) |
 
@@ -37,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 Options: `-Version`, `-BinDir` (default `%LOCALAPPDATA%\Programs\yt2aorg`, added to your user
-`PATH`), `-NoSetup`, `-DryRun`, `-Uninstall`.
+`PATH`), `-NoSetup`, `-Service`, `-DryRun`, `-Uninstall`.
 
 ## Environment variables
 
@@ -62,5 +63,12 @@ If setup does not finish (for example a check fails because no keys are configur
 prints a hint to run `yt2aorg setup` again and still exits with status 0: the binary is installed.
 A failed download or checksum still fails the install.
 
-Service installation (systemd, OpenRC, FreeBSD `rc.d`, launchd, Windows service) is added together
-with `yt2aorg serve`.
+## Service installation
+
+`--service` and `-Service` create the native service after installation and run setup with the
+service home selected. Unix installations require root except for the current-user macOS
+LaunchAgent; Windows requires an elevated PowerShell prompt. See the [server guide](server.md) for
+paths, control commands, permissions and webhook setup.
+
+Use `--service` / `-Service` again with `--uninstall` / `-Uninstall` to remove the service definition.
+Service data is not deleted.
