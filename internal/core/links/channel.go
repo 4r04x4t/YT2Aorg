@@ -40,9 +40,10 @@ func parseChannelID(u *url.URL, segs []string) (Target, error) {
 }
 
 // parseLegacyChannel parses /c/<name>[/section] and /user/<name>[/section].
-// The name is not a handle, so the canonical URL keeps the legacy form.
+// The name is not a handle, so the canonical URL keeps the legacy form. A name
+// of dots only is refused: "." and ".." would be dot segments in that URL.
 func parseLegacyChannel(u *url.URL, segs []string) (Target, error) {
-	if len(segs) < 2 || !isHandle(segs[1]) {
+	if len(segs) < 2 || !isHandle(segs[1]) || strings.Trim(segs[1], ".") == "" {
 		return fail("link has no valid channel name")
 	}
 	base := youtubeBase + "/" + strings.ToLower(segs[0]) + "/" + url.PathEscape(segs[1])
