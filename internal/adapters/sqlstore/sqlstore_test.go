@@ -601,6 +601,31 @@ func TestMigrationReportsApplyAndBeginErrors(t *testing.T) {
 	}
 }
 
+func TestRetrySQLiteBusy(t *testing.T) {
+	attempts := 0
+	if err := retrySQLiteBusy(t.Context(), func() error {
+		attempts++
+		if attempts < 3 {
+			return errors.New("database is locked")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 3 {
+		t.Fatalf("retry attempts = %d", attempts)
+	}
+	want := errors.New("permission denied")
+	if err := retrySQLiteBusy(t.Context(), func() error { return want }); !errors.Is(err, want) {
+		t.Fatalf("non-lock error = %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := retrySQLiteBusy(ctx, func() error { return errors.New("database is locked") }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled retry = %v", err)
+	}
+}
+
 func TestRetryRejectsActiveJob(t *testing.T) {
 	store := openTestStore(t, time.Now)
 	job := mustEnqueue(t, store, domain.Job{URL: "https://example.test/active-retry"})
