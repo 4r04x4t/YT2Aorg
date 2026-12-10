@@ -213,9 +213,11 @@ func matchesVideo(u string, info domain.Info) bool {
 	return info.WebpageURL == "" || sameSite(u, info.WebpageURL)
 }
 
-// getJSON GETs u and returns the body of a 200 response.
+// getJSON GETs u and returns the body of a 200 response. Each attempt,
+// reading the answer included, is bounded by the request timeout; a stalled
+// attempt is retried.
 func (c *Client) getJSON(ctx context.Context, u string) ([]byte, error) {
-	resp, err := c.do(ctx, func(ctx context.Context) (*http.Request, error) {
+	resp, err := c.doBuffered(ctx, c.requestTimeout, c.maxJSON+1, func(ctx context.Context) (*http.Request, error) {
 		return http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	})
 	if err != nil {
