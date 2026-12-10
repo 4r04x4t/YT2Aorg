@@ -566,6 +566,40 @@ func TestPrivateDirectoryChecks(t *testing.T) {
 	}
 }
 
+func TestServiceTemplatesKeepDenoAndSetupAccountSafe(t *testing.T) {
+	deploy := filepath.Join("..", "..", "deploy")
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(deploy, path)) // #nosec G304 -- fixed repository templates
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	systemd := read(filepath.Join("systemd", "yt2aorg.service"))
+	if strings.Contains(systemd, "MemoryDenyWriteExecute=true") ||
+		!strings.Contains(systemd, "EnvironmentFile=-") {
+		t.Fatalf("unsafe systemd template:\n%s", systemd)
+	}
+	openrc := read(filepath.Join("openrc", "yt2aorg"))
+	if strings.Contains(openrc, "supervisor_args=") ||
+		!strings.Contains(openrc, "supervise_daemon_args=") {
+		t.Fatalf("unsafe OpenRC template:\n%s", openrc)
+	}
+	installer := read("install.sh")
+	for _, required := range []string{"runuser", "adduser"} {
+		if !strings.Contains(installer, required) {
+			t.Fatalf("Unix installer lacks %q", required)
+		}
+	}
+	powershell := read("install.ps1")
+	if strings.Contains(powershell, "$home") ||
+		!strings.Contains(powershell, "$env:ProgramFiles") ||
+		!strings.Contains(powershell, "Protect-ServiceTools") {
+		t.Fatalf("unsafe PowerShell service installer")
+	}
+}
+
 func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	sys, _ := testSystem(t)
 	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}

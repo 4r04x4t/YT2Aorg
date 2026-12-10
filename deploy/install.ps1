@@ -29,6 +29,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+if ($Service -and -not $env:YT2AORG_BIN_DIR) {
+  $BinDir = Join-Path $env:ProgramFiles 'YT2Aorg'
+}
 
 $Repo = '4r04x4t/YT2Aorg'
 $Name = 'yt2aorg'
@@ -135,18 +138,28 @@ function Set-ServiceHomeAcl([string]$Path) {
   Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+function Protect-ServiceTools([string]$ServiceHome, [string]$InstallDir) {
+  $source = Join-Path $ServiceHome 'bin'
+  $destination = Join-Path $InstallDir 'tools'
+  if (-not (Test-Path -LiteralPath $source -PathType Container)) { return }
+  New-Item -ItemType Directory -Force -Path $destination | Out-Null
+  Copy-Item -LiteralPath (Join-Path $source '*') -Destination $destination -Recurse -Force
+  Remove-Item -LiteralPath $source -Recurse -Force
+  Say "moved service tools into the administrator-owned install directory"
+}
+
 function Initialize-WindowsServiceHome {
   Assert-Administrator
-  $home = if ($env:YT2AORG_HOME) { $env:YT2AORG_HOME } else { Join-Path $env:ProgramData 'YT2Aorg' }
-  New-Item -ItemType Directory -Force -Path $home | Out-Null
-  Set-ServiceHomeAcl $home
-  return $home
+  $serviceHome = if ($env:YT2AORG_HOME) { $env:YT2AORG_HOME } else { Join-Path $env:ProgramData 'YT2Aorg' }
+  New-Item -ItemType Directory -Force -Path $serviceHome | Out-Null
+  Set-ServiceHomeAcl $serviceHome
+  return $serviceHome
 }
 
 function Install-WindowsService([string]$Target) {
-  $home = Initialize-WindowsServiceHome
+  $serviceHome = Initialize-WindowsServiceHome
   if ($DryRun) {
-    Say "dry run: would install the $ServiceName Windows service under $home"
+    Say "dry run: would install the $ServiceName Windows service under $serviceHome"
     return
   }
 
@@ -163,9 +176,11 @@ function Install-WindowsService([string]$Target) {
   & sc.exe failureflag $ServiceName 1 | Out-Null
 
   $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+  $serviceTools = Join-Path (Split-Path -Parent $Target) 'tools'
   New-ItemProperty -Path $key -Name Environment -PropertyType MultiString -Value @(
-    "YT2AORG_HOME=$home",
-    "IA_CONFIG_FILE=$home\ia.ini"
+    "YT2AORG_HOME=$serviceHome",
+    "IA_CONFIG_FILE=$serviceHome\ia.ini",
+    "Path=$serviceTools;$env:Path"
   ) -Force | Out-Null
   Start-Service -Name $ServiceName
   Say "installed and started Windows service $ServiceName"
@@ -235,13 +250,16 @@ function Install-Yt2aorg {
     Add-ToUserPath $BinDir
 
     if ($Service) {
-      $home = Initialize-WindowsServiceHome
+      $serviceHome = Initialize-WindowsServiceHome
       $oldHome = $env:YT2AORG_HOME
       $oldIaConfig = $env:IA_CONFIG_FILE
       try {
-        $env:YT2AORG_HOME = $home
-        $env:IA_CONFIG_FILE = Join-Path $home 'ia.ini'
-        if (-not $NoSetup) { Invoke-Setup $target }
+        $env:YT2AORG_HOME = $serviceHome
+        $env:IA_CONFIG_FILE = Join-Path $serviceHome 'ia.ini'
+        if (-not $NoSetup) {
+          Invoke-Setup $target
+          Protect-ServiceTools $serviceHome $BinDir
+        }
       } finally {
         $env:YT2AORG_HOME = $oldHome
         $env:IA_CONFIG_FILE = $oldIaConfig

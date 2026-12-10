@@ -109,9 +109,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   across restarts; data caps resume at the next period; inter-job pauses and shutdown completion are
   preserved; runner construction retries; and queue retries, query escaping, migrations and
   retention avoid the verified SQL-store edge cases.
+- Service installation keeps Deno executable on systemd, fixes OpenRC supervision and Alpine user
+  creation, runs Unix setup as the service account, and keeps Windows service tools administrator-owned.
 
 <!-- Development handoff: queue audit Q1/Q3/Q5–Q12 changed archive, dispatcher, sqlstore, budget,
 config and wiring tests; Q4 is M2-only. Next pending M1 review step: repeat race-count after these
-fixes, cross-build, manual startup/jobs checks, PR evidence and owner real-service instructions. -->
+fixes, cross-platform service checks, PR evidence and owner real-service instructions. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

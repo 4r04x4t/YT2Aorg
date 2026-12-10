@@ -11,6 +11,7 @@ Group=yt2aorg
 Environment=HOME=/var/lib/yt2aorg
 Environment=YT2AORG_HOME=/var/lib/yt2aorg
 Environment=IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini
+EnvironmentFile=-/var/lib/yt2aorg/telegram.env
 WorkingDirectory=/var/lib/yt2aorg
 ExecStart=__BINARY__ serve
 Restart=on-failure
@@ -35,10 +36,11 @@ RestrictNamespaces=true
 RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
 CapabilityBoundingSet=
 AmbientCapabilities=
 SystemCallArchitectures=native
+# Deno needs executable memory pages; keep the other hardening without denying
+# MAP_JIT for yt-dlp's JavaScript challenge solver.
 
 [Install]
 WantedBy=multi-user.target

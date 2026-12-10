@@ -9,7 +9,8 @@ command_background="true"
 directory="/var/lib/yt2aorg"
 pidfile="/run/yt2aorg.pid"
 supervisor="supervise-daemon"
-supervisor_args="--respawn-delay 10 --env HOME=/var/lib/yt2aorg --env YT2AORG_HOME=/var/lib/yt2aorg --env IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini"
+supervise_daemon_args="--respawn-delay 10 --env HOME=/var/lib/yt2aorg --env YT2AORG_HOME=/var/lib/yt2aorg --env IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini"
+respawn_delay="10"
 
 depend() {
 	need net

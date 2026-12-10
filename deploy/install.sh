@@ -202,6 +202,11 @@ sed_replacement() {
 	printf '%s' "$1" | sed 's/[\\&|]/\\&/g'
 }
 
+# shell_quote returns one single-quoted POSIX shell word.
+shell_quote() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"
+}
+
 # render_service installs one shipped service template with the actual binary
 # and home paths. YT2Aorg is never evaluated by a shell.
 render_service() {
@@ -255,6 +260,8 @@ ensure_yt2aorg_user() {
 			groupadd --system yt2aorg
 		elif command -v pw >/dev/null 2>&1; then
 			pw groupadd yt2aorg
+		elif command -v addgroup >/dev/null 2>&1; then
+			addgroup -S yt2aorg
 		fi
 	fi
 	if id yt2aorg >/dev/null 2>&1; then
@@ -266,8 +273,10 @@ ensure_yt2aorg_user() {
 		useradd --system --gid yt2aorg --home-dir "$home" --create-home --shell "$shell" yt2aorg
 	elif command -v pw >/dev/null 2>&1; then
 		pw useradd yt2aorg -g yt2aorg -d "$home" -m -s /usr/sbin/nologin
+	elif command -v adduser >/dev/null 2>&1; then
+		adduser -S -D -H -G yt2aorg -h "$home" -s /sbin/nologin yt2aorg
 	else
-		die "cannot create the yt2aorg service user (useradd or pw is required)"
+		die "cannot create the yt2aorg service user (useradd, pw or adduser is required)"
 	fi
 }
 
@@ -341,10 +350,24 @@ install_unix_service() {
 # tools without asking for keys. A failing setup never fails the install.
 run_setup_program() {
 	if [ "$install_service" -eq 1 ]; then
-		(
-			env HOME="$service_home" YT2AORG_HOME="$service_home" \
+		if command -v runuser >/dev/null 2>&1; then
+			runuser -u yt2aorg -- env HOME="$service_home" YT2AORG_HOME="$service_home" \
 				IA_CONFIG_FILE="$service_home/ia.ini" "$bin_dir/$NAME" "$@"
-		)
+			return
+		fi
+		if command -v daemon >/dev/null 2>&1; then
+			daemon -f -u yt2aorg env HOME="$service_home" YT2AORG_HOME="$service_home" \
+				IA_CONFIG_FILE="$service_home/ia.ini" "$bin_dir/$NAME" "$@"
+			return
+		fi
+		[ -x /bin/sh ] || return 1
+		quoted_home=$(shell_quote "$service_home")
+		quoted_ia=$(shell_quote "$service_home/ia.ini")
+		quoted_bin=$(shell_quote "$bin_dir/$NAME")
+		setup_flags=
+		[ -t 0 ] && [ -t 1 ] || setup_flags="--non-interactive --skip-keys"
+		su yt2aorg -s /bin/sh -c \
+			"exec env HOME=$quoted_home YT2AORG_HOME=$quoted_home IA_CONFIG_FILE=$quoted_ia $quoted_bin setup $setup_flags"
 		return
 	fi
 	"$bin_dir/$NAME" "$@"

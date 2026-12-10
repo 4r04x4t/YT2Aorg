@@ -59,8 +59,11 @@ The installer runs setup with the service home selected. Internet Archive keys g
 script, registry `config.yaml` value or process argument.
 
 For Telegram, place the token in `YT2AORG_HOME/telegram-token` with owner-only permissions, or set
-`YT2AORG_TELEGRAM_TOKEN` through the service environment. Add the allowlist to `config.yaml`; see
-the [Telegram guide](../user/telegram-bot.md).
+`YT2AORG_TELEGRAM_TOKEN` through an owner-only `EnvironmentFile`. The systemd unit reads
+`/var/lib/yt2aorg/telegram.env` (mode `0600`); that file must contain
+`YT2AORG_TELEGRAM_TOKEN=...` and no quotes or additional shell syntax. On Windows, keep using the
+owner-only token file rather than putting the token in the service registry environment. Add the
+allowlist to `config.yaml`; see the [Telegram guide](../user/telegram-bot.md).
 
 ## Control
 
@@ -92,6 +95,29 @@ Channels and playlists are expanded before enqueueing so every durable job repre
 The jobs command must use the same `config.yaml` and `YT2AORG_HOME` as the service. A stop request
 is graceful: the dispatcher cancels the active process, releases its lease and leaves the persisted
 job runnable after restart.
+
+## M1 release verification (owner)
+
+Do this on a disposable test collection and test video before marking M1 ready:
+
+1. Install the service for the target platform, confirm `yt2aorg check` reports all required tools
+   and keys ready, and confirm the service status is active/running.
+2. Put the Internet Archive access/secret keys in the service home's `ia.ini` through
+   `yt2aorg setup`; configure the bot token and one allowlisted private-user ID.
+3. Enqueue one short owned video with `yt2aorg jobs add --collection <test_collection> <url>`, then
+   enqueue another by sending its URL to the bot. Confirm both jobs end in `done` and no job is
+   archived twice.
+4. Confirm the bot's final reply contains the `https://archive.org/details/...` page and that the
+   item has the expected media and `info.json`.
+5. Repeat with one job stopped ungracefully during each visible state (`downloading`, `uploading`
+   and `verifying`): wait for the state with `yt2aorg jobs show <id>`, send the platform service a
+   SIGKILL/force-stop, restart it, and confirm the same job finishes without a duplicate item or a
+   stuck lease.
+6. Stop and restart the service while Telegram has an outstanding progress message; confirm the
+   server remains running when that notification cannot be edited or sent.
+
+Never paste the token, Internet Archive keys, proxy URL or cookie contents into CI, a ticket or a
+release note. No v0.1 tag is created until these checks are reported complete.
 
 ## Webhook reverse proxy
 
