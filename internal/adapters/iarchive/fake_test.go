@@ -139,6 +139,12 @@ func (f *fakeIA) setItem(id, doc string) {
 	f.items[id] = doc
 }
 
+func (f *fakeIA) recordedPuts() []put {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]put(nil), f.puts...)
+}
+
 func (f *fakeIA) metadataCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

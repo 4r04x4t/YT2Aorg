@@ -1,0 +1,283 @@
+package iarchive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+// testItem writes files into a temp dir and returns an item that uses them.
+func testItem(t *testing.T, contents map[string]string, order ...string) domain.Item {
+	t.Helper()
+	dir := t.TempDir()
+	item := domain.Item{
+		Identifier: "youtube-jNQXAC9IVRw",
+		Metadata: domain.Metadata{
+			"title":       {"Me at the zoo"},
+			"collection":  {"opensource_movies", "community_video"},
+			"mediatype":   {"movies"},
+			"description": {"Line one<br>Ünïcode ✓"},
+			"subject":     {"Youtube;video;"},
+			"external_id": {"jNQXAC9IVRw"},
+		},
+	}
+	for i, name := range order {
+		p := filepath.Join(dir, fmt.Sprintf("f%d", i))
+		if err := os.WriteFile(p, []byte(contents[name]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		item.Files = append(item.Files, domain.File{Name: name, Path: p, Size: int64(len(contents[name]))})
+	}
+	return item
+}
+
+func TestUploadHeaders(t *testing.T) {
+	contents := map[string]string{
+		"jNQXAC9IVRw.webm":        strings.Repeat("v", 3000),
+		"jNQXAC9IVRw.info.json":   `{"id":"jNQXAC9IVRw"}`,
+		"jNQXAC9IVRw.description": "",
+		"subs/a b(ü).vtt":         "WEBVTT",
+	}
+	item := testItem(t, contents, "jNQXAC9IVRw.webm", "jNQXAC9IVRw.info.json", "jNQXAC9IVRw.description", "subs/a b(ü).vtt")
+	fake := newFakeIA(t)
+	c, rec := newTestClient(t, fake)
+	if err := c.Upload(context.Background(), item); err != nil {
+		t.Fatal(err)
+	}
+	puts := fake.recordedPuts()
+	if len(puts) != 4 {
+		t.Fatalf("got %d PUTs", len(puts))
+	}
+	if len(rec.all()) != 0 {
+		t.Errorf("unexpected retries: %v", rec.all())
+	}
+	wantPaths := []string{
+		"/youtube-jNQXAC9IVRw/jNQXAC9IVRw.webm",
+		"/youtube-jNQXAC9IVRw/jNQXAC9IVRw.info.json",
+		"/youtube-jNQXAC9IVRw/jNQXAC9IVRw.description",
+		"/youtube-jNQXAC9IVRw/subs/a%20b%28%C3%BC%29.vtt",
+	}
+	total := 0
+	for _, v := range contents {
+		total += len(v)
+	}
+	for i, p := range puts {
+		name := item.Files[i].Name
+		if p.path != wantPaths[i] {
+			t.Errorf("PUT %d path = %q, want %q", i, p.path, wantPaths[i])
+		}
+		if string(p.body) != contents[name] || p.length != int64(len(contents[name])) || p.chunked {
+			t.Errorf("PUT %d body/length mismatch: len %d chunked %v", i, p.length, p.chunked)
+		}
+		if got := p.header.Get("Authorization"); got != "LOW "+testAccess+":"+testSecret {
+			t.Errorf("PUT %d authorization header wrong", i)
+		}
+		first, last := i == 0, i == len(puts)-1
+		checkHeader(t, p.header, "X-Amz-Auto-Make-Bucket", first, "1")
+		checkHeader(t, p.header, "X-Archive-Size-Hint", first, fmt.Sprint(total))
+		checkHeader(t, p.header, "X-Archive-Queue-Derive", !last, "0")
+		checkHeader(t, p.header, "X-Archive-Meta-Mediatype", first, "movies")
+		checkHeader(t, p.header, "X-Archive-Meta01-Collection", first, "opensource_movies")
+		checkHeader(t, p.header, "X-Archive-Meta02-Collection", first, "community_video")
+		checkHeader(t, p.header, "X-Archive-Meta-Title", first, "uri(Me%20at%20the%20zoo)")
+		checkHeader(t, p.header, "X-Archive-Meta-Description", first, "uri(Line%20one%3Cbr%3E%C3%9Cn%C3%AFcode%20%E2%9C%93)")
+		checkHeader(t, p.header, "X-Archive-Meta-External--Id", first, "jNQXAC9IVRw")
+		checkHeader(t, p.header, "X-Archive-Meta-Subject", first, "Youtube;video;")
+	}
+}
+
+func checkHeader(t *testing.T, h http.Header, key string, present bool, want string) {
+	t.Helper()
+	got, ok := h[http.CanonicalHeaderKey(key)]
+	switch {
+	case present && (!ok || len(got) != 1 || got[0] != want):
+		t.Errorf("%s = %q, want %q", key, got, want)
+	case !present && ok:
+		t.Errorf("%s = %q, want absent", key, got)
+	}
+}
+
+func TestUploadSingleFile(t *testing.T) {
+	item := testItem(t, map[string]string{"a.mp4": "data"}, "a.mp4")
+	fake := newFakeIA(t)
+	c, _ := newTestClient(t, fake)
+	if err := c.Upload(context.Background(), item); err != nil {
+		t.Fatal(err)
+	}
+	p := fake.recordedPuts()[0]
+	checkHeader(t, p.header, "X-Amz-Auto-Make-Bucket", true, "1")
+	checkHeader(t, p.header, "X-Archive-Size-Hint", true, "4")
+	checkHeader(t, p.header, "X-Archive-Queue-Derive", false, "")
+}
+
+func TestUploadRetries(t *testing.T) {
+	tests := []struct {
+		name       string
+		fail       func(w http.ResponseWriter)
+		failTimes  int
+		wantErr    error
+		wantPuts   int
+		wantSleeps int
+	}{
+		{name: "503 SlowDown with Retry-After", fail: func(w http.ResponseWriter) {
+			w.Header().Set("Retry-After", "7")
+			slowDown(w)
+		}, failTimes: 2, wantPuts: 2, wantSleeps: 2},
+		{name: "429", fail: status(http.StatusTooManyRequests), failTimes: 1, wantPuts: 2, wantSleeps: 1},
+		{name: "500 until give up", fail: status(500), failTimes: 99, wantErr: errAny, wantSleeps: 3},
+		{name: "400 is not retried", fail: status(400), failTimes: 99, wantErr: errAny},
+		{name: "invalid access key", fail: s3Error(403, "InvalidAccessKeyId", "The access key "+testAccess+" does not exist"), failTimes: 99, wantErr: ErrAuth},
+		{name: "bad signature", fail: s3Error(403, "SignatureDoesNotMatch", "check your secret "+testSecret), failTimes: 99, wantErr: ErrAuth},
+		{name: "access denied is not an auth error", fail: s3Error(403, "AccessDenied", "not your bucket"), failTimes: 99, wantErr: errAny},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := testItem(t, map[string]string{"a.webm": "video", "a.info.json": "{}"}, "a.webm", "a.info.json")
+			fake := newFakeIA(t)
+			fake.putHook = func(w http.ResponseWriter, r *http.Request, attempt int) bool {
+				if strings.HasSuffix(r.URL.Path, ".webm") && attempt <= tt.failTimes {
+					tt.fail(w)
+					return true
+				}
+				return false
+			}
+			c, rec := newTestClient(t, fake)
+			err := c.Upload(context.Background(), item)
+			if tt.wantErr != nil {
+				if err == nil || (tt.wantErr != errAny && !errors.Is(err, tt.wantErr)) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				assertNoSecret(t, err.Error())
+				if errors.Is(err, ErrAuth) != (tt.wantErr == ErrAuth) {
+					t.Errorf("ErrAuth classification wrong: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(fake.recordedPuts()); got != tt.wantPuts {
+				t.Errorf("stored %d files, want %d", got, tt.wantPuts)
+			}
+			if got := len(rec.all()); got != tt.wantSleeps {
+				t.Errorf("slept %d times, want %d", got, tt.wantSleeps)
+			}
+			for _, p := range fake.recordedPuts() {
+				if strings.HasSuffix(p.path, ".webm") && string(p.body) != "video" {
+					t.Errorf("retried body = %q", p.body)
+				}
+			}
+		})
+	}
+}
+
+func s3Error(code int, s3code, msg string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.WriteHeader(code)
+		fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>%s</Message><Resource>x</Resource></Error>`, s3code, msg)
+	}
+}
+
+func TestUploadValidation(t *testing.T) {
+	good := func(t *testing.T) domain.Item { return testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4") }
+	tests := []struct {
+		name   string
+		mutate func(*domain.Item)
+		creds  Credentials
+	}{
+		{name: "no identifier", mutate: func(i *domain.Item) { i.Identifier = "" }},
+		{name: "identifier with slash", mutate: func(i *domain.Item) { i.Identifier = "a/b" }},
+		{name: "no files", mutate: func(i *domain.Item) { i.Files = nil }},
+		{name: "empty file name", mutate: func(i *domain.Item) { i.Files[0].Name = "" }},
+		{name: "absolute file name", mutate: func(i *domain.Item) { i.Files[0].Name = "/etc/x" }},
+		{name: "dot-dot file name", mutate: func(i *domain.Item) { i.Files[0].Name = "a/../../x" }},
+		{name: "missing local file", mutate: func(i *domain.Item) { i.Files[0].Path = filepath.Join(t.TempDir(), "gone") }},
+		{name: "directory instead of file", mutate: func(i *domain.Item) { i.Files[0].Path = t.TempDir() }},
+		{name: "no credentials", creds: Credentials{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := good(t)
+			if tt.mutate != nil {
+				tt.mutate(&item)
+			}
+			fake := newFakeIA(t)
+			c, _ := newTestClient(t, fake)
+			if tt.mutate == nil {
+				c.creds = tt.creds
+			}
+			if err := c.Upload(context.Background(), item); err == nil {
+				t.Fatal("want error")
+			}
+			if n := len(fake.recordedPuts()); n != 0 {
+				t.Errorf("%d files uploaded despite invalid input", n)
+			}
+		})
+	}
+}
+
+func TestUploadCancelled(t *testing.T) {
+	item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4")
+	c, _ := newTestClient(t, newFakeIA(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Upload(ctx, item); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestQuote(t *testing.T) {
+	tests := []struct{ in, safe, want string }{
+		{"abc-_.~XYZ019", "", "abc-_.~XYZ019"},
+		{"a b/c", "/", "a%20b/c"},
+		{"a b/c", "", "a%20b%2Fc"},
+		{"ü✓", "", "%C3%BC%E2%9C%93"},
+		{"(x)<br>&%", "", "%28x%29%3Cbr%3E%26%25"},
+	}
+	for _, tt := range tests {
+		if got := quote(tt.in, tt.safe); got != tt.want {
+			t.Errorf("quote(%q, %q) = %q, want %q", tt.in, tt.safe, got, tt.want)
+		}
+	}
+}
+
+func TestMetaHeaderValue(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"plain", "plain"},
+		{"opensource_movies", "opensource_movies"},
+		{"two words", "uri(two%20words)"},
+		{"tab\there", "uri(tab%09here)"},
+		{"ctl\x01", "uri(ctl%01)"},
+		{"del\x7f", "uri(del%7F)"},
+		{"árvíztűrő", "uri(%C3%A1rv%C3%ADzt%C5%B1r%C5%91)"},
+		{"https://www.youtube.com/watch?v=x", "https://www.youtube.com/watch?v=x"},
+	}
+	for _, tt := range tests {
+		if got := metaHeaderValue(tt.in); got != tt.want {
+			t.Errorf("metaHeaderValue(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestMetadataHeaders(t *testing.T) {
+	h := metadataHeaders(domain.Metadata{"a_b": {"x"}, "many": {"1", "2", "3"}})
+	want := map[string]string{
+		"X-Archive-Meta-A--B":   "x",
+		"X-Archive-Meta01-Many": "1",
+		"X-Archive-Meta02-Many": "2",
+		"X-Archive-Meta03-Many": "3",
+	}
+	if len(h) != len(want) {
+		t.Errorf("headers = %v", h)
+	}
+	for k, v := range want {
+		if h.Get(k) != v {
+			t.Errorf("%s = %q, want %q", k, h.Get(k), v)
+		}
+	}
+}
