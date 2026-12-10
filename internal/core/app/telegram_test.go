@@ -788,6 +788,32 @@ func TestTelegramBotEnforcesURLPolicy(t *testing.T) {
 	}
 }
 
+func TestTelegramBotSanitizesValuesWithoutFlatteningTemplates(t *testing.T) {
+	t.Parallel()
+
+	bot, client, _ := newTestTelegramBot(t)
+	bot.check = func(context.Context) (string, error) {
+		return "first line\nsecond line", nil
+	}
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/check")); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, _ := client.snapshot()
+	if sent[len(sent)-1].message.Text != "first line\nsecond line" {
+		t.Fatalf("check lines were flattened: %q", sent[len(sent)-1].message.Text)
+	}
+	if err := bot.Handle(t.Context(), telegramUserUpdate("/stats")); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, _ = client.snapshot()
+	if !strings.Contains(sent[len(sent)-1].message.Text, "\nQueued:") {
+		t.Fatalf("stats lines were flattened: %q", sent[len(sent)-1].message.Text)
+	}
+	if got := botText("one\nline\twith controls"); got != "one line with controls" {
+		t.Fatalf("interpolated value = %q", got)
+	}
+}
+
 func testTelegramUTF16Units(value string) int {
 	units := 0
 	for _, r := range value {

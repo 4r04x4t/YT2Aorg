@@ -1140,7 +1140,7 @@ func countTelegramJobs(stats domain.JobStats, states ...domain.JobState) string 
 func botText(value string) string {
 	value = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) {
-			return -1
+			return ' '
 		}
 		return r
 	}, value)

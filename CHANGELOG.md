@@ -87,9 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups, supergroups and channels.
 - Generic Telegram links are protected by public-host, redirect and dial-time DNS checks, are
   administrator-only by default, and can be enabled for normal users explicitly.
+- Telegram templates retain intended line breaks while interpolated values replace control
+  characters with safe spacing instead of joining adjacent words.
 
-<!-- Development handoff: T8 added internal/adapters/urlcheck, bot URL policy injection, config and
-localized failures, and tests/docs. Next pending M1 review fix: T9 preserve newline formatting and
-sanitize interpolated values. -->
+<!-- Development handoff: T9 changed internal/core/app/telegram.go and telegram_test.go plus
+CHANGELOG.md. Next pending M1 review fix: T10 webhook constant-time secret, body cap and safe error
+handling. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
