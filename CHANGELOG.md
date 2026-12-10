@@ -100,10 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callback, update, state, notification and formatting concerns, with 96.5% package coverage.
 - Server assembly is injectable for lifecycle testing; 1- and 3-worker runs, bot on/off, shutdown,
   component failure and cleanup are covered, bringing wiring coverage to 90.1%.
+- M1 architecture decisions now document the renewable lease state machine, SQLite schema/migration
+  policy and Telegram roles/private-chat boundary in ADRs 0010–0012.
 
-<!-- Development handoff: F5 added System.BuildServer, lifecycle runner extraction and fake 1/3
-worker + bot tests, plus readiness/credential branches. Next pending M1 review fix: F6 add M1
-architecture decision records for job state/lease and durable store schema, then M2-only bot/observer
-ADRs when those branches resume. -->
+<!-- Development handoff: F6 added docs/adr/0010–0012 and indexed them. Observer/live ADRs remain
+deferred with the unmerged M2 branch. Next pending M1 review fix: F7 table-drive dispatcher/server
+concurrency at 1 and 3 workers and run the required race-count suite. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

@@ -16,6 +16,9 @@ To change a decision, add a new record that supersedes the old one; do not rewri
 | [0007](0007-observer-live-policy.md) | Channel observer, live recording, chat and restricted content |
 | [0008](0008-security-license-release.md) | Secrets, license, changelog and releases |
 | [0009](0009-proxies-and-cookie-sessions.md) | Proxy pool and cookie sessions |
+| [0010](0010-job-state-machine.md) | Durable job states and renewable leases |
+| [0011](0011-sqlite-job-store.md) | Private SQLite job-store schema and migrations |
+| [0012](0012-telegram-authorization.md) | Telegram allowlist, roles and private-chat boundary |
 
 ## Template
 
