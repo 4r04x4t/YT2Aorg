@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -225,8 +226,11 @@ func (c *Client) getJSON(ctx context.Context, u string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(resp.Body); err != nil {
+	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, c.maxJSON+1)); err != nil {
 		return nil, fmt.Errorf("GET %s: %w", u, err)
+	}
+	if int64(buf.Len()) > c.maxJSON {
+		return nil, fmt.Errorf("GET %s: answer larger than %d bytes", u, c.maxJSON)
 	}
 	return buf.Bytes(), nil
 }

@@ -25,6 +25,10 @@ const (
 	DefaultS3URL      = "https://s3.us.archive.org"
 )
 
+// defaultMaxJSON caps Metadata API and search answers. Items with many
+// files have large documents, but far below this.
+const defaultMaxJSON = 64 << 20
+
 // ErrInsecureURL reports an endpoint that is not an https:// URL. Keys are
 // only ever sent over HTTPS.
 var ErrInsecureURL = errors.New("internet archive endpoint must use https")
@@ -76,6 +80,8 @@ type Client struct {
 	userAgent     string
 	pollInterval  time.Duration
 	verifyTimeout time.Duration
+	// maxJSON caps the size of a Metadata API or search answer.
+	maxJSON int64
 }
 
 // Client implements the Archive port.
@@ -175,6 +181,7 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 		userAgent:     "YT2Aorg",
 		pollInterval:  30 * time.Second,
 		verifyTimeout: 30 * time.Minute,
+		maxJSON:       defaultMaxJSON,
 	}
 	for _, opt := range opts {
 		opt(c)

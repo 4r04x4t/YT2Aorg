@@ -278,6 +278,31 @@ func TestFindErrors(t *testing.T) {
 	})
 }
 
+func TestFindJSONSizeLimit(t *testing.T) {
+	if c, _ := New(Credentials{}); c.maxJSON != defaultMaxJSON {
+		t.Errorf("maxJSON = %d", c.maxJSON)
+	}
+	t.Run("oversized document", func(t *testing.T) {
+		fake := newFakeIA(t)
+		fake.setItem("youtube-jNQXAC9IVRw", `{"files":[],"pad":"`+strings.Repeat("x", 4096)+`"}`)
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		c.maxJSON = 1024
+		if _, _, err := c.Find(context.Background(), meInfo); err == nil || !strings.Contains(err.Error(), "larger than") {
+			t.Errorf("err = %v, want size limit error", err)
+		}
+	})
+	t.Run("document at the limit", func(t *testing.T) {
+		fake := newFakeIA(t)
+		doc := `{"files":[]}`
+		fake.setItem("youtube-jNQXAC9IVRw", doc)
+		c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+		c.maxJSON = int64(len(doc))
+		if _, found, err := c.Find(context.Background(), meInfo); err != nil || !found {
+			t.Errorf("found=%v err=%v", found, err)
+		}
+	})
+}
+
 func TestHasMedia(t *testing.T) {
 	tests := []struct {
 		file iaFile
