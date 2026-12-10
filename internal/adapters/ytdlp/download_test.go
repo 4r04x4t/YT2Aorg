@@ -120,6 +120,29 @@ func TestDownloadCreatesDirectory(t *testing.T) {
 	}
 }
 
+// A relative dir must not be applied twice, once as the process's working
+// directory and again by yt-dlp's -P, which would write into dir/dir. The
+// fake resolves -P against its own working directory, as yt-dlp does.
+func TestDownloadRelativeDirectory(t *testing.T) {
+	base := t.TempDir()
+	t.Chdir(base)
+	r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo}}}, Options{})
+	got, err := r.Download(context.Background(), videoURL, "rel", domain.FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(base, "rel", "jNQXAC9IVRw.info.json")
+	if len(got.Files) != 1 || got.Files[0].Path != want {
+		t.Errorf("Files = %+v, want one file at %s", got.Files, want)
+	}
+	if _, err := os.Stat(filepath.Join(base, "rel", "rel")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("nested rel/rel exists (stat err = %v)", err)
+	}
+	if p := argValue(f.calls()[0], "-P"); !filepath.IsAbs(p) {
+		t.Errorf("-P %q, want an absolute path", p)
+	}
+}
+
 func TestDownloadDirectoryError(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {

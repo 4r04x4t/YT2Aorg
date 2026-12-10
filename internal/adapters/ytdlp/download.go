@@ -33,7 +33,8 @@ var (
 // Download downloads one video into dir at original quality, without any
 // transcoding (D28), together with its info.json, description, thumbnail and
 // subtitles, like tubeup does. dir must hold files of this one video only; it
-// is created when missing.
+// is created when missing. A relative dir is taken relative to the current
+// working directory, and the returned file paths are absolute.
 //
 // In mux mode (default) the best video and best audio are joined losslessly
 // into a container yt-dlp picks for their codecs. In separate mode they are
@@ -42,6 +43,12 @@ var (
 // The download fails with domain.ErrIncompleteDownload when partial files
 // remain. Empty .description and .annotations.xml files are deleted.
 func (r *Runner) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
+	// yt-dlp runs in dir and resolves -P against its own working directory,
+	// so a relative dir would be applied twice (dir/dir).
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return ports.Download{}, fmt.Errorf("resolve download directory: %w", err)
+	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return ports.Download{}, fmt.Errorf("create download directory: %w", err)
 	}
