@@ -125,7 +125,9 @@ func TestCatalogPluralKeysAreComplete(t *testing.T) {
 	}
 }
 
-// requiredKeys are the messages M1's CLI uses; removing one breaks callers.
+// requiredKeys are the shared messages planned for the bot and the dashboard
+// (milestones A1 and A3); the CLI's own cli.* keys are checked by
+// TestEveryCLIMessageIsTranslated in internal/cli.
 var requiredKeys = []string{
 	"archive.resolving", "archive.found.other", "archive.no_videos", "archive.item",
 	"archive.checking", "archive.skipped", "archive.downloading", "archive.download_progress",
