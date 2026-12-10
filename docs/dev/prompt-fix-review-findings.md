@@ -25,8 +25,8 @@ your future work on this repository.
 2. **Push every branch you created**: `git push -u origin feat/m1-server-telegram
    feat/m2-observer` (and the wip branch). Until now nothing was pushed: your work had no backup
    and CI never ran on it.
-3. **Stop switching branches in the shared folder.** Another agent and the owner use
-   `/home/ot4/Documents/YT2Aorg`. Create your own working copy once and work only there:
+3. **Stop switching branches in the shared folder.** Another agent and the owner use the
+   project folder you were started in. Create your own working copy once and work only there:
    `git worktree add ../YT2Aorg-mai feat/m1-server-telegram`. Leave the shared folder on `main`
    with a clean tree when you are done moving.
 
