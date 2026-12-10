@@ -349,7 +349,7 @@ install_unix_service() {
 # questions only when stdin and stdout are terminals; otherwise it installs the
 # tools without asking for keys. A failing setup never fails the install.
 run_setup_program() {
-	if [ "$install_service" -eq 1 ]; then
+	if [ "$install_service" -eq 1 ] && [ "$os" != darwin ]; then
 		if command -v runuser >/dev/null 2>&1; then
 			runuser -u yt2aorg -- env HOME="$service_home" YT2AORG_HOME="$service_home" \
 				IA_CONFIG_FILE="$service_home/ia.ini" "$bin_dir/$NAME" "$@"
@@ -368,6 +368,11 @@ run_setup_program() {
 		[ -t 0 ] && [ -t 1 ] || setup_flags="--non-interactive --skip-keys"
 		su yt2aorg -s /bin/sh -c \
 			"exec env HOME=$quoted_home YT2AORG_HOME=$quoted_home IA_CONFIG_FILE=$quoted_ia $quoted_bin setup $setup_flags"
+		return
+	fi
+	if [ "$install_service" -eq 1 ]; then
+		env HOME="$service_home" YT2AORG_HOME="$service_home" \
+			IA_CONFIG_FILE="$service_home/ia.ini" "$bin_dir/$NAME" "$@"
 		return
 	fi
 	"$bin_dir/$NAME" "$@"
