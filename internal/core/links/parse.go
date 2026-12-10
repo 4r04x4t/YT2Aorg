@@ -85,6 +85,9 @@ func Parse(raw string) (Target, error) {
 	case "youtu.be":
 		return parseShortLink(u)
 	}
+	// url.Parse keeps a raw query as typed; escape spaces so the canonical
+	// link is a single, stable token.
+	u.RawQuery = strings.ReplaceAll(u.RawQuery, " ", "%20")
 	return Target{Kind: KindOther, Canonical: u.String()}, nil
 }
 
