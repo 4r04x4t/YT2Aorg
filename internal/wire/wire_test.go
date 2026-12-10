@@ -3,6 +3,9 @@ package wire
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,11 +14,13 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
+	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // testSystem returns a System rooted in a temporary home with no tools on PATH.
@@ -352,6 +357,73 @@ func TestJobRunnerBuildsUploadArchiver(t *testing.T) {
 	archiver, ok := runner.(*app.Archiver)
 	if !ok || archiver.WorkDir != paths.Work {
 		t.Fatalf("runner = %+v", runner)
+	}
+}
+
+func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	getenv := sys.Getenv
+	sys.Getenv = func(key string) string {
+		if key == "YT2AORG_TELEGRAM_TOKEN" {
+			return "123456789:test-token"
+		}
+		return getenv(key)
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"Test","username":"test_bot"}}`)
+	}))
+	t.Cleanup(api.Close)
+	sys.TelegramOptions = []telegramadapter.Option{telegramadapter.WithServerURL(api.URL)}
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeYtDlp(t, w, paths)
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{
+		{ID: 10, Role: app.TelegramRoleAdmin, Language: "en"},
+		{ID: 20, Role: app.TelegramRoleUser, Language: "hu"},
+	}
+	store, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	service, transport, err := w.telegram(t.Context(), cfg, paths, store)
+	if err != nil {
+		t.Fatalf("telegram wiring: %v", err)
+	}
+	if service == nil || transport == nil {
+		t.Fatal("configured bot was not wired")
+	}
+	if err := service.Handle(t.Context(), ports.TelegramUpdate{
+		UserID: 10, ChatID: 100, Text: "/start",
+	}); err != nil {
+		t.Fatalf("send through fake Bot API: %v", err)
+	}
+}
+
+func TestTelegramWiringRequiresToken(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: app.TelegramRoleAdmin}}
+	store, err := w.openJobs(t.Context(), cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, _, err := w.telegram(t.Context(), cfg, paths, store); err == nil {
+		t.Fatal("configured Telegram bot started without a token")
 	}
 }
 

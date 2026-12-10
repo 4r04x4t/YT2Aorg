@@ -3,6 +3,7 @@ module github.com/4r04x4t/YT2Aorg
 go 1.27.0
 
 require (
+	github.com/go-telegram/bot v1.31.1
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
