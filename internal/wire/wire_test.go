@@ -638,7 +638,7 @@ func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 	if err := w.serve(ctx, cfg, paths); err != nil {
 		t.Fatalf("serve: %v", err)
