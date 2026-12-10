@@ -9,7 +9,7 @@ when it is implemented.
 | FreeBSD jail, systemd-nspawn, hardened systemd unit | planned |
 | Docker / Podman Compose | planned |
 | Oracle Cloud Always Free VM | planned |
-| Google Colab notebook | planned |
+| [Google Colab notebook](../../deploy/colab/YT2Aorg.ipynb) | ready once the first release is published |
 | Scaleway Serverless Jobs worker | planned |
 | Azure Container Apps Jobs worker | planned |
 | Telegram Serverless control plane | planned |
