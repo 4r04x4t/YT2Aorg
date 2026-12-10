@@ -71,21 +71,29 @@ func botFragments() []string {
 // Classify maps yt-dlp's stderr to a domain sentinel error, or nil when the
 // failure is not one of the known kinds. ERROR lines decide; other lines
 // (retry notices, warnings) only count as evidence of a bot check, so that a
-// warning such as "premium-only playlists exist" never misclassifies.
+// warning such as "premium-only playlists exist" never misclassifies. When
+// there is no ERROR line (a crash), every line except warnings decides.
+// URLs are removed first, so that ".../premium/..." in an "Unsupported URL"
+// message is not read as a members-only error.
 func Classify(stderr string) error {
-	normalized := normalize(stderr)
-	var errLines, otherLines []string
+	normalized := urlPattern.ReplaceAllString(normalize(stderr), "")
+	var errLines, crashLines, otherLines []string
 	for _, line := range strings.Split(normalized, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "error:") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "error:"):
 			errLines = append(errLines, line)
-		} else {
+		case strings.HasPrefix(trimmed, "warning:"):
+			otherLines = append(otherLines, line)
+		default:
+			crashLines = append(crashLines, line)
 			otherLines = append(otherLines, line)
 		}
 	}
-	errText := strings.Join(errLines, "\n")
 	if len(errLines) == 0 {
-		errText = normalized
+		errLines = crashLines
 	}
+	errText := strings.Join(errLines, "\n")
 	for _, r := range rules() {
 		if containsAny(errText, r.fragments) {
 			return r.kind
@@ -111,6 +119,9 @@ func containsAny(s string, fragments []string) bool {
 	}
 	return false
 }
+
+// urlPattern matches URLs in normalized (lowercase) text.
+var urlPattern = regexp.MustCompile(`[a-z][a-z0-9+.-]*://\S+`)
 
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
