@@ -99,7 +99,8 @@ behaviour until the access-management milestone adds concrete sessions and proxi
 yt-dlp section backfills. It records public video observations before queuing, applies interval or
 cron schedules, quiet hours, publication delay and daily caps, and checks Internet Archive before
 creating a new job. The RSS adapter only parses bounded Atom data; all queue policy remains in the
-core.
+core. A channel discovered during a scan is processed by the same `Dispatcher` and shared
+`Archiver` as a manually submitted link.
 
 `app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
 behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:

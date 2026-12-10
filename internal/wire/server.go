@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/rss"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
@@ -58,6 +59,11 @@ func (s *queueService) Add(
 	}
 	return (app.JobSubmitter{Store: s.Store, Resolver: s.resolver}).Submit(
 		ctx, urls, options, 0, 0)
+}
+
+func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths}
+	return shared.runner
 }
 
 func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
@@ -151,7 +157,15 @@ func (w *wiring) buildDefaultServer(
 			closer = nil
 		}
 	}()
-	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, logger)
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths}
+	closer = store
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, store.Close())
+			closer = nil
+		}
+	}()
+	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, shared, logger)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -169,7 +183,7 @@ func (w *wiring) buildDefaultServer(
 		dispatcher := &app.Dispatcher{
 			Store:          store,
 			Owner:          owner,
-			RunnerFactory:  w.jobRunner(cfg, paths),
+			RunnerFactory:  shared.runner,
 			Notifier:       telegramBot,
 			Cooldown:       cooldown,
 			LeaseTTL:       cfg.Server.Lease.Std(),
@@ -186,7 +200,28 @@ func (w *wiring) buildDefaultServer(
 			},
 		}
 		components = append(components, dispatcher.Run)
+		components = append(components, dispatcher.Run)
 	}
+	observer := &app.Observer{
+		Channels: store,
+		Jobs:     store,
+		Feed:     rss.New("https://www.youtube.com"),
+		Resolver: shared,
+		Archive:  shared,
+		Fetch: domain.FetchOptions{
+			CookiesFile:   cfg.Cookies,
+			Proxy:         cfg.Proxy,
+			Streams:       domain.StreamMode(cfg.Streams),
+			SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+		},
+		Now: w.sys.Now,
+		OnErr: func(err error) {
+			logger.Error("observer check failed", "error", err)
+		},
+	}
+	components = append(components, func(ctx context.Context) error {
+		return observer.Run(ctx, 30*time.Second)
+	})
 	if telegramTransport != nil {
 		components = append(components, func(ctx context.Context) error {
 			return telegramTransport.Run(ctx, telegramBot, telegramadapter.RunOptions{
@@ -283,31 +318,12 @@ func checkNamed(checks []cli.CheckItem, name string) bool {
 	return false
 }
 
-func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
-	var (
-		mu     sync.Mutex
-		runner app.ArchiveJobRunner
-	)
-	return func(ctx context.Context, _ domain.Job, _ func(app.Event)) (app.ArchiveJobRunner, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if runner != nil {
-			return runner, nil
-		}
-		built, err := w.newRunner(ctx, cfg, paths, true, nil)
-		if err != nil {
-			return nil, err
-		}
-		runner = built
-		return runner, nil
-	}
-}
-
 func (w *wiring) telegram(
 	ctx context.Context,
 	cfg config.Config,
 	paths config.Paths,
 	store *sqlstore.Store,
+	resolver ports.Resolver,
 	logger *slog.Logger,
 ) (*corebot.Bot, *telegramadapter.Transport, error) {
 	if len(cfg.Telegram.Users) == 0 {
@@ -327,9 +343,11 @@ func (w *wiring) telegram(
 	if err != nil {
 		return nil, nil, err
 	}
-	resolver, err := w.newYtDlp(ctx, cfg, paths)
-	if err != nil {
-		return nil, nil, err
+	if resolver == nil {
+		resolver, err = w.newYtDlp(ctx, cfg, paths)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	users := make([]corebot.User, len(cfg.Telegram.Users))
 	for i, user := range cfg.Telegram.Users {
@@ -340,6 +358,17 @@ func (w *wiring) telegram(
 		Resolver: resolver,
 		Client:   transport.Client(),
 		Users:    users,
+		Channels: &app.ChannelManager{
+			Channels: store,
+			Resolver: resolver,
+			Fetch: domain.FetchOptions{
+				CookiesFile:   cfg.Cookies,
+				Proxy:         cfg.Proxy,
+				Streams:       domain.StreamMode(cfg.Streams),
+				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+			},
+			Now: w.sys.Now,
+		},
 		DefaultOptions: domain.JobOptions{
 			Collection: cfg.Collection,
 			Fetch: domain.FetchOptions{

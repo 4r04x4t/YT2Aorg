@@ -71,6 +71,7 @@ func Deps(sys System, info buildinfo.Info) cli.Deps {
 		Setup:        w,
 		Prompt:       terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
 		NewJobs:      w.newJobService,
+		NewChannels:  w.newChannelService,
 		Serve:        w.serve,
 		ServerStatus: w.serverStatus,
 	}

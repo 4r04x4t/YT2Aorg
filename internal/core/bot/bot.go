@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -54,6 +55,7 @@ type Options struct {
 	Resolver       ports.Resolver
 	Client         ports.TelegramClient
 	Users          []User
+	Channels       *app.ChannelManager
 	DefaultOptions domain.JobOptions
 	// Check runs the existing system readiness checks. Empty means /check is
 	// not configured.
@@ -83,6 +85,7 @@ type Bot struct {
 	bundle         *i18n.Bundle
 	defaultOptions domain.JobOptions
 	users          map[int64]User
+	channels       *app.ChannelManager
 	maxPreviews    int
 	maxQueued      int
 	maxEntries     int
@@ -175,6 +178,7 @@ func New(options Options) (*Bot, error) {
 		bundle:         bundle,
 		defaultOptions: cloneJobOptions(options.DefaultOptions),
 		users:          users,
+		channels:       options.Channels,
 		maxPreviews:    maxPreviews,
 		maxQueued:      maxQueued,
 		maxEntries:     maxEntries,

@@ -26,6 +26,8 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 		"cli.serve.bot_on", "cli.serve.bot_off", "cli.serve.bot_reason.no_users",
 		"cli.serve.bot_reason.missing_token", "cli.serve.bot_reason.invalid_config",
 		"cli.serve.not_ready", "prompt.yes",
+		"cli.channels.added", "cli.channels.empty", "cli.channels.header", "cli.channels.paused",
+		"cli.channels.resumed", "cli.channels.removed", "cli.channels.updated",
 	}
 	for _, k := range []app.EventKind{app.EventChecking, app.EventDownloading, app.EventUploading, app.EventVerifying, app.EventDone} {
 		keys = append(keys, "cli.event."+string(k))

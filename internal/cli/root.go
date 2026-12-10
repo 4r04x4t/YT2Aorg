@@ -73,6 +73,7 @@ func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
 		newSetupCmd(deps, u),
 		newServeCmd(deps, u),
 		newJobsCmd(deps, u),
+		newChannelsCmd(deps, u),
 	)
 	return root
 }

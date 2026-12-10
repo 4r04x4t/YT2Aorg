@@ -83,6 +83,7 @@ a localized, secret-free failure hint.
 | `/cancel <id>` | Cancel one job |
 | `/history` | Completed, failed, skipped, blocked and cancelled jobs |
 | `/stats` | Queue totals |
+| `/channels ...` | Add, list, pause, resume, remove or set watched channels |
 | `/lang en`, `/lang hu` | Change the current language |
 | `/check` | Readiness checks for tools, keys, data and storage |
 | `/users` | Administrator-only allowlist |
