@@ -240,23 +240,57 @@ func TestScrubRealInfoJSON(t *testing.T) {
 		t.Error("IPv6 address left in the scrubbed document")
 	}
 
-	// Apart from the address, the document is unchanged.
+	// Signed media URLs, which work as bearer links until they expire, are gone.
+	for _, signed := range []string{"googlevideo.com", "mn=sn-", "/expire/", "expire=", "signature=", "/sig/"} {
+		if bytes.Contains(out, []byte(signed)) {
+			t.Errorf("scrubbed document still contains %q", signed)
+		}
+	}
+
+	// Apart from the address and the signed URLs, the document is unchanged.
 	expected := bytes.ReplaceAll(raw, []byte("203.0.113.7"), []byte("0.0.0.0"))
 	var want, got any
 	if err := json.Unmarshal(expected, &want); err != nil {
 		t.Fatal(err)
 	}
+	if n := blankSignedURLs(want); n != 29 {
+		t.Errorf("fixture holds %d signed URLs, want 29", n)
+	}
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Error("scrubbed document differs beyond the IP address")
+		t.Error("scrubbed document differs beyond the IP address and the signed URLs")
 	}
 
 	// The scrubbed document is still a valid info.json.
 	if _, err := domain.ParseInfo(out); err != nil {
 		t.Errorf("ParseInfo(scrubbed) = %v", err)
 	}
+}
+
+// blankSignedURLs empties, in place, the url and manifest_url values that are
+// signed YouTube media or subtitle links, and returns how many it emptied.
+func blankSignedURLs(v any) int {
+	n := 0
+	switch v := v.(type) {
+	case map[string]any:
+		for k, x := range v {
+			s, ok := x.(string)
+			if (k == "url" || k == "manifest_url") && ok &&
+				(strings.Contains(s, "googlevideo.com") || (strings.Contains(s, "expire=") && strings.Contains(s, "signature="))) {
+				v[k] = ""
+				n++
+				continue
+			}
+			n += blankSignedURLs(x)
+		}
+	case []any:
+		for _, x := range v {
+			n += blankSignedURLs(x)
+		}
+	}
+	return n
 }
 
 func TestScrubIsStable(t *testing.T) {
@@ -283,5 +317,68 @@ func TestScrubUnusualShapes(t *testing.T) {
 	want := `{"__files_to_move":true,"http_headers":"Cookie: x 0.0.0.0","n":-0}`
 	if string(out) != want {
 		t.Errorf("out = %s, want %s", out, want)
+	}
+}
+
+func TestScrubSignedMediaURLs(t *testing.T) {
+	in := `{
+		"url": "https://rr1---sn-abc.googlevideo.com/videoplayback?id=1",
+		"webpage_url": "https://www.youtube.com/watch?v=x",
+		"thumbnail": "https://i.ytimg.com/vi/x/hq.jpg?sqp=a&rs=b",
+		"formats": [
+			{"url": "https://cdn.example/v.mp4?expire=1&sig=abc", "manifest_url": "https://manifest.googlevideo.com/api/manifest/dash/expire/1/sig/2",
+			 "fragment_base_url": "https://cdn.example/base/?Expire=1&LSig=z",
+			 "fragments": [{"url": "https://cdn.example/f1?expire=1&signature=s", "path": "sq/1?expire=1&sig=s", "duration": 5}, {"path": "sq/2"}, "x", {"url": 3}]},
+			{"url": "https://cdn.example/v.mp4?sig=only", "manifest_url": "https://cdn.example/m.m3u8?expire=1",
+			 "fragments": [{"url": "https://cdn.example/f1?nosig=1&expire=2"}]},
+			{"url": "https://notgooglevideo.com/v", "fragment_base_url": "::bad url::", "path": "/x?expire=1&sig=y"}
+		],
+		"fragments": "not a list",
+		"subtitles": {"en": [{"url": "https://www.youtube.com/api/timedtext?v=x&expire=1&signature=s", "ext": "vtt"}]}
+	}`
+	out, err := Scrub([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"url":         "",
+		"webpage_url": "https://www.youtube.com/watch?v=x",
+		"thumbnail":   "https://i.ytimg.com/vi/x/hq.jpg?sqp=a&rs=b",
+		"formats": []any{
+			map[string]any{"url": "", "manifest_url": "", "fragment_base_url": "",
+				"fragments": []any{map[string]any{"url": "", "path": "", "duration": 5.0}, map[string]any{"path": "sq/2"}, "x", map[string]any{"url": 3.0}}},
+			map[string]any{"url": "https://cdn.example/v.mp4?sig=only", "manifest_url": "https://cdn.example/m.m3u8?expire=1",
+				"fragments": []any{map[string]any{"url": "https://cdn.example/f1?nosig=1&expire=2"}}},
+			map[string]any{"url": "https://notgooglevideo.com/v", "fragment_base_url": "::bad url::", "path": "/x?expire=1&sig=y"},
+		},
+		"fragments": "not a list",
+		"subtitles": map[string]any{"en": []any{map[string]any{"url": "", "ext": "vtt"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Scrub =\n%s\nwant\n%#v", out, want)
+	}
+}
+
+func TestIsSignedMediaURL(t *testing.T) {
+	tests := map[string]bool{
+		"https://googlevideo.com/x":                            true,
+		"https://RR1---SN-x.GoogleVideo.com:443/videoplayback": true,
+		"//rr1.googlevideo.com/videoplayback":                  true,
+		"https://evilgooglevideo.com/x":                        false,
+		"https://googlevideo.com.evil.example/x":               false,
+		"https://h/x?a=1&expire=2&lsig=3":                      true,
+		"https://h/x;expire=2;sig=3":                           true,
+		"https://h/x?myexpire=2&sig=3":                         false,
+		"https://h/x?expire=2&nosig=3":                         false,
+		"":                                                     false,
+	}
+	for in, want := range tests {
+		if got := isSignedMediaURL(in); got != want {
+			t.Errorf("isSignedMediaURL(%q) = %v, want %v", in, got, want)
+		}
 	}
 }
