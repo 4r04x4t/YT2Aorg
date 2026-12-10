@@ -1,0 +1,17 @@
+{
+  "identifier": "soundcloud-some-artist-some-track",
+  "metadata": {
+    "channel": "https://soundcloud.com/some-artist",
+    "collection": "opensource_audio",
+    "creator": "Some Artist",
+    "date": "2020-03-01",
+    "description": "line one<br>line two<br>line three\rstill three",
+    "licenseurl": null,
+    "mediatype": "audio",
+    "originalurl": "https://soundcloud.com/some-artist/some-track",
+    "scanner": "TubeUp Video Stream Mirroring Application 2026.5.8",
+    "subject": "Soundcloud;video;ambient;chill;",
+    "title": "Some Track",
+    "year": "2020"
+  }
+}
