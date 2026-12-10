@@ -104,6 +104,9 @@ type Options struct {
 	// OnEvent, when set, receives progress for this run. It overrides
 	// Archiver.OnEvent so a shared Archiver can serve concurrent jobs.
 	OnEvent func(Event)
+	// ResumeIdentifier identifies this job's own partially uploaded item.
+	// It is runtime state and is never serialized into durable job options.
+	ResumeIdentifier string
 }
 
 // Archive processes every video behind url and reports the outcome of each.
@@ -192,10 +195,15 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	a.emit(opts, EventChecking, &res)
 
 	quick := domain.Info{ID: entry.ID, Extractor: entry.Extractor, WebpageURL: entry.URL, Title: entry.Title}
+	var existingFiles []string
 	if existing, found, err := a.Store.Find(ctx, quick); err != nil {
 		return res.fail(fmt.Errorf("check archive: %w", err))
-	} else if found && (existing.HasMedia || !opts.FillIncomplete) {
-		return res.skip(existing)
+	} else if found {
+		files, skip := existingItemDecision(existing, opts)
+		if skip {
+			return res.skip(existing)
+		}
+		existingFiles = files
 	}
 
 	info, err := a.Resolver.Probe(ctx, entry.URL, opts.Fetch)
@@ -207,8 +215,12 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	if res.Identifier != a.Items.Identifier(quick) {
 		if existing, found, err := a.Store.Find(ctx, info); err != nil {
 			return res.fail(fmt.Errorf("check archive: %w", err))
-		} else if found && (existing.HasMedia || !opts.FillIncomplete) {
-			return res.skip(existing)
+		} else if found {
+			files, skip := existingItemDecision(existing, opts)
+			if skip {
+				return res.skip(existing)
+			}
+			existingFiles = files
 		}
 	}
 	if err := checkPolicy(info, opts); err != nil {
@@ -227,7 +239,14 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	if claim.maxFilesize > 0 {
 		opts.Fetch.MaxFilesize = claim.maxFilesize
 	}
-	return a.transfer(ctx, &res, opts, claim.dir)
+	return a.transfer(ctx, &res, opts, claim.dir, existingFiles)
+}
+
+func existingItemDecision(existing domain.ExistingItem, opts Options) ([]string, bool) {
+	if existing.Identifier == opts.ResumeIdentifier {
+		return append([]string(nil), existing.Files...), false
+	}
+	return nil, existing.HasMedia || !opts.FillIncomplete
 }
 
 // checkPolicy applies the archiving rules that depend on the video's state.
@@ -249,7 +268,13 @@ func checkPolicy(info domain.Info, opts Options) error {
 }
 
 // transfer downloads, scrubs, uploads, verifies and deletes one video.
-func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options, base string) Result {
+func (a *Archiver) transfer(
+	ctx context.Context,
+	res *Result,
+	opts Options,
+	base string,
+	existingFiles []string,
+) Result {
 	dir := filepath.Join(base, res.Identifier)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return res.fail(fmt.Errorf("create work directory: %w", err))
@@ -269,16 +294,33 @@ func (a *Archiver) transfer(ctx context.Context, res *Result, opts Options, base
 	item := domain.Item{Identifier: res.Identifier, Metadata: a.Items.Metadata(dl.Info, opts.Collection, opts.Meta), Files: dl.Files}
 	res.Metadata = item.Metadata
 
+	uploadItem := item
+	if len(existingFiles) > 0 {
+		uploaded := make(map[string]bool, len(existingFiles))
+		for _, name := range existingFiles {
+			uploaded[name] = true
+		}
+		uploadItem.Files = make([]domain.File, 0, len(item.Files))
+		for _, file := range item.Files {
+			if !uploaded[file.Name] {
+				uploadItem.Files = append(uploadItem.Files, file)
+			}
+		}
+	}
 	release, err := a.acquireUpload(ctx)
 	if err != nil {
 		return res.fail(err)
 	}
 	a.emit(opts, EventUploading, res)
-	err = a.Store.Upload(ctx, item)
+	if len(uploadItem.Files) > 0 {
+		err = a.Store.Upload(ctx, uploadItem)
+	} else {
+		err = nil
+	}
 	release()
 	// Uploaded bytes count even when the upload or verification fails; an
 	// interrupted upload is charged in full, to stay on the safe side.
-	a.charge(ctx, filesSize(item.Files))
+	a.charge(ctx, filesSize(uploadItem.Files))
 	if err != nil {
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
