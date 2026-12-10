@@ -2,6 +2,7 @@ package iarchive
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -91,8 +92,11 @@ func TestCustomHTTPClientKeepsRedirectPolicy(t *testing.T) {
 		})
 	}
 
-	if _, err := get("/to-plain"); err == nil || !strings.Contains(err.Error(), ErrInsecureURL.Error()) {
+	if _, err := get("/to-plain"); !errors.Is(err, ErrInsecureURL) {
 		t.Errorf("redirect to http: err = %v, want ErrInsecureURL", err)
+	}
+	if s := rec.all(); len(s) != 0 {
+		t.Errorf("an insecure redirect must not be retried: sleeps = %v", s)
 	}
 	if n := plainHits.Load(); n != 0 {
 		t.Errorf("plain HTTP server got %d requests", n)

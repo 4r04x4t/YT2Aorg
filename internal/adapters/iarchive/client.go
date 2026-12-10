@@ -2,6 +2,8 @@ package iarchive
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -27,7 +29,10 @@ const (
 // only ever sent over HTTPS.
 var ErrInsecureURL = errors.New("internet archive endpoint must use https")
 
-// RetryPolicy controls retries of failed requests: network errors, HTTP 429
+// errTooManyRedirects stops a redirect chain longer than 10.
+var errTooManyRedirects = errors.New("stopped after 10 redirects")
+
+// RetryPolicy controls retries of failed requests: transient network errors, HTTP 429
 // and 5xx (including IA-S3's 503 SlowDown). The n-th retry waits a random
 // time in [d/2, d] with d = BaseDelay·2^(n-1) capped at MaxDelay, or longer
 // when the server sends Retry-After.
@@ -220,7 +225,7 @@ func httpsOnlyRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("%w: redirect to %s", ErrInsecureURL, req.URL.Redacted())
 	}
 	if len(via) >= 10 {
-		return errors.New("stopped after 10 redirects")
+		return errTooManyRedirects
 	}
 	return nil
 }
@@ -281,6 +286,45 @@ func (c *Client) redact(s string) string {
 	return s
 }
 
+// redactedError is an error whose message has the client's keys removed.
+// It keeps the original error in the chain for errors.Is and errors.As.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// redactErr wraps err so that its message never contains the keys.
+func (c *Client) redactErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &redactedError{msg: c.redact(err.Error()), err: err}
+}
+
+// retryableTransport reports whether an error of http.Client.Do may succeed
+// when the request is sent again. Redirect-policy rejections, too many
+// redirects and certificate or TLS protocol failures are permanent; other
+// transport errors (resets, EOF, timeouts, DNS) are treated as transient.
+func retryableTransport(err error) bool {
+	var (
+		certErr    *tls.CertificateVerificationError
+		unknownCA  x509.UnknownAuthorityError
+		hostErr    x509.HostnameError
+		invalidErr x509.CertificateInvalidError
+		recordErr  tls.RecordHeaderError
+	)
+	switch {
+	case errors.Is(err, ErrInsecureURL), errors.Is(err, errTooManyRedirects),
+		errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr),
+		errors.As(err, &invalidErr), errors.As(err, &recordErr):
+		return false
+	}
+	return true
+}
+
 func retryable(status int) bool {
 	return status == http.StatusTooManyRequests || status >= 500
 }
@@ -302,7 +346,10 @@ func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Requ
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			err = errors.New(c.redact(err.Error()))
+			err = c.redactErr(err)
+			if !retryableTransport(err) {
+				return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Redacted(), err)
+			}
 		case retryable(resp.StatusCode):
 			wait = c.retryAfter(resp.Header.Get("Retry-After"))
 			err = c.readHTTPError(resp)

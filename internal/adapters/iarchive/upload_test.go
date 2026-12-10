@@ -199,6 +199,10 @@ func TestUploadValidation(t *testing.T) {
 		{name: "missing local file", mutate: func(i *domain.Item) { i.Files[0].Path = filepath.Join(t.TempDir(), "gone") }},
 		{name: "directory instead of file", mutate: func(i *domain.Item) { i.Files[0].Path = t.TempDir() }},
 		{name: "no credentials", creds: Credentials{}},
+		{name: "metadata key with space", mutate: func(i *domain.Item) { i.Metadata["bad key"] = []string{"v"} }},
+		{name: "metadata key with colon", mutate: func(i *domain.Item) { i.Metadata["a:b"] = []string{"v"} }},
+		{name: "empty metadata key", mutate: func(i *domain.Item) { i.Metadata[""] = []string{"v"} }},
+		{name: "non-ASCII metadata key", mutate: func(i *domain.Item) { i.Metadata["tïtle"] = []string{"v"} }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -207,7 +211,7 @@ func TestUploadValidation(t *testing.T) {
 				tt.mutate(&item)
 			}
 			fake := newFakeIA(t)
-			c, _ := newTestClient(t, fake)
+			c, rec := newTestClient(t, fake)
 			if tt.mutate == nil {
 				c.creds = tt.creds
 			}
@@ -216,6 +220,9 @@ func TestUploadValidation(t *testing.T) {
 			}
 			if n := len(fake.recordedPuts()); n != 0 {
 				t.Errorf("%d files uploaded despite invalid input", n)
+			}
+			if s := rec.all(); len(s) != 0 {
+				t.Errorf("invalid input was retried: sleeps = %v", s)
 			}
 		})
 	}

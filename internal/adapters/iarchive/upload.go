@@ -77,6 +77,11 @@ func (c *Client) checkUpload(item domain.Item) error {
 	if len(item.Files) == 0 {
 		return fmt.Errorf("upload %s: no files", item.Identifier)
 	}
+	for key := range item.Metadata {
+		if !validMetaKey(key) {
+			return fmt.Errorf("upload %s: invalid metadata key %q", item.Identifier, key)
+		}
+	}
 	for _, f := range item.Files {
 		if f.Name == "" || strings.HasPrefix(f.Name, "/") || slices.Contains(strings.Split(f.Name, "/"), "..") {
 			return fmt.Errorf("upload %s: invalid file name %q", item.Identifier, f.Name)
@@ -181,6 +186,21 @@ func metadataHeaders(md domain.Metadata) http.Header {
 		}
 	}
 	return h
+}
+
+// validMetaKey reports whether key can be sent in an x-archive-meta-*
+// header name: a non-empty ASCII HTTP token (RFC 9110). archive.org keys are
+// letters, digits, "-" and "_" in practice.
+func validMetaKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if c := key[i]; !isUnreserved(c) && strings.IndexByte("!#$%&'*+^`|", c) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // metaHeaderValue returns v, or IA's uri(<percent-encoded UTF-8>) form when v
