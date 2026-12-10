@@ -25,11 +25,24 @@ func parseYouTube(u *url.URL, followAttribution bool) (Target, error) {
 
 // routeFor selects the parser for the first path segment.
 func routeFor(first string, followAttribution bool) route {
+	if strings.HasPrefix(first, "@") {
+		return parseHandle
+	}
 	switch strings.ToLower(first) {
 	case "watch":
 		return parseWatch
 	case "shorts", "live", "embed", "v", "e":
 		return parsePathVideo
+	case "playlist":
+		return parsePlaylist
+	case "channel", "browse":
+		return parseChannelID
+	case "c", "user":
+		return parseLegacyChannel
+	case "clip":
+		return parseClip
+	case "post":
+		return parsePost
 	case "attribution_link":
 		if followAttribution {
 			return parseAttribution
@@ -49,7 +62,11 @@ func parseShortLink(u *url.URL) (Target, error) {
 
 // parseWatch parses /watch?v=<id>.
 func parseWatch(u *url.URL, segs []string) (Target, error) {
-	id := u.Query().Get("v")
+	q := u.Query()
+	id := q.Get("v")
+	if len(segs) == 1 && id == "" && q.Has("list") {
+		return parsePlaylist(u, segs)
+	}
 	if len(segs) != 1 || !isVideoID(id) {
 		return fail("watch link has no valid video ID")
 	}
@@ -59,6 +76,9 @@ func parseWatch(u *url.URL, segs []string) (Target, error) {
 // parsePathVideo parses /shorts/<id>, /live/<id>, /embed/<id>, /v/<id> and
 // /e/<id>.
 func parsePathVideo(u *url.URL, segs []string) (Target, error) {
+	if len(segs) == 2 && strings.EqualFold(segs[0], "embed") && segs[1] == "videoseries" {
+		return parsePlaylist(u, segs[:1])
+	}
 	if len(segs) != 2 || !isVideoID(segs[1]) {
 		return fail("link has no valid video ID")
 	}
@@ -117,6 +137,16 @@ func isVideoID(s string) bool {
 // RD… mixes and the like).
 func isListID(s string) bool {
 	return len(s) >= 2 && len(s) <= 128 && isIDChars(s)
+}
+
+// isOpaqueID reports whether s looks like a clip or post ID.
+func isOpaqueID(s string) bool {
+	return isListID(s)
+}
+
+// isChannelID reports whether s is "UC" followed by 22 ID characters.
+func isChannelID(s string) bool {
+	return len(s) == 24 && strings.HasPrefix(s, "UC") && isIDChars(s)
 }
 
 // isIDChars reports whether s consists only of [A-Za-z0-9_-].
