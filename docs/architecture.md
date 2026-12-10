@@ -108,6 +108,10 @@ The default yt-dlp recorder pipes the original stream through ffmpeg in stream-c
 adds a file without resending item metadata. Only after verification and `uploaded_at` persistence
 is the local segment deleted.
 
+The live side-file stage parses only `live_chat.json` records published in the broadcast. The
+`livechat` core writes escaped offline HTML and a path-safe avatar zip; the avatar adapter downloads
+only referenced image hosts with same-host redirects, timeouts and byte limits.
+
 `app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
 behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:
 token loading, Bot API conversion, document download, long polling and secret-verified webhooks.

@@ -19,6 +19,11 @@ func TestRecordPipesYtDlpIntoSegmentingFFmpeg(t *testing.T) {
 	request := ports.LiveRecordRequest{
 		JobID: "job", ID: "video", URL: "https://example.test/live",
 		Dir: t.TempDir(), SegmentDuration: 30 * time.Minute, ResumeSequence: 1,
+		Chat: domain.ChatMessages,
+	}
+	chatPath := filepath.Join(request.Dir, "video.live_chat.json")
+	if err := os.WriteFile(chatPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	runner := fakeLiveRunner(t, fakeFFmpegConfig{Segments: 2})
 	var sequences []int
@@ -31,7 +36,8 @@ func TestRecordPipesYtDlpIntoSegmentingFFmpeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !result.LiveFromStart || !result.Ended || len(sequences) != 2 ||
-		sequences[0] != 1 || sequences[1] != 2 {
+		sequences[0] != 1 || sequences[1] != 2 || len(result.Files) != 1 ||
+		result.Files[0].Name != filepath.Base(chatPath) {
 		t.Fatalf("result=%+v sequences=%v", result, sequences)
 	}
 }

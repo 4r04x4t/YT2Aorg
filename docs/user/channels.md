@@ -50,6 +50,11 @@ Running streams are queued as live jobs. The recorder requests the platform's av
 stream-copies 45-minute segments, appends each verified segment to one item and deletes it before
 exposing the next checkpoint. A restart resumes with the first segment that has no upload marker.
 
+With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
+self-contained `<id>.live_chat.html`. `--chat messages+avatars` additionally saves one bounded image
+per author in `<id>.chat_avatars.zip`. No profile pages are visited and no cross-stream people
+database is maintained.
+
 Telegram users can run `/channels list`, `add`, `pause`, `resume`, `remove` and `set`. The same
 ownership rules as `/job` apply: administrators can manage every channel, while users can manage
 only channels they added.
