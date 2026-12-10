@@ -1,7 +1,51 @@
 # Configuration
 
-YT2Aorg has no configuration yet: the only command, `yt2aorg version`, takes no settings.
+YT2Aorg reads an optional YAML file. Every key is optional; unknown keys are rejected so typos are
+caught. Secrets (Internet Archive keys, bot tokens) are **not** stored here: they come from the
+environment or the `internetarchive` `ia.ini` file.
 
-This page will list every configuration key and environment variable, with defaults, as they are
-added. Secrets (Internet Archive keys, bot tokens, proxy credentials) will only ever be read from
-the environment, a provider's secret store, or a file with `0600` permissions.
+## Where files live
+
+| System | config.yaml | Data | Work (downloads in progress) |
+|---|---|---|---|
+| Linux, FreeBSD | `$XDG_CONFIG_HOME/yt2aorg` (`~/.config/yt2aorg`) | `$XDG_DATA_HOME/yt2aorg` (`~/.local/share/yt2aorg`) | `$XDG_CACHE_HOME/yt2aorg/work` |
+| macOS | `~/Library/Application Support/yt2aorg` | same | `~/Library/Caches/yt2aorg/work` |
+| Windows | `%APPDATA%\yt2aorg` | `%LOCALAPPDATA%\yt2aorg` | `%LOCALAPPDATA%\yt2aorg\work` |
+
+`YT2AORG_HOME=/some/dir` puts everything under one directory (handy for jails and containers).
+Tools installed by `yt2aorg setup` go to `<data>/bin`.
+
+## config.yaml
+
+```yaml
+collection: my_collection        # default Internet Archive collection
+work_dir: /srv/yt2aorg/work      # override the work directory
+reserve: 1GB                     # free space that must remain after a download (default 1GB)
+max_work: 9GiB                   # storage cap: largest download allowed (default: none)
+data_cap:
+  limit: 100GB                   # downloaded + uploaded bytes per period (default: none)
+  period: month                  # day or month (default month)
+threads:
+  downloads: 1                   # videos downloaded in parallel, 1-16 (default 1)
+  uploads: 1                     # uploads in parallel, 1-8 (default 1)
+  fragments: 1                   # yt-dlp concurrent fragments per video, 1-32 (default 1)
+rate_limit:
+  download: 5MB                  # bytes per second, 0 = unlimited (default)
+  upload: 0
+  sleep_requests: 1s             # pause between metadata requests (default 1s)
+  sleep_min: 5s                  # random pause between two videos (default 5s-15s)
+  sleep_max: 15s
+proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h
+cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session
+streams: mux                     # mux (join best video+audio losslessly) or separate
+include_members_only: false      # archive members-only videos instead of skipping them
+```
+
+Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
+(powers of 1024), case-insensitive. Durations use Go syntax: `750ms`, `5s`, `2m`.
+
+If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
+`chmod 600` on it. Passwords are shown as `****` in every message.
+
+> The settings take effect with the `archive` command (first release). Per-site and per-channel
+> overrides arrive with `yt2aorg serve`.

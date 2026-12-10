@@ -1,0 +1,227 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestParseByteSize(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    ByteSize
+		wantErr bool
+	}{
+		{in: "0", want: 0},
+		{in: "1024", want: 1024},
+		{in: "10GB", want: 10_000_000_000},
+		{in: "10 GiB", want: 10 << 30},
+		{in: "1.5TB", want: 1_500_000_000_000},
+		{in: "500mib", want: 500 << 20},
+		{in: "2k", want: 2000},
+		{in: "3 KiB", want: 3 << 10},
+		{in: " 7 B ", want: 7},
+		{in: "", wantErr: true},
+		{in: "-1GB", wantErr: true},
+		{in: "ten", wantErr: true},
+		{in: "5 parsecs", wantErr: true},
+		{in: "99999999999999999999", wantErr: true},
+		{in: "1e30TB", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParseByteSize(tt.in)
+			if tt.wantErr {
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("err = %v, want ErrInvalid", err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("ParseByteSize(%q) = %d, %v; want %d", tt.in, got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestByteSizeString(t *testing.T) {
+	tests := map[ByteSize]string{0: "0 B", 999: "999 B", 1500: "1.5 kB", 10_000_000_000: "10.0 GB", 1_500_000_000_000: "1.5 TB"}
+	for in, want := range tests {
+		if got := in.String(); got != want {
+			t.Errorf("%d.String() = %q, want %q", uint64(in), got, want)
+		}
+	}
+}
+
+func writeConfig(t *testing.T, content string, perm os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), perm); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoad(t *testing.T) {
+	path := writeConfig(t, `
+collection: my_collection
+work_dir: /srv/yt2aorg/work
+reserve: 2GB
+max_work: 9GiB
+data_cap:
+  limit: 100GB
+  period: month
+proxy: socks5://127.0.0.1:9050
+cookies: /etc/yt2aorg/cookies.txt
+streams: separate
+include_members_only: true
+`, 0o600)
+	cfg, warn, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warn != "" {
+		t.Errorf("unexpected warning %q", warn)
+	}
+	if cfg.Collection != "my_collection" || cfg.WorkDir != "/srv/yt2aorg/work" || cfg.Reserve != 2_000_000_000 ||
+		cfg.MaxWork != 9<<30 || cfg.DataCap.Limit != 100_000_000_000 || cfg.DataCap.Period != PeriodMonth ||
+		cfg.Proxy != "socks5://127.0.0.1:9050" || cfg.Cookies != "/etc/yt2aorg/cookies.txt" ||
+		cfg.Streams != "separate" || !cfg.IncludeMembersOnly {
+		t.Errorf("cfg = %+v", cfg)
+	}
+}
+
+func TestLoadMissingFileGivesDefaults(t *testing.T) {
+	cfg, _, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg != Default() {
+		t.Errorf("cfg = %+v, want defaults", cfg)
+	}
+	if cfg.Reserve != 1_000_000_000 || cfg.Streams != "mux" || cfg.DataCap.Period != PeriodMonth {
+		t.Errorf("defaults = %+v", cfg)
+	}
+}
+
+func TestLoadRejectsBadFiles(t *testing.T) {
+	tests := map[string]string{
+		"unknown key":    "colection: typo\n",
+		"bad size":       "reserve: lots\n",
+		"bad period":     "data_cap:\n  limit: 1GB\n  period: fortnight\n",
+		"bad streams":    "streams: transcode\n",
+		"bad proxy":      "proxy: ftp://example.com\n",
+		"proxy no host":  "proxy: http://\n",
+		"not yaml":       "collection: [\n",
+		"bad collection": "collection: \"has spaces\"\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := Load(writeConfig(t, content, 0o600))
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestLoadErrorNeverShowsProxyPassword(t *testing.T) {
+	_, _, err := Load(writeConfig(t, "proxy: ftp://user:s3cret@example.com\n", 0o600))
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadWarnsOnReadableFileWithSecrets(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	path := writeConfig(t, "proxy: http://user:pw@proxy.example:8080\n", 0o644)
+	_, warn, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warn, "chmod 600") || strings.Contains(warn, "pw@") {
+		t.Errorf("warn = %q", warn)
+	}
+}
+
+func TestLoadUnreadable(t *testing.T) {
+	if _, _, err := Load(t.TempDir()); err == nil {
+		t.Fatal("loading a directory should fail")
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	tests := map[string]string{ //nolint:gosec // fake credentials that test redaction
+		"http://user:pw@host:1": "http://user:****@host:1",
+		"socks5://host:9050":    "socks5://host:9050",
+		"http://onlyuser@host":  "http://onlyuser@host",
+		"::not a url::":         "****",
+		"":                      "",
+	}
+	for in, want := range tests {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLoadThreadsAndRateLimits(t *testing.T) {
+	cfg, _, err := Load(writeConfig(t, `
+threads:
+  downloads: 2
+  uploads: 3
+  fragments: 8
+rate_limit:
+  download: 5MB
+  upload: 2MiB
+  sleep_requests: 750ms
+  sleep_min: 5s
+  sleep_max: 30s
+`, 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, rl := cfg.Threads, cfg.RateLimit
+	if th.Downloads != 2 || th.Uploads != 3 || th.Fragments != 8 {
+		t.Errorf("threads = %+v", th)
+	}
+	if rl.Download != 5_000_000 || rl.Upload != 2<<20 || rl.SleepRequests.String() != "750ms" ||
+		rl.SleepMin.String() != "5s" || rl.SleepMax.String() != "30s" {
+		t.Errorf("rate_limit = %+v", rl)
+	}
+}
+
+func TestThreadAndRateLimitDefaults(t *testing.T) {
+	d := Default()
+	if d.Threads != (Threads{Downloads: 1, Uploads: 1, Fragments: 1}) {
+		t.Errorf("threads defaults = %+v", d.Threads)
+	}
+	if d.RateLimit.Download != 0 || d.RateLimit.SleepRequests.String() != "1s" ||
+		d.RateLimit.SleepMin.String() != "5s" || d.RateLimit.SleepMax.String() != "15s" {
+		t.Errorf("rate_limit defaults = %+v", d.RateLimit)
+	}
+}
+
+func TestLoadRejectsBadThreadsAndRateLimits(t *testing.T) {
+	tests := map[string]string{
+		"zero downloads":    "threads:\n  downloads: 0\n",
+		"too many uploads":  "threads:\n  uploads: 99\n",
+		"too many frags":    "threads:\n  fragments: 64\n",
+		"bad duration":      "rate_limit:\n  sleep_min: soon\n",
+		"negative duration": "rate_limit:\n  sleep_requests: -1s\n",
+		"min above max":     "rate_limit:\n  sleep_min: 30s\n  sleep_max: 5s\n",
+		"bad rate":          "rate_limit:\n  download: fast\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := Load(writeConfig(t, content, 0o600)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
