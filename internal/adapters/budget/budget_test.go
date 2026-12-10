@@ -1,0 +1,146 @@
+package budget
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func clockAt(s string) func() time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(err)
+	}
+	return func() time.Time { return t }
+}
+
+func TestUnlimited(t *testing.T) {
+	b := New(filepath.Join(t.TempDir(), "usage.json"), 0, Month)
+	rem, limited, err := b.Remaining(context.Background())
+	if err != nil || limited || rem != 0 {
+		t.Fatalf("Remaining = %d %v %v", rem, limited, err)
+	}
+	if err := b.Record(context.Background(), 10); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecordAndRemaining(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "usage.json")
+	b := New(path, 1000, Month, WithClock(clockAt("2026-12-10T10:00:00Z")))
+	ctx := context.Background()
+	if err := b.Record(ctx, 300); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Record(ctx, 200); err != nil {
+		t.Fatal(err)
+	}
+	rem, limited, err := b.Remaining(ctx)
+	if err != nil || !limited || rem != 500 {
+		t.Fatalf("Remaining = %d %v %v", rem, limited, err)
+	}
+	// A new instance reads the persisted usage.
+	b2 := New(path, 1000, Month, WithClock(clockAt("2026-12-31T23:59:59Z")))
+	if rem, _, _ := b2.Remaining(ctx); rem != 500 {
+		t.Errorf("persisted remaining = %d", rem)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm()&0o077 != 0 && !isWindows() {
+		t.Errorf("usage file permissions: %v %v", st, err)
+	}
+}
+
+func TestPeriodRollover(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	ctx := context.Background()
+	if err := New(path, 1000, Month, WithClock(clockAt("2026-12-31T23:00:00Z"))).Record(ctx, 900); err != nil {
+		t.Fatal(err)
+	}
+	rem, _, _ := New(path, 1000, Month, WithClock(clockAt("2027-01-01T00:00:01Z"))).Remaining(ctx)
+	if rem != 1000 {
+		t.Errorf("after month rollover remaining = %d, want 1000", rem)
+	}
+	if err := New(path, 1000, Day, WithClock(clockAt("2026-12-10T23:00:00Z"))).Record(ctx, 400); err != nil {
+		t.Fatal(err)
+	}
+	if rem, _, _ := New(path, 1000, Day, WithClock(clockAt("2026-12-11T00:00:00Z"))).Remaining(ctx); rem != 1000 {
+		t.Errorf("after day rollover remaining = %d", rem)
+	}
+}
+
+func TestOverspendClampsToZero(t *testing.T) {
+	b := New(filepath.Join(t.TempDir(), "usage.json"), 100, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+	if err := b.Record(context.Background(), 250); err != nil {
+		t.Fatal(err)
+	}
+	if rem, _, _ := b.Remaining(context.Background()); rem != 0 {
+		t.Errorf("remaining = %d, want 0", rem)
+	}
+}
+
+func TestCorruptFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := New(path, 100, Day).Remaining(context.Background()); err == nil {
+		t.Fatal("want error for corrupt usage file")
+	}
+}
+
+func TestNegativeRecordIgnored(t *testing.T) {
+	b := New(filepath.Join(t.TempDir(), "usage.json"), 100, Day)
+	if err := b.Record(context.Background(), -5); err != nil {
+		t.Fatal(err)
+	}
+	if rem, _, _ := b.Remaining(context.Background()); rem != 100 {
+		t.Errorf("remaining = %d", rem)
+	}
+}
+
+func TestCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := New(filepath.Join(t.TempDir(), "usage.json"), 100, Day)
+	if _, _, err := b.Remaining(ctx); err == nil {
+		t.Error("Remaining should fail on cancelled context")
+	}
+	if err := b.Record(ctx, 1); err == nil {
+		t.Error("Record should fail on cancelled context")
+	}
+}
+
+func TestReadAndWriteErrors(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	// The usage path is a directory: reading fails.
+	if _, _, err := New(dir, 100, Day).Remaining(ctx); err == nil {
+		t.Error("Remaining on a directory should fail")
+	}
+	if err := New(dir, 100, Day).Record(ctx, 1); err == nil {
+		t.Error("Record on a directory should fail")
+	}
+	// The parent is a regular file: creating the directory fails.
+	parent := filepath.Join(dir, "file")
+	if err := os.WriteFile(parent, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(filepath.Join(parent, "usage.json"), 100, Day).Record(ctx, 1); err == nil {
+		t.Error("Record under a file should fail")
+	}
+}
+
+func TestSaveIntoReadOnlyDirectory(t *testing.T) {
+	if isWindows() || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions and a non-root user")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // directories need the execute bit
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // restore so TempDir cleanup works
+	if err := New(filepath.Join(dir, "usage.json"), 100, Day).Record(context.Background(), 1); err == nil {
+		t.Error("Record into a read-only directory should fail")
+	}
+}

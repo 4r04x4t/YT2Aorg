@@ -1,0 +1,149 @@
+// Package budget implements the data cap (ports.DataBudget) with a small JSON
+// file that counts the bytes transferred in the current day or month.
+package budget
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Period is the length of a data-cap period.
+type Period string
+
+// Supported periods.
+const (
+	Day   Period = "day"
+	Month Period = "month"
+)
+
+// File is a data cap stored in a JSON file. It is safe for concurrent use
+// within one process.
+type File struct {
+	path   string
+	limit  int64
+	period Period
+	now    func() time.Time
+	mu     sync.Mutex
+}
+
+// Option configures a File.
+type Option func(*File)
+
+// WithClock sets the time source (tests).
+func WithClock(now func() time.Time) Option {
+	return func(f *File) { f.now = now }
+}
+
+// New returns a data cap of limit bytes per period stored at path. A limit of
+// 0 means no cap.
+func New(path string, limit int64, period Period, opts ...Option) *File {
+	f := &File{path: path, limit: limit, period: period, now: time.Now}
+	for _, o := range opts {
+		o(f)
+	}
+	return f
+}
+
+// usage is the file format.
+type usage struct {
+	Period string `json:"period"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// Remaining implements ports.DataBudget.
+func (f *File) Remaining(ctx context.Context) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	if f.limit <= 0 {
+		return 0, false, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, err := f.load()
+	if err != nil {
+		return 0, true, err
+	}
+	return max(f.limit-u.Bytes, 0), true, nil
+}
+
+// Record implements ports.DataBudget. Negative values are ignored.
+func (f *File) Record(ctx context.Context, n int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.limit <= 0 || n <= 0 {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, err := f.load()
+	if err != nil {
+		return err
+	}
+	u.Bytes += n
+	return f.save(u)
+}
+
+// key names the current period, e.g. "2026-12" or "2026-12-10" (UTC).
+func (f *File) key() string {
+	t := f.now().UTC()
+	if f.period == Day {
+		return t.Format("2006-01-02")
+	}
+	return t.Format("2006-01")
+}
+
+// load reads the usage of the current period; a missing file or an older
+// period counts as zero.
+func (f *File) load() (usage, error) {
+	cur := usage{Period: f.key()}
+	data, err := os.ReadFile(f.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return cur, nil
+	}
+	if err != nil {
+		return usage{}, fmt.Errorf("read data cap usage: %w", err)
+	}
+	var u usage
+	if err := json.Unmarshal(data, &u); err != nil {
+		return usage{}, fmt.Errorf("read data cap usage %s: %w", f.path, err)
+	}
+	if u.Period != cur.Period {
+		return cur, nil
+	}
+	return u, nil
+}
+
+// save writes the usage atomically with owner-only permissions.
+func (f *File) save(u usage) error {
+	data, err := json.Marshal(u)
+	if err != nil {
+		return fmt.Errorf("encode data cap usage: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(f.path), ".usage-*.json")
+	if err != nil {
+		return fmt.Errorf("save data cap usage: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("save data cap usage: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("save data cap usage: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), f.path); err != nil {
+		return fmt.Errorf("save data cap usage: %w", err)
+	}
+	return nil
+}
