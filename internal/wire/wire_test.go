@@ -317,6 +317,9 @@ func TestNewJobServiceOpensAndClosesQueue(t *testing.T) {
 	if _, err := service.Get(t.Context(), "missing"); !errors.Is(err, domain.ErrJobNotFound) {
 		t.Fatalf("get missing = %v", err)
 	}
+	if _, err := service.Add(t.Context(), []string{"https://example.test/video"}, app.Options{}); err == nil {
+		t.Fatal("missing yt-dlp did not block job submission")
+	}
 	if err := service.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
@@ -707,6 +710,26 @@ func TestServeCancelsInjectedComponentsOnFailure(t *testing.T) {
 	}
 }
 
+func TestBuildDefaultServerCleansUpTelegramFailure(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Telegram.Users = []config.TelegramUser{{ID: 1, Role: corebot.RoleAdmin}}
+	cfg.Telegram.TokenFile = "../outside"
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components, closer, err := w.buildDefaultServer(t.Context(), cfg, paths, logger)
+	if err == nil || closer != nil || components != nil {
+		t.Fatalf("build = components %v closer %v err %v", components, closer, err)
+	}
+}
+
 type closerFunc func() error
 
 func (f closerFunc) Close() error { return f() }
@@ -878,6 +901,33 @@ func TestJobRunnerBuildsUploadArchiver(t *testing.T) {
 	archiver, ok := runner.(*app.Archiver)
 	if !ok || archiver.WorkDir != paths.Work {
 		t.Fatalf("runner = %+v", runner)
+	}
+}
+
+func TestJobRunnerRetriesAfterConstructionFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as fake yt-dlp")
+	}
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys, info: buildinfo.Info{Version: "test"}}
+	paths, err := w.paths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := w.jobRunner(config.Default(), paths)
+	if _, err := factory(t.Context(), domain.Job{}, nil); err == nil {
+		t.Fatal("runner built without yt-dlp")
+	}
+	fakeYtDlp(t, w, paths)
+	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := factory(t.Context(), domain.Job{}, nil)
+	if err != nil {
+		t.Fatalf("runner did not retry construction: %v", err)
+	}
+	if _, ok := runner.(*app.Archiver); !ok {
+		t.Fatalf("runner = %T", runner)
 	}
 }
 

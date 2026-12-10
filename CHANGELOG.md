@@ -104,9 +104,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   policy and Telegram roles/private-chat boundary in ADRs 0010–0012.
 - Dispatcher contention is exercised with 1 and 3 real workers, and the full internal test suite
   passes under the race detector 20 times.
+- Interrupted uploads resume only missing files; per-job persistence/lease errors no longer stop the
+  server; deferrals and explicit retries use bounded attempts; bot-check cooldowns persist and grow
+  across restarts; data caps resume at the next period; inter-job pauses and shutdown completion are
+  preserved; runner construction retries; and queue retries, query escaping, migrations and
+  retention avoid the verified SQL-store edge cases.
 
-<!-- Development handoff: F7 added a 1/3-worker dispatcher contention table and completed
-`go test -race -count=20 ./internal/...`. Next pending M1 review step: final cross-build, manual
-startup/jobs checks, PR evidence, and owner real-service instructions. -->
+<!-- Development handoff: queue audit Q1/Q3/Q5–Q12 changed archive, dispatcher, sqlstore, budget,
+config and wiring tests; Q4 is M2-only. Next pending M1 review step: repeat race-count after these
+fixes, cross-build, manual startup/jobs checks, PR evidence and owner real-service instructions. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

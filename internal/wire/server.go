@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
@@ -71,6 +72,16 @@ func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.P
 	store, err := sqlstore.Open(ctx, path, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("open job queue %s: %w", path, err)
+	}
+	if cfg.Server.Retention > 0 {
+		now := time.Now()
+		if w.sys.Now != nil {
+			now = w.sys.Now()
+		}
+		if _, err := store.Prune(ctx, now.Add(-cfg.Server.Retention.Std())); err != nil {
+			_ = store.Close()
+			return nil, err
+		}
 	}
 	return store, nil
 }
@@ -168,6 +179,7 @@ func (w *wiring) buildDefaultServer(
 			BackoffMax:     cfg.Server.BackoffMax.Std(),
 			MaxAttempts:    cfg.Server.MaxAttempts,
 			Logger:         logger,
+			Pause:          app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
 			RuntimeFetch: domain.FetchOptions{
 				Proxy:       cfg.Proxy,
 				CookiesFile: cfg.Cookies,
@@ -273,15 +285,21 @@ func checkNamed(checks []cli.CheckItem, name string) bool {
 
 func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
 	var (
-		once   sync.Once
+		mu     sync.Mutex
 		runner app.ArchiveJobRunner
-		runErr error
 	)
 	return func(ctx context.Context, _ domain.Job, _ func(app.Event)) (app.ArchiveJobRunner, error) {
-		once.Do(func() {
-			runner, runErr = w.newRunner(ctx, cfg, paths, true, nil)
-		})
-		return runner, runErr
+		mu.Lock()
+		defer mu.Unlock()
+		if runner != nil {
+			return runner, nil
+		}
+		built, err := w.newRunner(ctx, cfg, paths, true, nil)
+		if err != nil {
+			return nil, err
+		}
+		runner = built
+		return runner, nil
 	}
 }
 
