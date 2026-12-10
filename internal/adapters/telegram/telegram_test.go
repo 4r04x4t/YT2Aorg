@@ -313,11 +313,11 @@ func TestTelegramModelConversion(t *testing.T) {
 
 	message := &models.Message{
 		ID: 9, Text: "https://example.test", From: &models.User{ID: 7, LanguageCode: "en"},
-		Chat:     models.Chat{ID: 8},
+		Chat:     models.Chat{ID: 7, Type: models.ChatTypePrivate},
 		Document: &models.Document{FileID: "file", FileName: "links.txt", FileSize: 12},
 	}
 	update, ok := telegramUpdate(&models.Update{Message: message})
-	if !ok || update.UserID != 7 || update.ChatID != 8 || update.MessageID != 9 ||
+	if !ok || update.UserID != 7 || update.ChatID != 7 || update.MessageID != 9 ||
 		update.Document == nil || update.Document.ID != "file" {
 		t.Fatalf("message update = %+v %t", update, ok)
 	}
@@ -338,17 +338,42 @@ func TestTelegramModelConversion(t *testing.T) {
 	}
 }
 
-func TestTelegramEditedMessageConversion(t *testing.T) {
+func TestTelegramRejectsNonPrivateConversions(t *testing.T) {
+	t.Parallel()
+
+	message := &models.Message{
+		ID: 9, From: &models.User{ID: 7}, Chat: models.Chat{ID: 7, Type: models.ChatTypePrivate},
+	}
+	group := *message
+	group.Chat = models.Chat{ID: -100, Type: models.ChatTypeGroup}
+	if _, ok := telegramUpdate(&models.Update{Message: &group}); ok {
+		t.Fatal("group update converted")
+	}
+	foreignPrivate := *message
+	foreignPrivate.Chat = models.Chat{ID: 8, Type: models.ChatTypePrivate}
+	if _, ok := telegramUpdate(&models.Update{Message: &foreignPrivate}); ok {
+		t.Fatal("private chat belonging to another user converted")
+	}
+	callback := &models.CallbackQuery{
+		ID: "callback", From: models.User{ID: 7},
+		Message: models.MaybeInaccessibleMessage{Message: message},
+	}
+	callback.Message.Message = &group
+	if _, ok := telegramUpdate(&models.Update{CallbackQuery: callback}); ok {
+		t.Fatal("group callback converted")
+	}
+}
+
+func TestTelegramEditedMessagesAreIgnored(t *testing.T) {
 	t.Parallel()
 
 	message := &models.Message{
 		ID: 9, Caption: "caption", From: &models.User{ID: 7, LanguageCode: "en"},
-		Chat: models.Chat{ID: 8},
+		Chat: models.Chat{ID: 7, Type: models.ChatTypePrivate},
 	}
 	edited := message
-	update, ok := telegramUpdate(&models.Update{EditedMessage: edited})
-	if !ok || update.Text != "caption" {
-		t.Fatalf("edited update = %+v %t", update, ok)
+	if update, ok := telegramUpdate(&models.Update{EditedMessage: edited}); ok {
+		t.Fatalf("edited update = %+v", update)
 	}
 }
 
@@ -458,7 +483,7 @@ func TestTransportHandlesStartupFailuresAndUpdates(t *testing.T) {
 		}()
 		<-backend.pollStarted
 		update := &models.Update{Message: &models.Message{
-			From: &models.User{ID: 1}, Chat: models.Chat{ID: 2}, Text: "x",
+			From: &models.User{ID: 1}, Chat: models.Chat{ID: 1, Type: models.ChatTypePrivate}, Text: "x",
 		}}
 		transport.handleUpdate(ctx, nil, update)
 		select {

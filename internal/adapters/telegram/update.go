@@ -10,26 +10,27 @@ func telegramUpdate(update *models.Update) (ports.TelegramUpdate, bool) {
 	if update == nil {
 		return ports.TelegramUpdate{}, false
 	}
+	if update.EditedMessage != nil {
+		return ports.TelegramUpdate{}, false
+	}
 	if update.CallbackQuery != nil {
 		callback := update.CallbackQuery
 		message := callback.Message.Message
-		converted := ports.TelegramUpdate{
-			UserID:       callback.From.ID,
-			LanguageCode: callback.From.LanguageCode,
-			CallbackID:   callback.ID,
-			CallbackData: callback.Data,
+		if message == nil || !isPrivateUserChat(message.Chat, callback.From.ID) {
+			return ports.TelegramUpdate{}, false
 		}
-		if message != nil {
-			converted.ChatID = message.Chat.ID
-			converted.CallbackMessageID = int64(message.ID)
+		converted := ports.TelegramUpdate{
+			UserID:            callback.From.ID,
+			ChatID:            message.Chat.ID,
+			LanguageCode:      callback.From.LanguageCode,
+			CallbackID:        callback.ID,
+			CallbackData:      callback.Data,
+			CallbackMessageID: int64(message.ID),
 		}
 		return converted, true
 	}
 	message := update.Message
-	if message == nil && update.EditedMessage != nil {
-		message = update.EditedMessage
-	}
-	if message == nil || message.From == nil {
+	if message == nil || message.From == nil || !isPrivateUserChat(message.Chat, message.From.ID) {
 		return ports.TelegramUpdate{}, false
 	}
 	converted := ports.TelegramUpdate{
@@ -50,4 +51,8 @@ func telegramUpdate(update *models.Update) (ports.TelegramUpdate, bool) {
 		}
 	}
 	return converted, true
+}
+
+func isPrivateUserChat(chat models.Chat, userID int64) bool {
+	return chat.Type == models.ChatTypePrivate && chat.ID == userID
 }

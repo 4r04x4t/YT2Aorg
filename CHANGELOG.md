@@ -83,9 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   time-limited; expired previews and terminal progress throttles are pruned.
 - Job storage no longer serializes proxy credentials or cookie paths; the server injects current
   machine-local fetch settings only for each archive run and redacts them from persisted errors.
+- Telegram processing is restricted to private sender-owned chats and ignores edited messages,
+  groups, supergroups and channels.
 
-<!-- Development handoff: T6 changed FetchOptions/JobOptions durability, sqlstore serialization,
-dispatcher runtime injection, server wiring and focused tests/docs. Next pending M1 review fix:
-T7 private Telegram chats and edited-message rejection. -->
+<!-- Development handoff: T7 changed internal/adapters/telegram/update.go and telegram_test.go,
+docs/user/telegram-bot.md and CHANGELOG.md. Next pending M1 review fix: T8 SSRF and generic-link
+host validation. -->
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

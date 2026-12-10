@@ -25,7 +25,8 @@ must be `0700` on Unix. Do not put the token in `config.yaml`, a command argumen
 Alternatively, put it in `YT2AORG_TELEGRAM_TOKEN` in a provider-managed service environment.
 
 Unlisted user IDs receive no reply. An administrator can inspect all jobs and use `/users`; a user
-can list and control only jobs created by that user.
+can list and control only jobs created by that user. The bot accepts only private chats where the
+chat belongs to the sender; group, supergroup, channel and edited-message updates are ignored.
 
 Then start the server:
 
