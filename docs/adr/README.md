@@ -1,7 +1,7 @@
 # Architecture decision records
 
 Each record explains one decision: its context, the decision, and the consequences. The plan
-([PLAN.md](../../PLAN.md)) lists the decisions as D1–D32; the records group them by topic.
+([PLAN.md](../../PLAN.md)) lists the decisions as D1–D33; the records group them by topic.
 
 To change a decision, add a new record that supersedes the old one; do not rewrite history.
 

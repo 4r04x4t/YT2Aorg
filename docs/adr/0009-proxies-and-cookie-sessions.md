@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-10
-- Plan decisions: D24, D25
+- Plan decisions: D24, D25, D33
 
 ## Context
 
@@ -21,5 +21,8 @@ logged-in session for some content.
 
 ## Consequences
 
+- Bot-check failures ("confirm you're not a bot") mark a job `blocked` and trigger a recovery ladder:
+  back off, retry with a cookie session, PO-token provider, switch proxy or worker, then ask the
+  user. CAPTCHAs are never solved automatically.
 - One blocked address or expired session does not stop the queue.
 - Proxy and session stores hold sensitive data and follow ADR-0008.
