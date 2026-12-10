@@ -25,7 +25,7 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 2
+	schemaVersion = 3
 )
 
 //go:embed migrations/001_jobs.sql
@@ -33,6 +33,9 @@ var initialSchema string
 
 //go:embed migrations/002_site_cooldowns.sql
 var siteCooldownSchema string
+
+//go:embed migrations/003_channels.sql
+var channelSchema string
 
 const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 	lease_expires, identifier, item_url, error_kind, error_message, user_id,
@@ -514,7 +517,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		_ = tx.Rollback()
 		return fmt.Errorf("job database version %d is newer than this binary supports", current)
 	}
-	migrations := []string{initialSchema, siteCooldownSchema}
+	migrations := []string{initialSchema, siteCooldownSchema, channelSchema}
 	for version := current + 1; version <= schemaVersion; version++ {
 		if _, err := tx.ExecContext(ctx, migrations[version-1]); err != nil {
 			_ = tx.Rollback()

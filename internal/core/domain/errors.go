@@ -40,4 +40,9 @@ var (
 	// ErrJobLeaseLost reports a heartbeat or update by a stale or cancelled
 	// worker lease.
 	ErrJobLeaseLost = errors.New("job lease lost")
+	// ErrChannelNotFound reports an unknown observed channel.
+	ErrChannelNotFound = errors.New("channel not found")
+	// ErrObservationNotFound reports a video not previously observed for a
+	// registered channel.
+	ErrObservationNotFound = errors.New("channel observation not found")
 )
