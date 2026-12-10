@@ -144,8 +144,8 @@ func (c *Client) metadata(ctx context.Context, id string) (itemMetadata, bool, e
 	return md, true, nil
 }
 
-// search returns the identifier of an item whose originalurl is the page URL
-// or contains the video ID on the same site, or "" when there is none.
+// search returns the identifier of the first item whose originalurl matches
+// the video (see matchesVideo), or "" when there is none.
 func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	var terms []string
 	for _, v := range []string{info.WebpageURL, info.ID} {
@@ -189,12 +189,27 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	}
 	for _, d := range res.Response.Docs {
 		for _, u := range stringOrList(d.OriginalURL) {
-			if u == info.WebpageURL || (info.ID != "" && strings.Contains(u, info.ID) && sameSite(u, info.WebpageURL)) {
+			if matchesVideo(u, info) {
 				return d.Identifier, nil
 			}
 		}
 	}
 	return "", nil
+}
+
+// matchesVideo reports whether an originalurl search hit is info's video:
+// the page URL itself, or a URL containing the video ID. The phrase query
+// also matches short IDs inside unrelated URLs, so when the page URL is
+// known the hit must be on the same site; without a page URL any hit on the
+// ID counts.
+func matchesVideo(u string, info domain.Info) bool {
+	if info.WebpageURL != "" && u == info.WebpageURL {
+		return true
+	}
+	if info.ID == "" || !strings.Contains(u, info.ID) {
+		return false
+	}
+	return info.WebpageURL == "" || sameSite(u, info.WebpageURL)
 }
 
 // getJSON GETs u and returns the body of a 200 response.
@@ -239,12 +254,22 @@ func sameSite(a, b string) bool {
 	return ha != "" && ha == hb
 }
 
+// siteOf returns the normalized host of a URL. originalurl values are
+// sometimes stored without a scheme ("youtube.com/watch?v=…"); those are
+// read as host/path when the first segment looks like a domain name.
 func siteOf(raw string) string {
+	schemeless := !strings.Contains(raw, "://")
+	if schemeless && !strings.HasPrefix(raw, "//") {
+		raw = "//" + raw
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
 	h := strings.ToLower(u.Hostname())
+	if schemeless && !strings.Contains(h, ".") {
+		return ""
+	}
 	for _, p := range []string{"www.", "m.", "music."} {
 		h = strings.TrimPrefix(h, p)
 	}

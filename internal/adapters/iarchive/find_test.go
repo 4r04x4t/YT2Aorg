@@ -81,6 +81,18 @@ func TestFind(t *testing.T) {
 			wantQuery: true,
 		},
 		{
+			name:      "found by video id in a scheme-less originalurl",
+			info:      meInfo,
+			docs:      []map[string]any{{"identifier": "x", "originalurl": "youtube.com/watch?v=jNQXAC9IVRw"}},
+			wantFound: true, wantID: "x", wantQuery: true,
+		},
+		{
+			name:      "scheme-less originalurl on another site is ignored",
+			info:      meInfo,
+			docs:      []map[string]any{{"identifier": "x", "originalurl": "example.com/jNQXAC9IVRw"}},
+			wantQuery: true,
+		},
+		{
 			name: "short id on other site needs same host",
 			info: domain.Info{ID: "123", Extractor: "vimeo", WebpageURL: "https://vimeo.com/123"},
 			docs: []map[string]any{
@@ -145,6 +157,19 @@ func TestFindEmptyIdentifierSkipsMetadata(t *testing.T) {
 		t.Errorf("metadata called %d times", n)
 	}
 	if q := fake.recordedQueries(); len(q) != 1 || q[0] != `originalurl:("https://e.test/v")` {
+		t.Errorf("queries = %q", q)
+	}
+}
+
+func TestFindByIDWithoutPageURL(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}}
+	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+	item, found, err := c.Find(context.Background(), domain.Info{ID: "jNQXAC9IVRw"})
+	if err != nil || !found || item.Identifier != "hit" {
+		t.Fatalf("item=%+v found=%v err=%v, want hit", item, found, err)
+	}
+	if q := fake.recordedQueries(); len(q) != 1 || q[0] != `originalurl:("jNQXAC9IVRw")` {
 		t.Errorf("queries = %q", q)
 	}
 }
@@ -287,6 +312,10 @@ func TestSameSite(t *testing.T) {
 		{"https://vimeo.com/1", "http://WWW.Vimeo.com/1", true},
 		{"https://vimeo.com/1", "https://example.com/1", false},
 		{"https://vimeo.com/1", "::bad", false},
+		{"youtube.com/watch?v=x", "https://www.youtube.com/watch?v=x", true},
+		{"www.youtube.com/watch?v=x", "youtu.be/x", true},
+		{"//vimeo.com/1", "https://vimeo.com/1", true},
+		{"example.com/x", "https://www.youtube.com/watch?v=x", false},
 		{"no-host", "no-host", false},
 	}
 	for _, tt := range tests {
