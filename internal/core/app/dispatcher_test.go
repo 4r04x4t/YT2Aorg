@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -553,10 +555,11 @@ func TestDispatcherReleasesCancelledJob(t *testing.T) {
 	}
 }
 
-func TestDispatcherRetriesNotifierAndRecoveryErrors(t *testing.T) {
+func TestDispatcherKeepsJobOutcomeWhenNotifierFails(t *testing.T) {
 	t.Parallel()
 
 	t.Run("progress notifier", func(t *testing.T) {
+		var logs bytes.Buffer
 		store := openDispatchStore(t, time.Now)
 		queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/progress"})
 		d := Dispatcher{
@@ -564,6 +567,7 @@ func TestDispatcherRetriesNotifierAndRecoveryErrors(t *testing.T) {
 			Owner:       "worker",
 			LeaseTTL:    time.Minute,
 			Notifier:    &recordingNotifier{err: errors.New("telegram unavailable")},
+			Logger:      slog.New(slog.NewTextHandler(&logs, nil)),
 			MaxAttempts: 3,
 			RunnerFactory: func(_ context.Context, _ domain.Job, onEvent func(Event)) (ArchiveJobRunner, error) {
 				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
@@ -582,8 +586,11 @@ func TestDispatcherRetriesNotifierAndRecoveryErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
-		if stored.State != domain.JobQueued {
-			t.Fatalf("state = %q, want queued", stored.State)
+		if stored.State != domain.JobDone {
+			t.Fatalf("state = %q, want done", stored.State)
+		}
+		if !strings.Contains(logs.String(), queued.ID) {
+			t.Fatalf("notification log lacks job ID: %s", logs.String())
 		}
 	})
 
@@ -606,60 +613,62 @@ func TestDispatcherRetriesNotifierAndRecoveryErrors(t *testing.T) {
 			},
 		}
 		handled, err := d.DispatchNext(t.Context())
-		if !handled || !errors.Is(err, notifyErr) {
+		if !handled || err != nil {
 			t.Fatalf("dispatch: handled=%t err=%v", handled, err)
 		}
 		stored, err := store.Get(t.Context(), queued.ID)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
-		if stored.State != domain.JobQueued {
-			t.Fatalf("state = %q, want queued", stored.State)
+		if stored.State != domain.JobDone {
+			t.Fatalf("state = %q, want done", stored.State)
 		}
 	})
+}
 
-	t.Run("recovery adapter", func(t *testing.T) {
-		now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
-		store := openDispatchStore(t, func() time.Time { return now })
-		queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/recovery"})
-		recoveryErr := errors.New("session store unavailable")
-		d := Dispatcher{
-			Store:       store,
-			Owner:       "worker",
-			LeaseTTL:    time.Minute,
-			BackoffBase: time.Minute,
-			MaxAttempts: 4,
-			Recovery:    &fakeRecovery{err: recoveryErr},
-			Now:         func() time.Time { return now },
-			Jitter:      func(time.Duration) time.Duration { return 0 },
-			RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
-				return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
-					return Report{Results: []Result{{
-						URL: queued.URL, Status: StatusBlocked, Err: domain.ErrBotCheck,
-					}}}, nil
-				}), nil
-			},
-		}
-		if _, err := d.DispatchNext(t.Context()); err != nil {
-			t.Fatalf("first dispatch: %v", err)
-		}
-		first, err := store.Get(t.Context(), queued.ID)
-		if err != nil {
-			t.Fatalf("get first: %v", err)
-		}
-		now = first.NotBefore
-		handled, err := d.DispatchNext(t.Context())
-		if !handled || !errors.Is(err, recoveryErr) {
-			t.Fatalf("second dispatch: handled=%t err=%v", handled, err)
-		}
-		second, err := store.Get(t.Context(), queued.ID)
-		if err != nil {
-			t.Fatalf("get second: %v", err)
-		}
-		if second.State != domain.JobQueued {
-			t.Fatalf("state = %q, want queued", second.State)
-		}
-	})
+func TestDispatcherRetriesRecoveryAdapterErrors(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/recovery"})
+	recoveryErr := errors.New("session store unavailable")
+	d := Dispatcher{
+		Store:       store,
+		Owner:       "worker",
+		LeaseTTL:    time.Minute,
+		BackoffBase: time.Minute,
+		MaxAttempts: 4,
+		Recovery:    &fakeRecovery{err: recoveryErr},
+		Now:         func() time.Time { return now },
+		Jitter:      func(time.Duration) time.Duration { return 0 },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				return Report{Results: []Result{{
+					URL: queued.URL, Status: StatusBlocked, Err: domain.ErrBotCheck,
+				}}}, nil
+			}), nil
+		},
+	}
+	if _, err := d.DispatchNext(t.Context()); err != nil {
+		t.Fatalf("first dispatch: %v", err)
+	}
+	first, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatalf("get first: %v", err)
+	}
+	now = first.NotBefore
+	handled, err := d.DispatchNext(t.Context())
+	if !handled || !errors.Is(err, recoveryErr) {
+		t.Fatalf("second dispatch: handled=%t err=%v", handled, err)
+	}
+	second, err := store.Get(t.Context(), queued.ID)
+	if err != nil {
+		t.Fatalf("get second: %v", err)
+	}
+	if second.State != domain.JobQueued {
+		t.Fatalf("state = %q, want queued", second.State)
+	}
 }
 
 func TestDispatcherRejectsMultipleVideosAndMissingResults(t *testing.T) {

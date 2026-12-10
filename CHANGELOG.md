@@ -68,4 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Website text is stripped of terminal control characters before it is printed.
 - The RAM disk directory must be private to the user.
 
+### Fixed
+
+- Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
+  outcome is already known; notification failures are best-effort and logged with the job ID.
+
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

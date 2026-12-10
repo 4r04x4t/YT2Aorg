@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/url"
 	"strings"
@@ -48,6 +49,7 @@ type Dispatcher struct {
 	RunnerFactory JobRunnerFactory
 	Notifier      ports.Notifier
 	Recovery      ports.BotCheckRecovery
+	Logger        *slog.Logger
 	// Cooldown shares a site-wide bot-check pause across a worker pool.
 	Cooldown *SiteCooldown
 	// Owner uniquely identifies this dispatcher process. It must remain
@@ -236,7 +238,10 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 		notifyErr = d.Notifier.Progress(ctx, job)
 	}
 	updateErr := d.Store.Update(ctx, *job)
-	return errors.Join(notifyErr, updateErr)
+	if notifyErr != nil {
+		d.logNotificationError(job.ID, notifyErr)
+	}
+	return updateErr
 }
 
 func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) error {
@@ -300,14 +305,20 @@ func (d *Dispatcher) retry(ctx context.Context, job domain.Job) error {
 func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
 	if d.Notifier != nil {
 		if err := d.Notifier.Complete(ctx, job); err != nil {
-			retryErr := d.Store.Fail(ctx, *job, d.retryAt(job.Attempts))
-			return errors.Join(fmt.Errorf("notify job completion: %w", err), retryErr)
+			d.logNotificationError(job.ID, err)
 		}
 	}
+
 	if err := d.Store.Complete(ctx, *job); err != nil {
 		return fmt.Errorf("complete job: %w", err)
 	}
 	return nil
+}
+
+func (d *Dispatcher) logNotificationError(jobID string, err error) {
+	if d.Logger != nil {
+		d.Logger.Warn("job notification failed", "job_id", jobID, "error", err)
+	}
 }
 
 func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error {
