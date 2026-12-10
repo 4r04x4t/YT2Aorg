@@ -231,7 +231,7 @@ func TestRAMDisk(t *testing.T) {
 	if Default().RAMDisk != "off" {
 		t.Errorf("default ramdisk = %q", Default().RAMDisk)
 	}
-	for _, ok := range []string{"off", "auto", "/dev/shm"} {
+	for _, ok := range []string{"off", "auto", filepath.Join(t.TempDir(), "ram")} {
 		if _, _, err := Load(writeConfig(t, "ramdisk: "+ok+"\n", 0o600)); err != nil {
 			t.Errorf("ramdisk %q: %v", ok, err)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,8 +52,9 @@ func TestRunMissingBinary(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "start yt-dlp") {
 		t.Fatalf("err = %v, want start error", err)
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("err = %v, want wrapped fs.ErrNotExist", err)
+	// Unix reports a missing file; Windows reports a failed executable lookup.
+	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("err = %v, want wrapped fs.ErrNotExist or exec.ErrNotFound", err)
 	}
 }
 
