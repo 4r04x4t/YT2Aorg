@@ -16,7 +16,8 @@ state machine, lease metadata, Telegram ownership and retry-safe archive options
   archive result identifiers, error classification, Telegram ownership/message IDs and UTC
   timestamps.
 - A partial unique index forbids two unfinished rows for the same URL. Runnable, user and chat
-  indexes support dispatch and filtered command pages.
+  indexes support dispatch and filtered command pages. A `site_cooldowns` table persists normalized
+  host pauses across process restarts.
 - Database paths and their parent directories are owner-only on supported systems. SQLite runs
   through one local connection with an embedded migration rather than an external service.
 - `PRAGMA user_version` is the schema version. Migrations run in an explicit transaction; a database
@@ -25,6 +26,8 @@ state machine, lease metadata, Telegram ownership and retry-safe archive options
   are deliberately omitted and are injected from current local configuration only at run time.
 - Timestamps are stored as UTC text; scheduling comparisons use SQLite Julian time to avoid
   fractional-string ordering mistakes.
+- Terminal history is pruned at queue open after the configured retention period. Active jobs are
+  never pruned.
 
 ## Consequences
 

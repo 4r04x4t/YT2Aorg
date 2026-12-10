@@ -24,8 +24,10 @@ lease.
   `failed`.
 - Expired active leases are reclaimable by the next atomic `Lease`. Cancellation clears the owner,
   so a stale worker cannot upload or persist progress after cancellation.
-- The dispatcher owns retry policy and exponential backoff. The store only enforces state and lease
-  transitions. CLI retry restores a terminal job; the bot additionally refuses to retry `done` or
+- The dispatcher owns retry policy and exponential backoff. A lease above the configured attempt
+  cap becomes terminal `failed` before the runner is called; a deferral or graceful shutdown release
+  decrements the lease count and does not consume an attempt. Explicit retry starts with a fresh
+  budget. CLI retry restores a terminal job; the bot additionally refuses to retry `done` or
   `skipped`.
 
 ## Consequences
@@ -33,6 +35,6 @@ lease.
 - A process crash leaves no permanently leased job; the next worker can recover it.
 - Lease ownership prevents late progress and terminal updates, while unfinished-URL uniqueness and
   the Internet Archive pre-upload lookup prevent duplicate durable outcomes after recovery.
-- Attempts and terminal history remain in the row, so operators can distinguish a new retry from an
-  expired lease.
+- Attempts expose the current retry budget. Bot-check/data-cap deferrals retain the job, and
+  explicit operator retry starts a new bounded series.
 

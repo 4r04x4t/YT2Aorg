@@ -92,6 +92,7 @@ server:
   backoff_base: 15s
   backoff_max: 10m
   max_attempts: 7
+  retention: 168h
 telegram:
   token_file: /srv/yt2aorg/telegram.token
   public_url: https://bot.example.test/telegram
@@ -137,6 +138,7 @@ telegram:
 		BackoffBase: Duration(15 * time.Second),
 		BackoffMax:  Duration(10 * time.Minute),
 		MaxAttempts: 7,
+		Retention:   Duration(7 * 24 * time.Hour),
 	}
 	want.Telegram = Telegram{ //nolint:gosec // invented documentation-only path and IDs
 		TokenFile:             "/srv/yt2aorg/telegram.token",
@@ -190,6 +192,7 @@ func TestLoadRejectsBadFiles(t *testing.T) {
 		"bad resolve cap": "telegram:\n  max_concurrent_resolves: 0\n",
 		"bad resolve ttl": "telegram:\n  resolve_timeout: 0s\n",
 		"bad preview ttl": "telegram:\n  preview_ttl: 0s\n",
+		"bad retention":   "server:\n  retention: -1s\n",
 	}
 	for name, content := range tests {
 		t.Run(name, func(t *testing.T) {

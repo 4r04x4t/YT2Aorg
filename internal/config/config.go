@@ -85,6 +85,8 @@ type Server struct {
 	// MaxAttempts is the maximum number of leases before a normal failure
 	// becomes terminal.
 	MaxAttempts int `yaml:"max_attempts"`
+	// Retention deletes terminal jobs older than this duration. Zero keeps them.
+	Retention Duration `yaml:"retention"`
 }
 
 // TelegramUser is one allowlisted Telegram identity.
@@ -175,6 +177,7 @@ func Default() Config {
 			BackoffBase: Duration(30e9),
 			BackoffMax:  Duration(30 * 60e9),
 			MaxAttempts: 5,
+			Retention:   Duration(30 * 24 * 60 * 60e9),
 		},
 		Log: Log{Level: "info", Format: "text"},
 		Telegram: Telegram{
@@ -274,6 +277,8 @@ func (s Server) validate() error {
 		return fmt.Errorf("%w: server.backoff_max must be at least server.backoff_base", ErrInvalid)
 	case s.MaxAttempts < 1 || s.MaxAttempts > 100:
 		return fmt.Errorf("%w: server.max_attempts must be 1-100", ErrInvalid)
+	case s.Retention < 0:
+		return fmt.Errorf("%w: server.retention must not be negative", ErrInvalid)
 	}
 	return nil
 }

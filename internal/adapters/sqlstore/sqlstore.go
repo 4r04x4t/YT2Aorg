@@ -25,11 +25,14 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 //go:embed migrations/001_jobs.sql
 var initialSchema string
+
+//go:embed migrations/002_site_cooldowns.sql
+var siteCooldownSchema string
 
 const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 	lease_expires, identifier, item_url, error_kind, error_message, user_id,
@@ -265,19 +268,71 @@ func (s *Store) Fail(ctx context.Context, job domain.Job, retryAt time.Time) err
 	return leaseResult("fail job", result, err)
 }
 
-// Retry makes a non-active job runnable again. Attempts are preserved in the
-// ledger so operators can see how often it has run.
-func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
+// Defer releases an owned job without consuming one of its run attempts.
+func (s *Store) Defer(ctx context.Context, job domain.Job, notBefore time.Time) error {
+	options, err := json.Marshal(job.Options.Durable())
+	if err != nil {
+		return fmt.Errorf("defer job: encode options: %w", err)
+	}
 	now := s.now().UTC()
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
-		SET state = 'queued', not_before = ?, lease_owner = '', lease_expires = '',
+		SET state = 'queued', attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+			not_before = ?, options = ?, identifier = ?, item_url = ?,
+			error_kind = ?, error_message = ?, lease_owner = '', lease_expires = '',
+			updated_at = ?, finished_at = ''
+		WHERE id = ? AND lease_owner = ?
+		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
+		  AND julianday(lease_expires) > julianday(?)`,
+		timeValue(notBefore.UTC()), string(options), job.Identifier, job.ItemURL,
+		job.ErrorKind, job.ErrorMessage, timeValue(now), job.ID, job.LeaseOwner, timeValue(now))
+	return leaseResult("defer job", result, err)
+}
+
+// Retry makes a non-active job runnable again with a fresh attempt budget.
+func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
+	now := s.now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("retry job: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var url, state string
+	if err := tx.QueryRowContext(ctx, `SELECT url, state FROM jobs WHERE id = ?`, id).Scan(&url, &state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrJobNotFound
+		}
+		return fmt.Errorf("retry job: read: %w", err)
+	}
+	switch domain.JobState(state) {
+	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled:
+	default:
+		return domain.ErrJobNotFound
+	}
+	var unfinished int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs
+		WHERE url = ? AND id <> ? AND state IN
+		('queued', 'leased', 'downloading', 'uploading', 'verifying', 'blocked')`,
+		url, id).Scan(&unfinished); err != nil {
+		return fmt.Errorf("retry job: conflict: %w", err)
+	}
+	if unfinished > 0 {
+		return fmt.Errorf("%w: %s", domain.ErrJobAlreadyQueued, id)
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE jobs
+		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
 			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
 		WHERE id = ? AND state IN ('done', 'failed', 'skipped', 'blocked', 'cancelled')`,
 		timeValue(notBefore.UTC()), timeValue(now), id)
 	if err != nil {
 		return fmt.Errorf("retry job: %w", err)
 	}
-	return requireRows("retry job", result, domain.ErrJobNotFound)
+	if err := requireRows("retry job", result, domain.ErrJobNotFound); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("retry job: commit: %w", err)
+	}
+	return nil
 }
 
 // Cancel marks a job cancelled and invalidates any worker currently holding it.
@@ -331,8 +386,12 @@ func (s *Store) List(ctx context.Context, filter domain.JobFilter, page domain.J
 		args = append(args, filter.ChatID)
 	}
 	if filter.Query != "" {
-		query += " AND (id LIKE ? OR url LIKE ?)"
-		needle := "%" + filter.Query + "%"
+		query += ` AND (id LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\')`
+		needle := "%" + strings.NewReplacer(
+			`\`, `\\`,
+			`%`, `\%`,
+			`_`, `\_`,
+		).Replace(filter.Query) + "%"
 		args = append(args, needle, needle)
 	}
 	query += " ORDER BY julianday(created_at) DESC, id DESC LIMIT ? OFFSET ?"
@@ -373,31 +432,79 @@ func (s *Store) Stats(ctx context.Context) (domain.JobStats, error) {
 	return stats, rows.Err()
 }
 
+// Prune deletes terminal jobs finished before cutoff.
+func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM jobs
+		WHERE state IN ('done', 'failed', 'skipped', 'blocked', 'cancelled')
+		  AND finished_at <> '' AND julianday(finished_at) <= julianday(?)`,
+		timeValue(cutoff.UTC()))
+	if err != nil {
+		return 0, fmt.Errorf("prune jobs: %w", err)
+	}
+	return result.RowsAffected()
+}
+
+// PauseSite records the longest cooldown for one normalized site.
+func (s *Store) PauseSite(ctx context.Context, site string, until time.Time) error {
+	site = strings.TrimSpace(site)
+	if site == "" {
+		return errors.New("pause site: key is empty")
+	}
+	now := s.now().UTC()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO site_cooldowns(site, not_before, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(site) DO UPDATE SET
+			not_before = MAX(site_cooldowns.not_before, excluded.not_before),
+			updated_at = excluded.updated_at`,
+		site, timeValue(until.UTC()), timeValue(now))
+	if err != nil {
+		return fmt.Errorf("pause site: %w", err)
+	}
+	return nil
+}
+
+// PausedUntil returns the durable cooldown for one site.
+func (s *Store) PausedUntil(ctx context.Context, site string) (time.Time, bool, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT not_before FROM site_cooldowns WHERE site = ?`, site).Scan(&raw)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, false, nil
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("read site cooldown: %w", err)
+	}
+	until, err := parseTime(raw)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("decode site cooldown: %w", err)
+	}
+	return until, true, nil
+}
+
 func (s *Store) migrate(ctx context.Context) error {
-	var current int
-	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
-		return fmt.Errorf("read job schema version: %w", err)
-	}
-	if current > schemaVersion {
-		return fmt.Errorf("job database version %d is newer than this binary supports", current)
-	}
-	if current == schemaVersion {
-		return nil
-	}
-	if current != 0 {
-		return fmt.Errorf("unsupported job database version %d", current)
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin job migration %d: %w", schemaVersion, err)
 	}
-	if _, err := tx.ExecContext(ctx, initialSchema); err != nil {
+	var current int
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("apply job migration %d: %w", schemaVersion, err)
+		return fmt.Errorf("read job schema version: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+	if current > schemaVersion {
 		_ = tx.Rollback()
-		return fmt.Errorf("version job migration %d: %w", schemaVersion, err)
+		return fmt.Errorf("job database version %d is newer than this binary supports", current)
+	}
+	migrations := []string{initialSchema, siteCooldownSchema}
+	for version := current + 1; version <= schemaVersion; version++ {
+		if _, err := tx.ExecContext(ctx, migrations[version-1]); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("apply job migration %d: %w", version, err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("version job migration %d: %w", version, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit job migration %d: %w", schemaVersion, err)
@@ -411,11 +518,21 @@ func preparePath(path string) error {
 		return fmt.Errorf("resolve job database path: %w", err)
 	}
 	dir := filepath.Dir(abs)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create job database directory: %w", err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- directories need owner traversal as well as read/write
-		return fmt.Errorf("secure job database directory: %w", err)
+	info, statErr := os.Stat(dir)
+	switch {
+	case statErr == nil:
+		if !info.IsDir() {
+			return fmt.Errorf("job database parent %s is not a directory", dir)
+		}
+	case errors.Is(statErr, os.ErrNotExist):
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create job database directory: %w", err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- newly-created owner-only directory
+			return fmt.Errorf("secure job database directory: %w", err)
+		}
+	default:
+		return fmt.Errorf("inspect job database directory: %w", statErr)
 	}
 	f, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the path is operator configuration
 	if err != nil {

@@ -52,6 +52,7 @@ server:
   backoff_base: 30s              # first retry delay before jitter
   backoff_max: 30m               # maximum exponential retry delay
   max_attempts: 5                # terminal failure after this many runs
+  retention: 720h                # prune terminal jobs older than 30 days; 0 keeps history
 telegram:
   token_file: /srv/yt2aorg/telegram-token # default: <config>/telegram-token
   public_url: ""                 # empty: long polling; https URL: webhook mode

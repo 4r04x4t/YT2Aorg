@@ -393,8 +393,245 @@ func TestRetryRequeuesTerminalJob(t *testing.T) {
 	}
 	now = retryAt
 	retried := mustLease(t, store, "worker-2")
-	if retried.ID != job.ID || retried.Attempts != 2 {
+	if retried.ID != job.ID || retried.Attempts != 1 {
 		t.Fatalf("retry lease = %q attempt %d", retried.ID, retried.Attempts)
+	}
+}
+
+func TestRetryReportsNewerUnfinishedJob(t *testing.T) {
+	t.Parallel()
+
+	store := openTestStore(t, time.Now)
+	old := mustEnqueue(t, store, domain.Job{URL: "https://example.test/retry-conflict"})
+	leased := mustLease(t, store, "worker")
+	leased.State = domain.JobFailed
+	if err := store.Complete(t.Context(), leased); err != nil {
+		t.Fatal(err)
+	}
+	mustEnqueue(t, store, domain.Job{URL: old.URL})
+	if err := store.Retry(t.Context(), old.ID, time.Now()); !errors.Is(err, domain.ErrJobAlreadyQueued) {
+		t.Fatalf("retry conflict = %v", err)
+	}
+}
+
+func TestDeferReleasesLeaseWithoutConsumingAttempt(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openTestStore(t, func() time.Time { return now })
+	mustEnqueue(t, store, domain.Job{URL: "https://example.test/deferred"})
+	job := mustLease(t, store, "worker")
+	notBefore := now.Add(time.Hour)
+	if err := store.Defer(t.Context(), job, notBefore); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued || stored.Attempts != 0 ||
+		!stored.NotBefore.Equal(notBefore) || stored.LeaseOwner != "" {
+		t.Fatalf("deferred job = %+v", stored)
+	}
+}
+
+func TestSiteCooldownPersistsWithoutShortening(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openTestStore(t, func() time.Time { return now })
+	later := now.Add(2 * time.Hour)
+	if err := store.PauseSite(t.Context(), "youtube.com", later); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PauseSite(t.Context(), "youtube.com", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	until, ok, err := store.PausedUntil(t.Context(), "youtube.com")
+	if err != nil || !ok || !until.Equal(later) {
+		t.Fatalf("cooldown = %s %t %v", until, ok, err)
+	}
+	if _, ok, err := store.PausedUntil(t.Context(), "other.test"); err != nil || ok {
+		t.Fatalf("missing cooldown = %t %v", ok, err)
+	}
+}
+
+func TestSiteAndJobOperationsReturnStorageErrors(t *testing.T) {
+	store := openTestStore(t, time.Now)
+	mustEnqueue(t, store, domain.Job{URL: "https://example.test/storage-errors"})
+	job := mustLease(t, store, "worker")
+	if err := store.PauseSite(t.Context(), "", time.Now()); err == nil {
+		t.Fatal("empty site accepted")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, operation := range map[string]func() error{
+		"defer": func() error { return store.Defer(t.Context(), job, time.Now()) },
+		"retry": func() error { return store.Retry(t.Context(), job.ID, time.Now()) },
+		"prune": func() error { _, err := store.Prune(t.Context(), time.Now()); return err },
+		"pause": func() error { return store.PauseSite(t.Context(), "site", time.Now()) },
+		"read pause": func() error {
+			_, _, err := store.PausedUntil(t.Context(), "site")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := operation(); err == nil {
+				t.Fatal("closed store operation succeeded")
+			}
+		})
+	}
+}
+
+func TestMalformedSiteCooldownIsRejected(t *testing.T) {
+	store := openTestStore(t, time.Now)
+	if _, err := store.db.ExecContext(t.Context(),
+		`INSERT INTO site_cooldowns(site, not_before, updated_at) VALUES ('bad', 'invalid', 'invalid')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.PausedUntil(t.Context(), "bad"); err == nil {
+		t.Fatal("malformed cooldown decoded")
+	}
+}
+
+func TestPreparePathPreservesExistingDirectoryMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix directory modes")
+	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o755); err != nil { //nolint:gosec // intentional pre-existing mode
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, "jobs.sqlite")
+	if err := preparePath(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o755 {
+		t.Fatalf("existing parent mode = %o, want 755", got)
+	}
+}
+
+func TestPreparePathRejectsFileParent(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(parent, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := preparePath(filepath.Join(parent, "jobs.sqlite")); err == nil {
+		t.Fatal("file parent accepted")
+	}
+}
+
+func TestConcurrentFirstOpenRunsMigrationsOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "concurrent.sqlite")
+	const openers = 12
+	var wait sync.WaitGroup
+	errorsSeen := make(chan error, openers)
+	wait.Add(openers)
+	for range openers {
+		go func() {
+			defer wait.Done()
+			store, err := Open(t.Context(), path)
+			if err == nil {
+				err = store.Close()
+			}
+			errorsSeen <- err
+		}()
+	}
+	wait.Wait()
+	close(errorsSeen)
+	for err := range errorsSeen {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMigrationUpgradesVersionOneStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	store, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE site_cooldowns`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(t.Context(), `PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = upgraded.Close() }()
+	if err := upgraded.PauseSite(t.Context(), "example.test", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrationReportsApplyAndBeginErrors(t *testing.T) {
+	store := openTestStore(t, time.Now)
+	if _, err := store.db.ExecContext(t.Context(), `PRAGMA user_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrate(t.Context()); err == nil {
+		t.Fatal("existing jobs table was migrated twice")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrate(t.Context()); err == nil {
+		t.Fatal("closed database began a migration")
+	}
+}
+
+func TestRetryRejectsActiveJob(t *testing.T) {
+	store := openTestStore(t, time.Now)
+	job := mustEnqueue(t, store, domain.Job{URL: "https://example.test/active-retry"})
+	if err := store.Retry(t.Context(), job.ID, time.Now()); !errors.Is(err, domain.ErrJobNotFound) {
+		t.Fatalf("active retry = %v", err)
+	}
+}
+
+func TestPruneDeletesOnlyOldTerminalJobs(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	store := openTestStore(t, func() time.Time { return now })
+	old := mustEnqueue(t, store, domain.Job{URL: "https://example.test/old"})
+	leased := mustLease(t, store, "worker")
+	leased.State = domain.JobDone
+	if err := store.Complete(t.Context(), leased); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(40 * 24 * time.Hour)
+	recent := mustEnqueue(t, store, domain.Job{URL: "https://example.test/recent"})
+	leased = mustLease(t, store, "worker-2")
+	leased.State = domain.JobDone
+	if err := store.Complete(t.Context(), leased); err != nil {
+		t.Fatal(err)
+	}
+	active := mustEnqueue(t, store, domain.Job{URL: "https://example.test/active"})
+	pruned, err := store.Prune(t.Context(), now.Add(-30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 1 {
+		t.Fatalf("pruned = %d, want 1", pruned)
+	}
+	if _, err := store.Get(t.Context(), old.ID); !errors.Is(err, domain.ErrJobNotFound) {
+		t.Fatalf("old job = %v", err)
+	}
+	if _, err := store.Get(t.Context(), recent.ID); err != nil {
+		t.Fatalf("recent job: %v", err)
+	}
+	if _, err := store.Get(t.Context(), active.ID); err != nil {
+		t.Fatalf("active job: %v", err)
 	}
 }
 
@@ -555,6 +792,20 @@ func TestListFiltersByChatQueryAndState(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].ID != first.ID {
 		t.Fatalf("jobs by ID = %+v", jobs)
+	}
+
+	literal := mustEnqueue(t, store, domain.Job{
+		URL: "https://example.test/a_b%100", UserID: 8, ChatID: 11,
+	})
+	mustEnqueue(t, store, domain.Job{
+		URL: "https://example.test/axb000", UserID: 8, ChatID: 11,
+	})
+	jobs, err = store.List(t.Context(), domain.JobFilter{Query: "a_b%100"}, domain.JobPage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].ID != literal.ID {
+		t.Fatalf("literal query jobs = %+v", jobs)
 	}
 }
 

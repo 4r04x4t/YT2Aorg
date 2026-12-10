@@ -86,6 +86,8 @@ type JobStore interface {
 	// Fail releases an owned job for retry at retryAt, or marks it failed
 	// when retryAt is zero.
 	Fail(ctx context.Context, job domain.Job, retryAt time.Time) error
+	// Defer releases an owned job without counting the lease as an attempt.
+	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
 	// Retry makes a terminal or blocked job runnable at notBefore.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
 	// Cancel marks a job cancelled and invalidates its lease.
