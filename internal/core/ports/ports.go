@@ -98,6 +98,43 @@ type JobStore interface {
 	Stats(ctx context.Context) (domain.JobStats, error)
 }
 
+// ChannelStore persists watched sources and their public feed observations.
+type ChannelStore interface {
+	UpsertChannel(ctx context.Context, channel domain.Channel) error
+	GetChannel(ctx context.Context, id string) (domain.Channel, error)
+	ListChannels(ctx context.Context, filter domain.ChannelFilter, page domain.ChannelPage) ([]domain.Channel, error)
+	DeleteChannel(ctx context.Context, id string) error
+	UpsertObservation(ctx context.Context, observation domain.ChannelObservation) (changed bool, err error)
+	GetObservation(ctx context.Context, channelID, videoID string) (domain.ChannelObservation, error)
+	ListObservations(ctx context.Context, channelID string, page domain.ChannelPage) ([]domain.ChannelObservation, error)
+}
+
+// ChannelFeedItem is one public feed entry.
+type ChannelFeedItem struct {
+	ID          string
+	URL         string
+	Title       string
+	PublishedAt time.Time
+	UpdatedAt   time.Time
+}
+
+// ChannelFeedResult is one conditional feed response.
+type ChannelFeedResult struct {
+	Items        []ChannelFeedItem
+	ETag         string
+	LastModified string
+	NotModified  bool
+}
+
+// ChannelFeed fetches cheap, conditional public-feed updates for a channel.
+type ChannelFeed interface {
+	Fetch(
+		ctx context.Context,
+		channel domain.Channel,
+		etag, lastModified string,
+	) (ChannelFeedResult, error)
+}
+
 // BotCheckRecovery may replace a job's access options after a bot check, for
 // example with one of the user's cookie sessions or another proxy. changed is
 // false when no healthier access option is available yet.

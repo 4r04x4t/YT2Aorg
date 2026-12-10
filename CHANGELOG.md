@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   queue/history/stats/check/user commands.
 - Hardened systemd, OpenRC, FreeBSD `rc.d`, launchd and Windows Service Control Manager profiles,
   installed and removed with `install.sh --service` and `install.ps1 -Service`.
+- A persistent channel registry and observer core with conditional YouTube Atom feeds, section
+  backfill, interval/cron and quiet-hour schedules, publication delay, daily limits, archive dedupe
+  and restart-safe availability-change observations.
 - The installers no longer fail an install when setup does not finish, and never start the
   interactive setup without a terminal.
 - Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.

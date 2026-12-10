@@ -25,11 +25,14 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 //go:embed migrations/001_jobs.sql
 var initialSchema string
+
+//go:embed migrations/002_channels.sql
+var channelSchema string
 
 const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 	lease_expires, identifier, item_url, error_kind, error_message, user_id,
@@ -383,18 +386,22 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current == schemaVersion {
 		return nil
 	}
-	if current != 0 {
+	if current != 0 && current != 1 {
 		return fmt.Errorf("unsupported job database version %d", current)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin job migration %d: %w", schemaVersion, err)
 	}
-	if _, err := tx.ExecContext(ctx, initialSchema); err != nil {
+	script := channelSchema
+	if current == 0 {
+		script = initialSchema + "\n" + channelSchema
+	}
+	if _, err := tx.ExecContext(ctx, script); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("apply job migration %d: %w", schemaVersion, err)
 	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("version job migration %d: %w", schemaVersion, err)
 	}

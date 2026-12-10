@@ -22,6 +22,7 @@ internal/
     i18n/               message catalogs (English, Hungarian) and lookup
   adapters/
     sqlstore/           ports.JobStore: durable SQLite queue, leases and migrations
+    rss/                ports.ChannelFeed: conditional YouTube Atom feed polling
     iarchive/           ports.Archive: archive.org metadata, search and IA-S3 upload
     ytdlp/              ports.Resolver and ports.Downloader: runs yt-dlp
     telegram/           ports.TelegramClient: long polling, webhook and file transport
@@ -93,6 +94,12 @@ lease and writes every pipeline transition. Failed jobs receive exponential back
 retry time. A bot check pauses that site, increases the yt-dlp request delay on the next attempt,
 then asks `ports.BotCheckRecovery` for a healthier session or proxy. The interface has no-op
 behaviour until the access-management milestone adds concrete sessions and proxies.
+
+`app.Observer` reads the persistent channel registry, conditional `ports.ChannelFeed` results and
+yt-dlp section backfills. It records public video observations before queuing, applies interval or
+cron schedules, quiet hours, publication delay and daily caps, and checks Internet Archive before
+creating a new job. The RSS adapter only parses bounded Atom data; all queue policy remains in the
+core.
 
 `app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
 behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:
