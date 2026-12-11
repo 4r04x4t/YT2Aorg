@@ -296,7 +296,8 @@ func sameGenericURL(hit, page *url.URL) bool {
 	sameHost := hitHost == pageHost ||
 		((hitHost == "vimeo.com" || hitHost == "www.vimeo.com") &&
 			(pageHost == "vimeo.com" || pageHost == "www.vimeo.com"))
-	return sameHost && hit.EscapedPath() == page.EscapedPath() &&
+	return sameHost && hit.Scheme != "" && hit.Scheme == page.Scheme &&
+		hit.EscapedPath() == page.EscapedPath() &&
 		hit.RawQuery == page.RawQuery && hit.EscapedFragment() == page.EscapedFragment()
 }
 
