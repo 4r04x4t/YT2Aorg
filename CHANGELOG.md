@@ -89,12 +89,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
 - Prevent persistent data-cap usage from wrapping around and restoring spent budget.
 - Reject metadata size estimates that overflow rather than treating wrapped values as small or unknown.
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
 - Prevent overflow when accumulating channel daily byte estimates or checking the daily limit.
 - Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
+- Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
