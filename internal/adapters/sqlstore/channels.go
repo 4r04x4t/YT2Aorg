@@ -15,7 +15,8 @@ import (
 
 const channelColumns = `id, url, collection, options, auto, paused, user_id,
 	chat_id, feed_etag, feed_last_modified, next_check, last_checked,
-	daily_date, daily_video_count, daily_byte_count, created_at, updated_at`
+	daily_date, daily_video_count, daily_byte_count, created_at, updated_at,
+	generation, policy_revision`
 
 const observationColumns = `channel_id, video_id, url, title, availability,
 	published_at, created_at, updated_at`
@@ -23,6 +24,15 @@ const observationColumns = `channel_id, video_id, url, title, availability,
 // UpsertChannel creates or updates one watched source without changing its
 // original creation timestamp.
 func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error {
+	return s.writeChannel(ctx, channel, true)
+}
+
+// CreateChannel registers a source without replacing an existing owner or policy.
+func (s *Store) CreateChannel(ctx context.Context, channel domain.Channel) error {
+	return s.writeChannel(ctx, channel, false)
+}
+
+func (s *Store) writeChannel(ctx context.Context, channel domain.Channel, upsert bool) error {
 	if strings.TrimSpace(channel.ID) == "" || strings.TrimSpace(channel.URL) == "" ||
 		strings.TrimSpace(channel.Collection) == "" {
 		return errors.New("upsert channel: id, url and collection are required")
@@ -32,9 +42,13 @@ func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error
 		return fmt.Errorf("upsert channel: encode options: %w", err)
 	}
 	now := s.now().UTC()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO channels (`+channelColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
+	generation, err := newID()
+	if err != nil {
+		return fmt.Errorf("create channel generation: %w", err)
+	}
+	conflict := ` ON CONFLICT(id) DO NOTHING`
+	if upsert {
+		conflict = ` ON CONFLICT(id) DO UPDATE SET
 			url = excluded.url,
 			collection = excluded.collection,
 			options = excluded.options,
@@ -49,14 +63,26 @@ func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error
 			daily_date = excluded.daily_date,
 			daily_video_count = excluded.daily_video_count,
 			daily_byte_count = excluded.daily_byte_count,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at`
+	}
+	result, err := s.db.ExecContext(ctx, `INSERT INTO channels (`+channelColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`+conflict,
 		channel.ID, channel.URL, channel.Collection, string(options),
 		boolValue(channel.Auto), boolValue(channel.Paused), channel.UserID, channel.ChatID,
 		channel.FeedETag, channel.FeedLastModified, timeValue(channel.NextCheck),
 		timeValue(channel.LastChecked), channel.DailyDate, channel.DailyVideoCount,
-		channel.DailyByteCount, timeValue(now), timeValue(now))
+		channel.DailyByteCount, timeValue(now), timeValue(now), generation, 0)
 	if err != nil {
 		return fmt.Errorf("upsert channel: %w", err)
+	}
+	if !upsert {
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("create channel: %w", err)
+		}
+		if affected == 0 {
+			return domain.ErrChannelExists
+		}
 	}
 	return nil
 }
@@ -134,6 +160,22 @@ func (s *Store) UpsertObservation(
 	ctx context.Context,
 	observation domain.ChannelObservation,
 ) (bool, error) {
+	return s.upsertObservation(ctx, nil, observation)
+}
+
+// UpsertChannelObservation records an observation only for the current channel policy.
+func (s *Store) UpsertChannelObservation(
+	ctx context.Context, channel domain.Channel, observation domain.ChannelObservation,
+) (bool, error) {
+	if channel.ID != observation.ChannelID {
+		return false, errors.New("upsert channel observation: channel mismatch")
+	}
+	return s.upsertObservation(ctx, &channel, observation)
+}
+
+func (s *Store) upsertObservation(
+	ctx context.Context, channel *domain.Channel, observation domain.ChannelObservation,
+) (bool, error) {
 	if observation.ChannelID == "" || observation.VideoID == "" || observation.URL == "" {
 		return false, errors.New("upsert observation: channel, video and URL are required")
 	}
@@ -143,8 +185,14 @@ func (s *Store) UpsertObservation(
 		return false, fmt.Errorf("upsert observation: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireChannel(ctx, tx, observation.ChannelID); err != nil {
-		return false, err
+	if channel != nil {
+		if err := checkChannelSnapshot(ctx, tx, *channel); err != nil {
+			return false, err
+		}
+	} else {
+		if err := requireChannel(ctx, tx, observation.ChannelID); err != nil {
+			return false, err
+		}
 	}
 	previous, found, err := findObservation(ctx, tx, observation)
 	if err != nil {
@@ -288,7 +336,7 @@ func scanChannel(row rowScanner) (domain.Channel, error) {
 		&channel.ID, &channel.URL, &channel.Collection, &options, &auto, &paused,
 		&channel.UserID, &channel.ChatID, &channel.FeedETag, &channel.FeedLastModified,
 		&times[0], &times[1], &channel.DailyDate, &channel.DailyVideoCount,
-		&channel.DailyByteCount, &times[2], &times[3])
+		&channel.DailyByteCount, &times[2], &times[3], &channel.Generation, &channel.PolicyRevision)
 	if err != nil {
 		return domain.Channel{}, err
 	}

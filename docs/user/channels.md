@@ -19,6 +19,7 @@ yt2aorg channels add https://www.youtube.com/@example \
 Handles, legacy channel names and permanent `UC…` URLs are stored by permanent channel ID, so a
 renamed handle keeps working. Other yt-dlp sources use a stable hash of their canonical URL. The
 default sections are Videos, Shorts and Live.
+Adding an already watched channel is rejected; use `channels set` to change its settings.
 
 | Option | Meaning |
 |---|---|

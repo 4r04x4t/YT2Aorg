@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pending items for retry.
 - Schedule YouTube backfill per section with a daily refresh, preserving successful sections across
   retries and restarts; unsupported feeds fall back to section discovery.
+- Protect channel policies and ownership from stale scan writes and duplicate registrations.
 - The Telegram session list shows expiry and active cooldown times without exposing cookies.
 - Uploaded metadata retains only common non-authentication HTTP headers, dropping credentials,
   signed referrers and malformed header structures.

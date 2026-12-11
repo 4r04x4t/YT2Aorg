@@ -49,6 +49,10 @@ var (
 	ErrJobLeaseLost = errors.New("job lease lost")
 	// ErrChannelNotFound reports an unknown observed channel.
 	ErrChannelNotFound = errors.New("channel not found")
+	// ErrChannelExists reports a duplicate channel registration.
+	ErrChannelExists = errors.New("channel already registered")
+	// ErrChannelChanged reports a concurrent policy change or replacement.
+	ErrChannelChanged = errors.New("channel changed; reload and retry")
 	// ErrObservationNotFound reports a video not previously observed for a
 	// registered channel.
 	ErrObservationNotFound = errors.New("channel observation not found")

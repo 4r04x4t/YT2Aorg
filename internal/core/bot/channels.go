@@ -75,6 +75,9 @@ func (b *Bot) channelAdd(ctx context.Context, user User, chatID int64, lang stri
 		URL: parts[2], Collection: parts[3], Options: options,
 		Auto: auto, UserID: user.ID, ChatID: chatID,
 	})
+	if errors.Is(err, domain.ErrChannelExists) {
+		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_exists"))
+	}
 	if err != nil {
 		return err
 	}
@@ -116,7 +119,7 @@ func (b *Bot) channelSet(ctx context.Context, user User, chatID int64, lang stri
 		return b.sendText(ctx, chatID, b.t(lang, "bot.channels_invalid"))
 	}
 	if err := b.channels.Update(ctx, channel); err != nil {
-		return err
+		return b.channelAccessError(ctx, chatID, lang, err)
 	}
 	return b.sendText(ctx, chatID, b.t(lang, "bot.channel_updated",
 		map[string]string{"id": botText(channel.ID)}))
@@ -136,6 +139,9 @@ func (b *Bot) ownedChannel(ctx context.Context, user User, id string) (domain.Ch
 func (b *Bot) channelAccessError(ctx context.Context, chatID int64, lang string, err error) error {
 	if errors.Is(err, domain.ErrChannelNotFound) {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_missing"))
+	}
+	if errors.Is(err, domain.ErrChannelChanged) {
+		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_changed"))
 	}
 	return err
 }

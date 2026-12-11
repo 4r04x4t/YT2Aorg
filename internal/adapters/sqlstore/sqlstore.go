@@ -25,7 +25,7 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 11
+	schemaVersion = 12
 )
 
 //go:embed migrations/001_jobs.sql
@@ -60,6 +60,9 @@ var pendingFeedSchema string
 
 //go:embed migrations/011_backfill_state.sql
 var backfillStateSchema string
+
+//go:embed migrations/012_channel_revision.sql
+var channelRevisionSchema string
 
 const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 	lease_expires, identifier, item_url, error_kind, error_message, user_id,
@@ -147,6 +150,18 @@ func (s *Store) Close() error {
 // Enqueue persists job once. A matching unfinished URL returns the existing
 // job and preserves its original options and owner.
 func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error) {
+	return s.enqueue(ctx, nil, job)
+}
+
+// EnqueueForChannel creates a job only while the observed policy is current.
+func (s *Store) EnqueueForChannel(ctx context.Context, channel domain.Channel, job domain.Job) (domain.Job, error) {
+	if job.Options.ChannelID != channel.ID {
+		return domain.Job{}, errors.New("enqueue channel job: channel mismatch")
+	}
+	return s.enqueue(ctx, &channel, job)
+}
+
+func (s *Store) enqueue(ctx context.Context, channel *domain.Channel, job domain.Job) (domain.Job, error) {
 	if strings.TrimSpace(job.URL) == "" {
 		return domain.Job{}, errors.New("enqueue job: URL is empty")
 	}
@@ -156,6 +171,11 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 		return domain.Job{}, fmt.Errorf("enqueue job: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if channel != nil {
+		if err := checkChannelSnapshot(ctx, tx, *channel); err != nil {
+			return domain.Job{}, err
+		}
+	}
 	existing, ok, err := findUnfinished(ctx, tx, job.URL)
 	if err != nil {
 		return domain.Job{}, err
@@ -565,7 +585,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		_ = tx.Rollback()
 		return fmt.Errorf("job database version %d is newer than this binary supports", current)
 	}
-	migrations := []string{initialSchema, siteCooldownSchema, channelSchema, liveSchema, accessSchema, needsSessionSchema, accessOwnerSchema, sessionHealthSchema, accessSiteSchema, pendingFeedSchema, backfillStateSchema}
+	migrations := []string{initialSchema, siteCooldownSchema, channelSchema, liveSchema, accessSchema, needsSessionSchema, accessOwnerSchema, sessionHealthSchema, accessSiteSchema, pendingFeedSchema, backfillStateSchema, channelRevisionSchema}
 	for version := current + 1; version <= schemaVersion; version++ {
 		if _, err := tx.ExecContext(ctx, migrations[version-1]); err != nil {
 			_ = tx.Rollback()

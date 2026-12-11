@@ -30,6 +30,39 @@ type coolingBackfillResolver struct {
 	calls int
 }
 
+type mutatingChannelFeed struct {
+	change func(context.Context) error
+	item   ports.ChannelFeedItem
+}
+
+type mutatingObserverArchive struct {
+	ports.Archive
+	change func(context.Context) error
+}
+
+func (a mutatingObserverArchive) Find(ctx context.Context, _ domain.Info) (domain.ExistingItem, bool, error) {
+	return domain.ExistingItem{}, false, a.change(ctx)
+}
+
+type mutatingBackfillResolver struct {
+	ports.Resolver
+	change func(context.Context) error
+}
+
+func (r mutatingBackfillResolver) Entries(ctx context.Context, _ string, _ domain.FetchOptions) ([]ports.Entry, error) {
+	if err := r.change(ctx); err != nil {
+		return nil, err
+	}
+	return []ports.Entry{{ID: "one", URL: "https://example.test/one"}}, nil
+}
+
+func (f mutatingChannelFeed) Fetch(ctx context.Context, _ domain.Channel, _, _ string) (ports.ChannelFeedResult, error) {
+	if err := f.change(ctx); err != nil {
+		return ports.ChannelFeedResult{}, err
+	}
+	return ports.ChannelFeedResult{ETag: `"new"`, Items: []ports.ChannelFeedItem{f.item}}, nil
+}
+
 type trackingBackfillResolver struct {
 	*fakeResolver
 	calls []string
@@ -125,6 +158,140 @@ func TestObserverStopsChannelScanOnAccessError(t *testing.T) {
 	}
 }
 
+func TestObserverDoesNotUndoConcurrentChannelChanges(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"pause", "delete", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			channel := observerChannel(now)
+			channel.UserID = 7
+			channel.FeedETag = `"old"`
+			if err := store.CreateChannel(t.Context(), channel); err != nil {
+				t.Fatal(err)
+			}
+			original := mustObserverChannel(t, store, channel.ID)
+			feed := mutatingChannelFeed{
+				item: ports.ChannelFeedItem{ID: "one", URL: "https://example.test/one"},
+				change: func(ctx context.Context) error {
+					if mode == "pause" {
+						return store.SetChannelPaused(ctx, channel.ID, true)
+					}
+					if err := store.DeleteChannel(ctx, channel.ID); err != nil {
+						return err
+					}
+					if mode == "replace" {
+						channel.UserID = 8
+						return store.CreateChannel(ctx, channel)
+					}
+					return nil
+				},
+			}
+			observer := Observer{
+				Channels: store, Jobs: store, Feed: feed, Resolver: observerResolver(nil),
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+				Now:     func() time.Time { return now },
+			}
+			_, err := observer.Scan(t.Context())
+			want := domain.ErrChannelChanged
+			if mode == "delete" {
+				want = domain.ErrChannelNotFound
+			}
+			if !errors.Is(err, want) || len(mustObserverJobs(t, store)) != 0 {
+				t.Fatalf("scan after %s = %v", mode, err)
+			}
+			assertObserverChannelChange(t, store, original, mode)
+		})
+	}
+}
+
+func assertObserverChannelChange(t *testing.T, store *sqlstore.Store, original domain.Channel, mode string) {
+	t.Helper()
+	current, err := store.GetChannel(t.Context(), original.ID)
+	if mode == "delete" {
+		if !errors.Is(err, domain.ErrChannelNotFound) {
+			t.Fatalf("deleted channel was restored: %+v, %v", current, err)
+		}
+		return
+	}
+	if err != nil || current.FeedETag != `"old"` ||
+		(mode == "pause" && !current.Paused) ||
+		(mode == "replace" && (current.UserID != 8 || current.Generation == original.Generation)) {
+		t.Fatalf("concurrent change lost: %+v, %v", current, err)
+	}
+	pending, err := store.ListPendingChannelItems(t.Context(), original.ID, 0)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("stale scan saved items: %+v, %v", pending, err)
+	}
+}
+
+func TestObserverDoesNotEnqueueAfterConcurrentPause(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.CreateChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	item := ports.ChannelFeedItem{ID: "one", URL: "https://example.test/one"}
+	observer := Observer{
+		Channels: store, Jobs: store,
+		Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+			channel.ID: {Items: []ports.ChannelFeedItem{item}},
+		}},
+		Resolver: observerResolver(map[string]domain.Info{
+			item.URL: {ID: item.ID, WebpageURL: item.URL, Availability: "public"},
+		}),
+		Archive: mutatingObserverArchive{change: func(ctx context.Context) error {
+			return store.SetChannelPaused(ctx, channel.ID, true)
+		}},
+		Now: func() time.Time { return now },
+	}
+	_, err := observer.Scan(t.Context())
+	if !errors.Is(err, domain.ErrChannelChanged) || len(mustObserverJobs(t, store)) != 0 {
+		t.Fatalf("scan enqueued after pause: %v", err)
+	}
+	if current := mustObserverChannel(t, store, channel.ID); !current.Paused || current.DailyVideoCount != 0 {
+		t.Fatalf("pause or counters lost: %+v", current)
+	}
+}
+
+func TestObserverBackfillDoesNotWriteToReplacement(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.UserID = 7
+	if err := store.CreateChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	original := mustObserverChannel(t, store, channel.ID)
+	observer := Observer{
+		Channels: store, Jobs: store,
+		Resolver: mutatingBackfillResolver{change: func(ctx context.Context) error {
+			if err := store.DeleteChannel(ctx, channel.ID); err != nil {
+				return err
+			}
+			channel.UserID = 8
+			return store.CreateChannel(ctx, channel)
+		}},
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	_, err := observer.Scan(t.Context())
+	if !errors.Is(err, domain.ErrChannelChanged) {
+		t.Fatalf("scan after replacement = %v", err)
+	}
+	replacement := mustObserverChannel(t, store, channel.ID)
+	pending, pendingErr := store.ListPendingChannelItems(t.Context(), channel.ID, 0)
+	checks, checksErr := store.ListChannelBackfillChecks(t.Context(), channel.ID)
+	if replacement.UserID != 8 || replacement.Generation == original.Generation ||
+		pendingErr != nil || checksErr != nil || len(pending) != 0 || len(checks) != 0 ||
+		len(mustObserverJobs(t, store)) != 0 {
+		t.Fatalf("replacement received stale work: channel=%+v pending=%v checks=%v errors=%v,%v",
+			replacement, pending, checks, pendingErr, checksErr)
+	}
+}
+
 func (f *fakeChannelFeed) Fetch(
 	_ context.Context,
 	channel domain.Channel,
@@ -157,7 +324,7 @@ func (s failingCooldownStore) PausedUntil(context.Context, string) (time.Time, b
 }
 
 func (s failingPendingChannelStore) AddPendingChannelItems(
-	context.Context, string, []ports.ChannelFeedItem,
+	context.Context, domain.Channel, []ports.ChannelFeedItem,
 ) error {
 	return s.err
 }
@@ -305,7 +472,8 @@ func TestObserverProcessesPendingItemsWhenFeedFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := "https://example.test/video"
-	if err := store.AddPendingChannelItems(t.Context(), channel.ID, []ports.ChannelFeedItem{{ID: "one", URL: url}}); err != nil {
+	channel = mustObserverChannel(t, store, channel.ID)
+	if err := store.AddPendingChannelItems(t.Context(), channel, []ports.ChannelFeedItem{{ID: "one", URL: url}}); err != nil {
 		t.Fatal(err)
 	}
 	feedErr := errors.New("feed unavailable")

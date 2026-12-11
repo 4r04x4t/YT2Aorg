@@ -51,6 +51,8 @@ type Channel struct {
 	DailyByteCount   int64
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	Generation       string
+	PolicyRevision   int64
 }
 
 // ChannelObservation is the last publicly observed state of one video behind

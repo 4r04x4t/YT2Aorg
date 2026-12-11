@@ -9,6 +9,32 @@ import (
 )
 
 func TestBackfillScheduleMigratesAndKeepsLatestTime(t *testing.T) {
+	store, channel := migratedBackfillStore(t)
+	next := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	if err := store.SetChannelBackfillCheck(t.Context(), channel, "videos", next); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChannelBackfillCheck(t.Context(), channel, "videos", next.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	checks, err := store.ListChannelBackfillChecks(t.Context(), channel.ID)
+	if err != nil || len(checks) != 1 || !checks["videos"].Equal(next) {
+		t.Fatalf("backfill checks = %v, %v", checks, err)
+	}
+	if err := store.SetChannelBackfillCheck(t.Context(), channel, "", next); err == nil {
+		t.Fatal("empty backfill section accepted")
+	}
+	if err := store.DeleteChannel(t.Context(), channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	checks, err = store.ListChannelBackfillChecks(t.Context(), channel.ID)
+	if err != nil || len(checks) != 0 {
+		t.Fatalf("deleted channel backfill checks = %v, %v", checks, err)
+	}
+}
+
+func migratedBackfillStore(t *testing.T) (*Store, domain.Channel) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "jobs.sqlite")
 	store, err := Open(t.Context(), path)
 	if err != nil {
@@ -18,7 +44,7 @@ func TestBackfillScheduleMigratesAndKeepsLatestTime(t *testing.T) {
 	if err := store.UpsertChannel(t.Context(), channel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_backfill_state; PRAGMA user_version = 10`); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_backfill_state; ALTER TABLE channels DROP COLUMN generation; ALTER TABLE channels DROP COLUMN policy_revision; PRAGMA user_version = 10`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -29,25 +55,9 @@ func TestBackfillScheduleMigratesAndKeepsLatestTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	next := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	if err := store.SetChannelBackfillCheck(t.Context(), channel.ID, "videos", next); err != nil {
+	channel, err = store.GetChannel(t.Context(), channel.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetChannelBackfillCheck(t.Context(), channel.ID, "videos", next.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	checks, err := store.ListChannelBackfillChecks(t.Context(), channel.ID)
-	if err != nil || len(checks) != 1 || !checks["videos"].Equal(next) {
-		t.Fatalf("backfill checks = %v, %v", checks, err)
-	}
-	if err := store.SetChannelBackfillCheck(t.Context(), channel.ID, "", next); err == nil {
-		t.Fatal("empty backfill section accepted")
-	}
-	if err := store.DeleteChannel(t.Context(), channel.ID); err != nil {
-		t.Fatal(err)
-	}
-	checks, err = store.ListChannelBackfillChecks(t.Context(), channel.ID)
-	if err != nil || len(checks) != 0 {
-		t.Fatalf("deleted channel backfill checks = %v, %v", checks, err)
-	}
+	return store, channel
 }

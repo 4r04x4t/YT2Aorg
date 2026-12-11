@@ -188,6 +188,8 @@
   "bot.channels_usage": "Használat: /channels list; add <url> <gyűjtemény> [kulcs=érték…]; pause <id>; resume <id>; remove <id>; set <id> kulcs=érték…",
   "bot.channels_invalid": "Érvénytelen csatornabeállítás. Példák: interval=15m, cron=0 * * * *, delay=6h, max-videos=20, max-bytes=1000000000, quiet=22:00-06:00, chat=messages vagy backfill=true.",
   "bot.channel_added": "A(z) {id} csatorna figyelése bekapcsolva.",
+  "bot.channel_exists": "Ez a csatorna már figyelve van.",
+  "bot.channel_changed": "A csatorna beállításai megváltoztak. Töltsd be újra, és próbáld ismét.",
   "bot.channel_updated": "A(z) {id} csatorna frissítve.",
   "bot.channel_missing": "A csatorna nem található.",
   "bot.channel_action": "A(z) {id} csatorna művelete: {action}.",

@@ -105,7 +105,7 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 			}
 			if quiet {
 				channel.NextCheck = until
-				scanErr = errors.Join(scanErr, o.Channels.UpsertChannel(ctx, channel))
+				scanErr = errors.Join(scanErr, o.Channels.UpdateChannelScan(ctx, channel))
 				continue
 			}
 			channelReport, err := o.scanChannel(ctx, channel, now)
@@ -148,7 +148,7 @@ func (o *Observer) scanChannel(
 		return ObserverReport{}, nil
 	}
 	if err == nil {
-		if err := o.Channels.AddPendingChannelItems(ctx, channel.ID, items); err != nil {
+		if err := o.Channels.AddPendingChannelItems(ctx, channel, items); err != nil {
 			return ObserverReport{}, err
 		}
 		channel.FeedETag = feedETag
@@ -158,12 +158,12 @@ func (o *Observer) scanChannel(
 	channel.LastChecked = now
 	channel.NextCheck = next
 	err = errors.Join(err, scheduleErr)
-	saveErr := o.Channels.UpsertChannel(ctx, channel)
+	saveErr := o.Channels.UpdateChannelScan(ctx, channel)
 	if saveErr != nil {
 		return ObserverReport{}, errors.Join(err, saveErr)
 	}
 	report, pendingErr := o.processPendingItems(ctx, &channel, fetch)
-	return report, errors.Join(err, pendingErr, o.Channels.UpsertChannel(ctx, channel))
+	return report, errors.Join(err, pendingErr, o.Channels.UpdateChannelScan(ctx, channel))
 }
 
 func (o *Observer) processPendingItems(
@@ -204,7 +204,7 @@ func (o *Observer) processPendingItems(
 			report.Skipped += result.skipped
 			report.Changes += result.changed
 			if !result.deferred {
-				err = errors.Join(err, o.Channels.RemovePendingChannelItem(ctx, channel.ID, item))
+				err = errors.Join(err, o.Channels.RemovePendingChannelItem(ctx, *channel, item))
 			}
 		}
 	}
@@ -358,10 +358,10 @@ func (o *Observer) backfillDueSections(ctx context.Context, channel domain.Chann
 		if err != nil {
 			return err
 		}
-		if err := o.Channels.AddPendingChannelItems(ctx, channel.ID, feedItemsFromEntries(entries)); err != nil {
+		if err := o.Channels.AddPendingChannelItems(ctx, channel, feedItemsFromEntries(entries)); err != nil {
 			return fmt.Errorf("save backfill items: %w", err)
 		}
-		if err := o.Channels.SetChannelBackfillCheck(ctx, channel.ID, string(section), o.now().Add(backfillInterval)); err != nil {
+		if err := o.Channels.SetChannelBackfillCheck(ctx, channel, string(section), o.now().Add(backfillInterval)); err != nil {
 			return fmt.Errorf("save backfill schedule: %w", err)
 		}
 	}
@@ -435,7 +435,7 @@ func (o *Observer) processChangedItem(
 	changed bool,
 ) (observerItemResult, error) {
 	if observerUnavailable(info) {
-		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
+		_, recordErr := o.Channels.UpsertChannelObservation(ctx, *channel, observation)
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
 	}
 	existing, found, err := o.Archive.Find(ctx, info)
@@ -443,14 +443,14 @@ func (o *Observer) processChangedItem(
 		return observerItemResult{}, err
 	}
 	if found && existing.HasMedia {
-		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
+		_, recordErr := o.Channels.UpsertChannelObservation(ctx, *channel, observation)
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
 	}
 	size := estimatedObserverBytes(info)
 	if !observerQuotaAvailable(channel, size) {
 		return observerItemResult{skipped: 1, changed: boolValue(changed), deferred: true}, nil
 	}
-	_, err = o.Jobs.Enqueue(ctx, domain.Job{
+	_, err = o.Jobs.EnqueueForChannel(ctx, *channel, domain.Job{
 		URL: info.WebpageURL,
 		Options: domain.JobOptions{
 			Collection: channel.Collection,
@@ -468,7 +468,7 @@ func (o *Observer) processChangedItem(
 	}
 	channel.DailyVideoCount++
 	channel.DailyByteCount += size
-	_, err = o.Channels.UpsertObservation(ctx, observation)
+	_, err = o.Channels.UpsertChannelObservation(ctx, *channel, observation)
 	return observerItemResult{queued: 1, changed: boolValue(changed)}, err
 }
 

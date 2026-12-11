@@ -73,6 +73,8 @@ func TestAccessSiteMigrationPreservesOwnersAndEncryptedValues(t *testing.T) {
 	_, err = store.db.ExecContext(t.Context(), `
 		DROP TABLE channel_backfill_state;
 		DROP TABLE channel_pending_items;
+		ALTER TABLE channels DROP COLUMN generation;
+		ALTER TABLE channels DROP COLUMN policy_revision;
 		UPDATE proxies SET site = CASE id WHEN 'one' THEN 'WWW.YouTube.COM' ELSE 'WWW.Example.org' END;
 		UPDATE cookie_sessions SET site = CASE id WHEN 'one' THEN 'YOUTU.BE' ELSE 'YouTube.com.evil.test' END;
 		PRAGMA user_version = 8;`)
@@ -229,7 +231,7 @@ func TestMigrationQuarantinesAmbiguousOwnerOneRecords(t *testing.T) {
 	if err := store.UpsertSession(t.Context(), domain.CookieSession{ID: "legacy", Name: "legacy", Site: "youtube.com", UserID: 1, Cookies: []byte("secret")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_backfill_state; DROP TABLE channel_pending_items; ALTER TABLE cookie_sessions DROP COLUMN cooldown_until; PRAGMA user_version = 6`); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_backfill_state; DROP TABLE channel_pending_items; ALTER TABLE channels DROP COLUMN generation; ALTER TABLE channels DROP COLUMN policy_revision; ALTER TABLE cookie_sessions DROP COLUMN cooldown_until; PRAGMA user_version = 6`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

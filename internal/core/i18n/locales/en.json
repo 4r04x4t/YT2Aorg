@@ -188,6 +188,8 @@
   "bot.channels_usage": "Use /channels list, add <url> <collection> [key=value…], pause <id>, resume <id>, remove <id>, or set <id> key=value…",
   "bot.channels_invalid": "Invalid channel setting. Use key=value options such as interval=15m, cron=0 * * * *, delay=6h, max-videos=20, max-bytes=1000000000, quiet=22:00-06:00, chat=messages or backfill=true.",
   "bot.channel_added": "Watching channel {id}.",
+  "bot.channel_exists": "This channel is already watched.",
+  "bot.channel_changed": "Channel settings changed. Reload them and try again.",
   "bot.channel_updated": "Channel {id} updated.",
   "bot.channel_missing": "Channel not found.",
   "bot.channel_action": "Channel {id}: {action}.",

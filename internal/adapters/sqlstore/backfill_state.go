@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
 // ListChannelBackfillChecks returns the next scan time for each completed section.
@@ -35,16 +37,27 @@ func (s *Store) ListChannelBackfillChecks(ctx context.Context, channelID string)
 }
 
 // SetChannelBackfillCheck records a successfully persisted section scan.
-func (s *Store) SetChannelBackfillCheck(ctx context.Context, channelID, section string, next time.Time) error {
-	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(section) == "" || next.IsZero() {
+func (s *Store) SetChannelBackfillCheck(ctx context.Context, channel domain.Channel, section string, next time.Time) error {
+	if strings.TrimSpace(channel.ID) == "" || strings.TrimSpace(section) == "" || next.IsZero() {
 		return errors.New("set channel backfill check: channel, section and next scan are required")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO channel_backfill_state(channel_id, section, next_scan)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin backfill schedule: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := checkChannelSnapshot(ctx, tx, channel); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO channel_backfill_state(channel_id, section, next_scan)
 		VALUES (?, ?, ?) ON CONFLICT(channel_id, section) DO UPDATE SET
 			next_scan = MAX(channel_backfill_state.next_scan, excluded.next_scan)`,
-		channelID, section, timeValue(next))
+		channel.ID, section, timeValue(next))
 	if err != nil {
 		return fmt.Errorf("set channel backfill check: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit backfill schedule: %w", err)
 	}
 	return nil
 }
