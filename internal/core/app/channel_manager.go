@@ -107,6 +107,16 @@ func (m *ChannelManager) Remove(ctx context.Context, id string) error {
 	return m.channelStore().DeleteChannel(ctx, id)
 }
 
+// SetPausedIfCurrent changes the channel previously checked by the caller.
+func (m *ChannelManager) SetPausedIfCurrent(ctx context.Context, channel domain.Channel, paused bool) error {
+	return m.channelStore().SetChannelPausedIfCurrent(ctx, channel, paused)
+}
+
+// RemoveIfCurrent removes the channel previously checked by the caller.
+func (m *ChannelManager) RemoveIfCurrent(ctx context.Context, channel domain.Channel) error {
+	return m.channelStore().DeleteChannelIfCurrent(ctx, channel)
+}
+
 func (m *ChannelManager) setPaused(ctx context.Context, id string, paused bool) error {
 	return m.channelStore().SetChannelPaused(ctx, id, paused)
 }

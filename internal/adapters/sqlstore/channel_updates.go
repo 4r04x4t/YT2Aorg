@@ -59,6 +59,29 @@ func (s *Store) SetChannelPaused(ctx context.Context, id string, paused bool) er
 	return nil
 }
 
+// SetChannelPausedIfCurrent changes pause state only for the authorized snapshot.
+func (s *Store) SetChannelPausedIfCurrent(ctx context.Context, channel domain.Channel, paused bool) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE channels SET paused = ?,
+		policy_revision = policy_revision + 1, updated_at = ?
+		WHERE id = ? AND generation = ? AND policy_revision = ?`,
+		boolValue(paused), timeValue(s.now()), channel.ID, channel.Generation, channel.PolicyRevision)
+	if err != nil {
+		return fmt.Errorf("set channel pause: %w", err)
+	}
+	return s.checkChannelUpdate(ctx, channel.ID, result)
+}
+
+// DeleteChannelIfCurrent deletes only the authorized channel registration.
+func (s *Store) DeleteChannelIfCurrent(ctx context.Context, channel domain.Channel) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM channels
+		WHERE id = ? AND generation = ? AND policy_revision = ?`,
+		channel.ID, channel.Generation, channel.PolicyRevision)
+	if err != nil {
+		return fmt.Errorf("delete channel: %w", err)
+	}
+	return s.checkChannelUpdate(ctx, channel.ID, result)
+}
+
 func (s *Store) checkChannelUpdate(ctx context.Context, id string, result sql.Result) error {
 	affected, err := result.RowsAffected()
 	if err != nil {

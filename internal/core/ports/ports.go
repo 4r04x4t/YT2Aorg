@@ -131,9 +131,11 @@ type ChannelStore interface {
 	UpdateChannelPolicy(ctx context.Context, channel domain.Channel) error
 	UpdateChannelScan(ctx context.Context, channel domain.Channel) error
 	SetChannelPaused(ctx context.Context, id string, paused bool) error
+	SetChannelPausedIfCurrent(ctx context.Context, channel domain.Channel, paused bool) error
 	GetChannel(ctx context.Context, id string) (domain.Channel, error)
 	ListChannels(ctx context.Context, filter domain.ChannelFilter, page domain.ChannelPage) ([]domain.Channel, error)
 	DeleteChannel(ctx context.Context, id string) error
+	DeleteChannelIfCurrent(ctx context.Context, channel domain.Channel) error
 	UpsertObservation(ctx context.Context, observation domain.ChannelObservation) (changed bool, err error)
 	UpsertChannelObservation(ctx context.Context, channel domain.Channel, observation domain.ChannelObservation) (changed bool, err error)
 	GetObservation(ctx context.Context, channelID, videoID string) (domain.ChannelObservation, error)

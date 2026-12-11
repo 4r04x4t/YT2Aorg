@@ -94,14 +94,14 @@ func (b *Bot) channelAction(ctx context.Context, user User, chatID int64, lang, 
 	}
 	switch action {
 	case "pause":
-		err = b.channels.Pause(ctx, channel.ID)
+		err = b.channels.SetPausedIfCurrent(ctx, channel, true)
 	case "resume":
-		err = b.channels.Resume(ctx, channel.ID)
+		err = b.channels.SetPausedIfCurrent(ctx, channel, false)
 	case "remove":
-		err = b.channels.Remove(ctx, channel.ID)
+		err = b.channels.RemoveIfCurrent(ctx, channel)
 	}
 	if err != nil {
-		return err
+		return b.channelAccessError(ctx, chatID, lang, err)
 	}
 	return b.sendText(ctx, chatID, b.t(lang, "bot.channel_action",
 		map[string]string{"id": botText(channel.ID), "action": botText(action)}))
