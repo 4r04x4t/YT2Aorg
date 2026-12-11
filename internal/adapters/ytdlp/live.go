@@ -64,10 +64,8 @@ func (r *Runner) Record(
 		return ports.LiveRecordResult{}, err
 	}
 	return ports.LiveRecordResult{
-		LiveFromStart:   request.ResumeSequence == 1,
-		FirstCapturedAt: time.Now().UTC(),
-		Ended:           true,
-		Files:           files,
+		Ended: true,
+		Files: files,
 	}, nil
 }
 
@@ -207,8 +205,7 @@ func (r *Runner) flushLiveSegments(
 			JobID: request.JobID, Sequence: file.sequence, Name: filepath.Base(file.path),
 			Path: file.path, Size: file.size,
 			StartedAt: file.modified.Add(-request.SegmentDuration),
-			EndedAt:   file.modified, LiveFromStart: request.ResumeSequence == 1,
-			CapturedAt: file.modified.Add(-request.SegmentDuration),
+			EndedAt:   file.modified,
 		}); err != nil {
 			return err
 		}
