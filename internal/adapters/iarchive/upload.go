@@ -49,10 +49,13 @@ func (c *Client) UploadWithRetryCharge(
 }
 
 func (c *Client) upload(ctx context.Context, item domain.Item, charge func(context.Context, int64) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := c.checkUpload(item); err != nil {
 		return err
 	}
-	files, err := openFiles(item.Files)
+	files, err := openFiles(ctx, item.Files)
 	defer func() {
 		for _, lf := range files {
 			_ = lf.f.Close()
@@ -96,10 +99,13 @@ func (c *Client) upload(ctx context.Context, item domain.Item, charge func(conte
 // create/size-hint headers. File names must be unique and the item identifier
 // must remain unchanged.
 func (c *Client) Append(ctx context.Context, item domain.Item) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := c.checkUpload(item); err != nil {
 		return err
 	}
-	files, err := openFiles(item.Files)
+	files, err := openFiles(ctx, item.Files)
 	defer func() {
 		for _, file := range files {
 			_ = file.f.Close()
@@ -145,9 +151,12 @@ func (c *Client) checkUpload(item domain.Item) error {
 
 // openFiles opens every file and reads its size. On error the files opened
 // so far are returned so the caller can close them.
-func openFiles(files []domain.File) ([]localFile, error) {
+func openFiles(ctx context.Context, files []domain.File) ([]localFile, error) {
 	out := make([]localFile, 0, len(files))
 	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
 		f, err := os.Open(file.Path)
 		if err != nil {
 			return out, fmt.Errorf("upload %s: %w", file.Name, err)
@@ -166,9 +175,9 @@ func openFiles(files []domain.File) ([]localFile, error) {
 }
 
 // fileMD5 streams the file through MD5 and returns the hex digest.
-func fileMD5(f *os.File, size int64) (string, error) {
+func fileMD5(ctx context.Context, f *os.File, size int64) (string, error) {
 	h := md5.New() // #nosec G401 -- checksum required by IA-S3, not used for security
-	n, err := io.Copy(h, io.NewSectionReader(f, 0, size))
+	n, err := io.Copy(h, contextReader{ctx: ctx, reader: io.NewSectionReader(f, 0, size)})
 	if err != nil {
 		return "", err
 	}
@@ -178,9 +187,21 @@ func fileMD5(f *os.File, size int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
 // putFile uploads one file. extra holds the per-request IA headers.
 func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, charge func(context.Context, int64) error) error {
-	sum, err := fileMD5(lf.f, lf.size)
+	sum, err := fileMD5(ctx, lf.f, lf.size)
 	if err != nil {
 		return fmt.Errorf("upload %s: %w", lf.Name, err)
 	}
