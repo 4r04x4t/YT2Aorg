@@ -83,6 +83,14 @@ yt2aorg archive --collection my_collection --batch-file links.txt
 - Members-only videos are skipped; age-restricted videos need `--cookies` from an age-verified
   account; if the site asks to confirm you are not a bot, the run stops politely and tells you
   what to do.
+- Videos marked `private` or `needs_auth` are blocked, even with cookies or
+  `--include-members-only`, because public access cannot be established. Ordinary videos with
+  missing or unlisted availability are not automatically blocked. For direct CLI archives,
+  `--include-members-only` still permits members-only videos without per-channel ownership
+  verification; use it only when you have permission to publish. Queued jobs require explicit
+  `public` availability and never publish members-only content, even when that option is configured.
+  They also check the downloaded metadata before upload. This conservatively blocks unlisted
+  content and sources that omit availability; it cannot detect every access change during download.
 
 ### Exit codes
 

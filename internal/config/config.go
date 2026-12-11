@@ -144,7 +144,8 @@ type Config struct {
 	Cookies string `yaml:"cookies"`
 	// Streams is "mux" (default) or "separate".
 	Streams string `yaml:"streams"`
-	// IncludeMembersOnly archives members-only videos instead of skipping them.
+	// IncludeMembersOnly allows direct CLI archives of members-only videos.
+	// Queued jobs never publish them.
 	IncludeMembersOnly bool `yaml:"include_members_only"`
 	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
 	// of a RAM-backed directory used for videos that fit in it.

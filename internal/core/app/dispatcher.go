@@ -240,6 +240,8 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bo
 		options := jobOptions(job.Options)
 		options.Fetch.Proxy = d.RuntimeFetch.Proxy
 		options.Fetch.CookiesFile = d.RuntimeFetch.CookiesFile
+		options.IncludeMembersOnly = false
+		options.RequirePublicAvailability = true
 		options.UnverifiedItemIdentifier = job.Identifier
 		options.OnEvent = onEvent
 		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, options)
@@ -449,6 +451,9 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusDone:
 		job.State = domain.JobDone
 		return d.complete(ctx, &job)
+	case blockedConfiguredMembersOnly(job, result):
+		job.State = domain.JobBlocked
+		return d.complete(ctx, &job)
 	case result.Status == StatusSkipped:
 		job.State = domain.JobSkipped
 		return d.complete(ctx, &job)
@@ -475,6 +480,11 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		return d.complete(ctx, &job)
 	}
 	return d.retry(ctx, job)
+}
+
+func blockedConfiguredMembersOnly(job domain.Job, result Result) bool {
+	return result.Status == StatusSkipped && errors.Is(result.Err, domain.ErrMembersOnly) &&
+		job.Options.IncludeMembersOnly
 }
 
 func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {

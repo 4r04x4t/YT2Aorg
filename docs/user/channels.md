@@ -65,6 +65,8 @@ Repeated observer bot checks do not yet use an escalating cooldown.
 Feed validators are saved only after all returned items are handled. Failed or quota-deferred
 items are retried on later scans while they remain in the feed. This is not a durable backlog:
 items can still be missed if they disappear from the feed before a successful scan.
+Queued videos and live streams require explicit `public` availability; unlisted content and
+sources that omit availability are blocked for manual review.
 
 Live recording rejects video IDs that cannot safely form portable filenames, including path
 separators and output-template characters; it does not rename them.
