@@ -1517,6 +1517,7 @@ func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T
 			store := openDispatchStore(t, func() time.Time { return now })
 			job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
 			e := newEnv()
+			setInfo(e, func(info *domain.Info) { info.Availability = "public" })
 			if stage == "download" {
 				e.downloader.err = map[string]error{videoURL: errors.New("download interrupted")}
 			} else {
@@ -1591,6 +1592,98 @@ func TestDispatcherBlocksMembersOnlyEvenWhenConfigured(t *testing.T) {
 			if stored.State != domain.JobBlocked || stored.ErrorKind != "members_only" ||
 				len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
 				t.Fatalf("members-only job: %+v, downloads=%d uploads=%d",
+					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
+			}
+		})
+	}
+}
+
+func TestDispatcherRequiresExplicitPublicAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		availability string
+		wantState    domain.JobState
+		wantError    string
+		wantUploads  int
+	}{
+		{availability: "", wantState: domain.JobBlocked, wantError: "access_unverified"},
+		{availability: "unlisted", wantState: domain.JobBlocked, wantError: "access_unverified"},
+		{availability: "unexpected", wantState: domain.JobBlocked, wantError: "access_unverified"},
+		{availability: "public", wantState: domain.JobDone, wantUploads: 1},
+	} {
+		t.Run(fmt.Sprintf("availability=%q", tc.availability), func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
+			e := newEnv()
+			setInfo(e, func(info *domain.Info) { info.Availability = tc.availability })
+			archiver := e.archiver(t)
+			d := Dispatcher{
+				Store: store, Owner: "worker", LeaseTTL: time.Minute,
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return archiver, nil
+				},
+			}
+			handled, err := d.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+			}
+			stored, err := store.Get(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != tc.wantState || stored.ErrorKind != tc.wantError ||
+				len(e.downloader.downloaded) != tc.wantUploads || len(e.archive.uploaded) != tc.wantUploads {
+				t.Fatalf("unverified job: %+v, downloads=%d uploads=%d",
+					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
+			}
+		})
+	}
+}
+
+func TestDispatcherRechecksDownloadedVideoMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		availability string
+		id           string
+		wantError    string
+	}{
+		{name: "private", availability: "private", wantError: "access_unverified"},
+		{name: "needs auth", availability: "needs_auth", wantError: "access_unverified"},
+		{name: "unlisted", availability: "unlisted", wantError: "access_unverified"},
+		{name: "unknown", wantError: "access_unverified"},
+		{name: "members only", availability: "subscriber_only", wantError: "members_only"},
+		{name: "identity changed", availability: "public", id: "another-video", wantError: "access_unverified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job := mustDispatchEnqueue(t, store, domain.Job{
+				URL: videoURL, Options: domain.JobOptions{IncludeMembersOnly: true},
+			})
+			e := newEnv()
+			setInfo(e, func(info *domain.Info) { info.Availability = "public" })
+			downloadedInfo := e.downloader.infos[videoURL]
+			downloadedInfo.Availability = tc.availability
+			if tc.id != "" {
+				downloadedInfo.ID = tc.id
+			}
+			e.downloader.infos[videoURL] = downloadedInfo
+			archiver := e.archiver(t)
+			d := Dispatcher{
+				Store: store, Owner: "worker", LeaseTTL: time.Minute,
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return archiver, nil
+				},
+			}
+			handled, err := d.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+			}
+			stored, err := store.Get(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.JobBlocked || stored.ErrorKind != tc.wantError ||
+				len(e.downloader.downloaded) != 1 || len(e.archive.uploaded) != 0 {
+				t.Fatalf("unverified download: %+v, downloads=%d uploads=%d",
 					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
 			}
 		})
