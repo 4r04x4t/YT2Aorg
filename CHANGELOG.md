@@ -93,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject malformed or error-shaped Archive.org metadata responses rather than treating them as
+  evidence that an item exists.
 - Reject identical file names before uploads, appends or verification, preventing exact-name
   overwrites within an attempt.
 - Reject verification requests with no files instead of reporting success without checking data.
