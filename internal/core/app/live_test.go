@@ -155,6 +155,61 @@ func (a *liveArchive) Verify(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+func TestLiveArchiverDryRunDoesNotRecordOrRecoverSegments(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {
+			now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			job, err := store.Enqueue(t.Context(), domain.Job{
+				ID: "live-dry", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := t.TempDir()
+			dir := filepath.Join(work, job.ID)
+			path := filepath.Join(dir, "live1-000001.mkv")
+			if pending {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("pending"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.SaveLiveSegment(t.Context(), domain.LiveSegment{
+					JobID: job.ID, Sequence: 1, Name: filepath.Base(path), Path: path,
+					StartedAt: now, EndedAt: now.Add(time.Minute),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive := &liveArchive{files: make(map[string]bool)}
+			recorder := &fakeLiveRecorder{batches: [][]int{{1}}}
+			runner := LiveArchiver{
+				Job: job, Recorder: recorder,
+				Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+				Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: work,
+			}
+			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{DryRun: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLiveResult(t, report, StatusPlanned)
+			if len(recorder.requests) != 0 || len(archive.uploads) != 0 || len(archive.appends) != 0 {
+				t.Fatal("dry run recorded or uploaded media")
+			}
+			if pending {
+				data, err := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir
+				if err != nil || string(data) != "pending" {
+					t.Fatalf("pending segment changed: %q, %v", data, err)
+				}
+			} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("dry run created a work directory: %v", err)
+			}
+		})
+	}
+}
+
 func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	t.Parallel()
 

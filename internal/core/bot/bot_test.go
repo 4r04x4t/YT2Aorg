@@ -1136,6 +1136,7 @@ func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 		{State: domain.JobBlocked, ErrorKind: "age_restricted"},
 		{State: domain.JobBlocked, ErrorKind: "needs_space"},
 		{State: domain.JobBlocked, ErrorKind: "data_cap"},
+		{State: domain.JobBlocked, ErrorKind: "dry_run_plan"},
 		{State: domain.JobBlocked, ErrorKind: "other"},
 	}
 	for _, job := range cases {

@@ -71,6 +71,11 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if len(segments) == 0 && found && existing.HasMedia {
 		return Report{Results: []Result{result.skip(existing)}}, nil
 	}
+	if options.DryRun {
+		result.Status = StatusPlanned
+		result.Metadata = a.Items.Metadata(info, options.Collection, options.Meta)
+		return Report{Results: []Result{result}}, nil
+	}
 
 	dir := filepath.Join(a.WorkDir, a.Job.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
