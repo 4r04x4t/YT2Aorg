@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,15 +44,15 @@ func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 		channel.ID: {
 			ETag: `"feed-1"`, LastModified: "Thu, 10 Dec 2026 12:00:00 GMT",
 			Items: []ports.ChannelFeedItem{{
-				ID: "video-1", URL: "https://www.youtube.com/watch?v=video-1",
+				ID: "video000001", URL: "https://www.youtube.com/watch?v=video000001",
 				Title: "New video", PublishedAt: now.Add(-2 * time.Hour),
 			}},
 		},
 	}}
 	resolver := observerResolver(map[string]domain.Info{
-		"https://www.youtube.com/watch?v=video-1": {
-			ID: "video-1", Extractor: "youtube",
-			WebpageURL: "https://www.youtube.com/watch?v=video-1",
+		"https://www.youtube.com/watch?v=video000001": {
+			ID: "video000001", Extractor: "youtube",
+			WebpageURL: "https://www.youtube.com/watch?v=video000001",
 			Title:      "New video", Availability: "public", FilesizeApprox: 1_000,
 		},
 	})
@@ -93,6 +94,113 @@ func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 	}
 }
 
+func TestYouTubeObserverDoesNotTrustItemOrProbeURLs(t *testing.T) {
+	const id = "AbCdEf123_-"
+	const canonical = "https://www.youtube.com/watch?v=" + id
+	tests := []struct {
+		name           string
+		itemID         string
+		probeID        string
+		probeExtractor string
+		wantErr        bool
+		wantProbes     int
+		wantQueued     int
+	}{
+		{"canonicalize URLs", id, id, "youtube", false, 1, 1},
+		{"invalid item ID", "../escape", id, "youtube", true, 0, 0},
+		{"URL used as ID", canonical, id, "youtube", true, 0, 0},
+		{"whitespace in ID", " " + id, id, "youtube", true, 0, 0},
+		{"mismatched probe ID", id, "OtherID1234", "youtube", true, 1, 0},
+		{"mismatched extractor", id, id, "generic", true, 1, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			channel := observerChannel(now)
+			if err := store.UpsertChannel(t.Context(), channel); err != nil {
+				t.Fatal(err)
+			}
+			resolver := observerResolver(map[string]domain.Info{
+				canonical: {ID: tt.probeID, Extractor: tt.probeExtractor, WebpageURL: "file:///etc/passwd"},
+			})
+			observer := Observer{
+				Channels: store, Jobs: store,
+				Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+					channel.ID: {Items: []ports.ChannelFeedItem{{ID: tt.itemID, URL: "http://169.254.169.254/"}}},
+				}},
+				Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+				Now: func() time.Time { return now },
+			}
+			report, err := observer.Scan(t.Context())
+			if (err != nil) != tt.wantErr || report.Queued != tt.wantQueued {
+				t.Fatalf("report=%+v err=%v, want queued=%d error=%t", report, err, tt.wantQueued, tt.wantErr)
+			}
+			if len(resolver.probed) != tt.wantProbes {
+				t.Fatalf("probed %q, want %d calls", resolver.probed, tt.wantProbes)
+			}
+			if tt.wantProbes > 0 && resolver.probed[0] != canonical {
+				t.Errorf("probed %q, want %q", resolver.probed[0], canonical)
+			}
+			jobs := mustObserverJobs(t, store)
+			if len(jobs) != tt.wantQueued || len(jobs) > 0 && jobs[0].URL != canonical {
+				t.Errorf("jobs = %+v, want %d canonical jobs", jobs, tt.wantQueued)
+			}
+			if tt.wantQueued > 0 {
+				observation, err := store.GetObservation(t.Context(), channel.ID, id)
+				if err != nil || observation.URL != canonical {
+					t.Errorf("observation = %+v err=%v, want canonical URL", observation, err)
+				}
+			}
+		})
+	}
+}
+
+func FuzzYouTubeObserverVideoID(f *testing.F) {
+	for _, id := range []string{"AbCdEf123_-", "../escape", "https://example.test/", " AbCdEf123_-"} {
+		f.Add(id)
+	}
+	f.Fuzz(func(t *testing.T, id string) {
+		url, err := youtubeObservationURL("UC0000000000000000000001", id)
+		if err != nil {
+			return
+		}
+		if len(id) != 11 || strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" ||
+			url != "https://www.youtube.com/watch?v="+id {
+			t.Fatalf("unsafe YouTube observation ID %q produced URL %q", id, url)
+		}
+	})
+}
+
+func TestGenericObserverKeepsNonYouTubeURLs(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.ID, channel.URL = "generic-channel", "https://example.test/channel"
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	const videoURL = "https://example.test/video"
+	resolver := &fakeResolver{
+		entries: map[string][]ports.Entry{
+			channel.URL: {{ID: "video", Extractor: "generic", URL: videoURL}},
+		},
+		infos: map[string]domain.Info{
+			videoURL: {ID: "video", Extractor: "generic", WebpageURL: videoURL},
+		},
+	}
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	report := mustObserverScan(t, &observer)
+	jobs := mustObserverJobs(t, store)
+	if report.Queued != 1 || len(jobs) != 1 || jobs[0].URL != videoURL {
+		t.Fatalf("report=%+v jobs=%+v", report, jobs)
+	}
+}
+
 func TestObserverHonorsScheduleDelayAndDailyLimits(t *testing.T) {
 	t.Parallel()
 
@@ -106,13 +214,13 @@ func TestObserverHonorsScheduleDelayAndDailyLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	feedItems := []ports.ChannelFeedItem{
-		{ID: "one", URL: "https://example.test/one", PublishedAt: now},
-		{ID: "two", URL: "https://example.test/two", PublishedAt: now},
+		{ID: "video000001", URL: "https://www.youtube.com/watch?v=video000001", PublishedAt: now},
+		{ID: "video000002", URL: "https://www.youtube.com/watch?v=video000002", PublishedAt: now},
 	}
 	feed := &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{channel.ID: {Items: feedItems}}}
 	resolver := observerResolver(map[string]domain.Info{
-		feedItems[0].URL: {ID: "one", Extractor: "generic", WebpageURL: feedItems[0].URL, Availability: "public"},
-		feedItems[1].URL: {ID: "two", Extractor: "generic", WebpageURL: feedItems[1].URL, Availability: "public"},
+		feedItems[0].URL: {ID: "video000001", Extractor: "youtube", WebpageURL: feedItems[0].URL, Availability: "public"},
+		feedItems[1].URL: {ID: "video000002", Extractor: "youtube", WebpageURL: feedItems[1].URL, Availability: "public"},
 	})
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
@@ -166,14 +274,14 @@ func TestObserverDailyByteAccountingDoesNotOverflow(t *testing.T) {
 			if err := store.UpsertChannel(t.Context(), channel); err != nil {
 				t.Fatal(err)
 			}
-			const videoURL = "https://example.test/one"
+			const videoURL = "https://www.youtube.com/watch?v=video000001"
 			observer := Observer{
 				Channels: store, Jobs: store,
 				Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
-					channel.ID: {Items: []ports.ChannelFeedItem{{ID: "one", URL: videoURL}}},
+					channel.ID: {Items: []ports.ChannelFeedItem{{ID: "video000001", URL: videoURL}}},
 				}},
 				Resolver: observerResolver(map[string]domain.Info{
-					videoURL: {ID: "one", Extractor: "generic", WebpageURL: videoURL, Filesize: tt.size},
+					videoURL: {ID: "video000001", Extractor: "youtube", WebpageURL: videoURL, Filesize: tt.size},
 				}),
 				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
 				Now:     func() time.Time { return now },
@@ -198,9 +306,9 @@ func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 	if err := store.UpsertChannel(t.Context(), channel); err != nil {
 		t.Fatal(err)
 	}
-	videoURL := "https://www.youtube.com/watch?v=member"
+	videoURL := "https://www.youtube.com/watch?v=member00001"
 	_, err := store.UpsertObservation(t.Context(), domain.ChannelObservation{
-		ChannelID: channel.ID, VideoID: "member", URL: videoURL,
+		ChannelID: channel.ID, VideoID: "member00001", URL: videoURL,
 		Availability: "public", PublishedAt: now.Add(-time.Hour),
 	})
 	if err != nil {
@@ -208,12 +316,12 @@ func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 	}
 	feed := &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
 		channel.ID: {Items: []ports.ChannelFeedItem{{
-			ID: "member", URL: videoURL, PublishedAt: now.Add(-time.Hour),
+			ID: "member00001", URL: videoURL, PublishedAt: now.Add(-time.Hour),
 		}}},
 	}}
 	resolver := observerResolver(map[string]domain.Info{
 		videoURL: {
-			ID: "member", Extractor: "youtube", WebpageURL: videoURL,
+			ID: "member00001", Extractor: "youtube", WebpageURL: videoURL,
 			Title: "Members video", Availability: "subscriber_only",
 		},
 	})
@@ -229,7 +337,7 @@ func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 	if report.Queued != 0 || report.Changes != 1 || report.Skipped == 0 {
 		t.Fatalf("availability report = %+v", report)
 	}
-	observation, err := store.GetObservation(t.Context(), channel.ID, "member")
+	observation, err := store.GetObservation(t.Context(), channel.ID, "member00001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,12 +355,12 @@ func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 	observer.Channels, observer.Jobs = archiveStore, archiveStore
 	observer.Feed = &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
 		archiveChannel.ID: {Items: []ports.ChannelFeedItem{{
-			ID: "member", URL: videoURL, PublishedAt: now.Add(-time.Hour),
+			ID: "member00001", URL: videoURL, PublishedAt: now.Add(-time.Hour),
 		}}},
 	}}
 	observer.Archive = &fakeArchive{existing: map[string]domain.ExistingItem{
-		"youtube-member": {
-			Identifier: "youtube-member", URL: "https://archive.org/details/youtube-member", HasMedia: true,
+		"youtube-member00001": {
+			Identifier: "youtube-member00001", URL: "https://archive.org/details/youtube-member00001", HasMedia: true,
 		},
 	}}
 	report, err = observer.Scan(t.Context())
@@ -375,16 +483,16 @@ func TestObserverBackfillsEverySelectedSection(t *testing.T) {
 	}
 	videoURL := channel.URL + "/videos"
 	streamURL := channel.URL + "/streams"
-	oneURL := "https://www.youtube.com/watch?v=one"
-	twoURL := "https://www.youtube.com/watch?v=two"
+	oneURL := "https://www.youtube.com/watch?v=video000001"
+	twoURL := "https://www.youtube.com/watch?v=video000002"
 	resolver := &fakeResolver{
 		entries: map[string][]ports.Entry{
-			videoURL:  {{ID: "one", Extractor: "youtube", URL: oneURL}},
-			streamURL: {{ID: "one", Extractor: "youtube", URL: oneURL}, {ID: "two", Extractor: "youtube", URL: twoURL}},
+			videoURL:  {{ID: "video000001", Extractor: "youtube", URL: "http://169.254.169.254/"}},
+			streamURL: {{ID: "video000001", Extractor: "youtube", URL: oneURL}, {ID: "video000002", Extractor: "youtube", URL: twoURL}},
 		},
 		infos: map[string]domain.Info{
-			oneURL: {ID: "one", Extractor: "youtube", WebpageURL: oneURL, Availability: "public"},
-			twoURL: {ID: "two", Extractor: "youtube", WebpageURL: twoURL, Availability: "public"},
+			oneURL: {ID: "video000001", Extractor: "youtube", WebpageURL: oneURL, Availability: "public"},
+			twoURL: {ID: "video000002", Extractor: "youtube", WebpageURL: twoURL, Availability: "public"},
 		},
 	}
 	observer := Observer{
@@ -409,16 +517,16 @@ func TestObserverQueuesLiveJobWithChatPolicy(t *testing.T) {
 	if err := store.UpsertChannel(t.Context(), channel); err != nil {
 		t.Fatal(err)
 	}
-	url := "https://www.youtube.com/watch?v=live1"
+	url := "https://www.youtube.com/watch?v=live0000001"
 	observer := Observer{
 		Channels: store, Jobs: store,
 		Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
 			channel.ID: {Items: []ports.ChannelFeedItem{{
-				ID: "live1", URL: url, PublishedAt: now,
+				ID: "live0000001", URL: url, PublishedAt: now,
 			}}},
 		}},
 		Resolver: observerResolver(map[string]domain.Info{
-			url: {ID: "live1", Extractor: "youtube", WebpageURL: url, LiveStatus: "is_live"},
+			url: {ID: "live0000001", Extractor: "youtube", WebpageURL: url, LiveStatus: "is_live"},
 		}),
 		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
 		Now:     func() time.Time { return now },

@@ -53,16 +53,21 @@ All normal job caps, request rate limits and bot-check handling still apply. A f
 is checked against the local observation ledger and archive.org before a download job is made.
 Public-to-members-only or deleted availability changes are persisted for inspection.
 
-YouTube feed entries must contain valid video IDs; their watch URLs are reconstructed rather than
-read from feed links. Feed redirects are restricted to the original origin.
+YouTube feed and backfill entries must contain valid video IDs; their watch URLs are reconstructed
+rather than trusted from entries or probe metadata. Probe identities must match the observed video.
+Feed redirects are restricted to the original origin.
 
 Live recording rejects video IDs that cannot safely form portable filenames, including path
 separators and output-template characters; it does not rename them.
 Percent signs in the work directory are treated literally by the recording output templates.
 
-Running streams are queued as live jobs. The recorder requests the platform's available beginning,
-stream-copies 45-minute segments, appends each verified segment to one item and deletes it before
-exposing the next checkpoint. A restart resumes with the first segment that has no upload marker.
+**Live recording is not yet reliable.** Separate video and audio formats can produce a
+video-only recording, and resume and resource-limit safeguards still need end-to-end verification.
+Do not rely on live archives until these issues are fixed.
+
+Running streams are queued as live jobs. The intended behavior is to request the platform's
+available beginning, stream-copy 45-minute segments, append each verified segment to one item and
+delete it before exposing the next checkpoint. Resume behavior is not yet verified.
 When waiting for a scheduled stream, yt-dlp checks its availability every 60 seconds.
 
 With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
