@@ -116,7 +116,11 @@ func expectedLocalFile(ctx context.Context, f domain.File) (result expectedFile,
 // list lacks or holds with a different size or MD5.
 func compareFiles(want []expectedFile, remote []iaFile) []string {
 	byName := make(map[string]iaFile, len(remote))
+	duplicates := make(map[string]bool)
 	for _, f := range remote {
+		if _, exists := byName[f.Name]; exists {
+			duplicates[f.Name] = true
+		}
 		byName[f.Name] = f
 	}
 	var missing []string
@@ -125,6 +129,8 @@ func compareFiles(want []expectedFile, remote []iaFile) []string {
 		switch {
 		case !ok:
 			missing = append(missing, w.name+" (not listed)")
+		case duplicates[w.name]:
+			missing = append(missing, w.name+" (listed more than once)")
 		case int64(r.Size) != w.size:
 			missing = append(missing, fmt.Sprintf("%s (size %d, want %d)", w.name, r.Size, w.size))
 		case r.MD5 != "" && w.md5 != "" && !strings.EqualFold(r.MD5, w.md5):
