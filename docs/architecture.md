@@ -80,6 +80,8 @@ Every video ends with one status:
   behind; inspect and remove abandoned directories only after confirming no process is using them.
 - Verification requires readable local files and checks their sizes against the remote listing.
   When the remote listing provides an MD5, it must also match; a listing without one is accepted.
+  Upload and verification hashing checks for cancellation between reads; a blocked filesystem
+  operation itself may not be interruptible.
 - By default (`threads.downloads: 1`) videos are processed strictly one after another: each is
   downloaded, uploaded, verified and deleted before the next starts. With more downloads, that many
   workers run the same pipeline in parallel; claims keep them from overbooking the disk or the caps,

@@ -24,19 +24,25 @@ type expectedFile struct {
 // Verify polls the Metadata API until every file of item is listed with its
 // size and, when archive.org has computed it, the same MD5 as the local file.
 // Every local file must remain readable and regular while it is hashed.
-// It gives up when ctx ends or the verify timeout (WithVerifyPolling)
-// passes, returning an error that wraps ErrNotVerified and names the files
-// still missing.
+// The verify timeout (WithVerifyPolling) includes local hashing. It gives up
+// when ctx ends or the timeout passes, wrapping ErrNotVerified and naming the
+// files still missing.
 func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	if item.Identifier == "" {
 		return errors.New("verify: empty identifier")
 	}
-	want, err := expectedFiles(item.Files)
-	if err != nil {
-		return fmt.Errorf("verify %s: %w", item.Identifier, err)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.verifyTimeout)
 	defer cancel()
+	want, err := expectedFiles(ctx, item.Files)
+	if err != nil {
+		if ctx.Err() != nil {
+			return notVerified(item.Identifier, []string{"local file hashing incomplete"}, ctx.Err())
+		}
+		return fmt.Errorf("verify %s: %w", item.Identifier, err)
+	}
 	missing := []string{"item not listed yet"}
 	for {
 		md, _, err := c.metadata(ctx, item.Identifier)
@@ -61,10 +67,10 @@ func notVerified(id string, missing []string, cause error) error {
 }
 
 // expectedFiles reads sizes and checksums of the local files.
-func expectedFiles(files []domain.File) ([]expectedFile, error) {
+func expectedFiles(ctx context.Context, files []domain.File) ([]expectedFile, error) {
 	out := make([]expectedFile, 0, len(files))
 	for _, f := range files {
-		e, err := expectedLocalFile(f)
+		e, err := expectedLocalFile(ctx, f)
 		if err != nil {
 			return nil, fmt.Errorf("read local file %q: %w", f.Name, err)
 		}
@@ -73,7 +79,10 @@ func expectedFiles(files []domain.File) ([]expectedFile, error) {
 	return out, nil
 }
 
-func expectedLocalFile(f domain.File) (result expectedFile, err error) {
+func expectedLocalFile(ctx context.Context, f domain.File) (result expectedFile, err error) {
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	st, err := os.Stat(f.Path)
 	if err != nil {
 		return result, err
@@ -93,7 +102,7 @@ func expectedLocalFile(f domain.File) (result expectedFile, err error) {
 	if !st.Mode().IsRegular() {
 		return result, errors.New("not a regular file")
 	}
-	sum, err := fileMD5(fh, st.Size())
+	sum, err := fileMD5(ctx, fh, st.Size())
 	if err != nil {
 		return result, err
 	}

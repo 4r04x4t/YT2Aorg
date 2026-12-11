@@ -130,8 +130,51 @@ func TestFileMD5RejectsTruncatedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if _, err := fileMD5(f, 5); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := fileMD5(t.Context(), f, 5); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("short file error = %v, want unexpected EOF", err)
+	}
+}
+
+func TestCancelledUploadAndVerifySkipLocalFileIO(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	item := domain.Item{
+		Identifier: "id",
+		Files:      []domain.File{{Name: "video.webm", Path: filepath.Join(t.TempDir(), "missing")}},
+	}
+	c, _ := newTestClient(t, newFakeIA(t))
+	for name, operation := range map[string]func(context.Context, domain.Item) error{
+		"upload": c.Upload,
+		"append": c.Append,
+		"verify": c.Verify,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := operation(ctx, item); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled operation returned %v", err)
+			}
+		})
+	}
+}
+
+type cancellingReader struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (r *cancellingReader) Read(p []byte) (int, error) {
+	r.calls++
+	p[0] = 'x'
+	r.cancel()
+	return 1, nil
+}
+
+func TestChecksumReaderStopsBetweenReadsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	source := &cancellingReader{cancel: cancel}
+	n, err := io.Copy(io.Discard, contextReader{ctx: ctx, reader: source})
+	if !errors.Is(err, context.Canceled) || n != 1 || source.calls != 1 {
+		t.Fatalf("read %d bytes in %d calls, error %v", n, source.calls, err)
 	}
 }
 
