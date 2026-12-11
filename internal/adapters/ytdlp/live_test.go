@@ -108,6 +108,31 @@ func TestValidateLiveRequestAcceptsPortableVideoIDs(t *testing.T) {
 	}
 }
 
+func TestLiveTemplatesEscapeWorkDirectory(t *testing.T) {
+	dir := filepath.Join("work %(title)s", "100%")
+	request := ports.LiveRecordRequest{
+		ID: "video", Dir: dir, SegmentDuration: time.Minute,
+		ResumeSequence: 1, Chat: domain.ChatMessages,
+	}
+	escapedDir := filepath.Join("work %%(title)s", "100%%")
+	ytArgs := liveYtDlpArgs(request)
+	wantSubtitle := "subtitle:" + filepath.Join(escapedDir, "video.%(ext)s")
+	found := false
+	for _, arg := range ytArgs {
+		if arg == wantSubtitle {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("yt-dlp args %q lack subtitle template %q", ytArgs, wantSubtitle)
+	}
+	ffArgs := liveFFmpegArgs(request)
+	wantSegment := filepath.Join(escapedDir, "video-%06d.mkv")
+	if got := ffArgs[len(ffArgs)-1]; got != wantSegment {
+		t.Errorf("ffmpeg template = %q, want %q", got, wantSegment)
+	}
+}
+
 func FuzzLiveVideoID(f *testing.F) {
 	for _, id := range []string{"abcdefghijk", "../escape", `..\escape`, "video%(title)s", "COM¹"} {
 		f.Add(id)

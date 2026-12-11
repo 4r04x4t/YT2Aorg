@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Live recording rejects unsafe metadata IDs before creating files or running output templates.
+- Live recording treats percent signs in the work directory as literal characters in output templates.
 - YouTube feed polling validates channel and video IDs, constructs canonical video URLs, and
   refuses cross-origin redirects instead of trusting links supplied by a feed.
 - A proxy password is no longer visible in the process list: it reaches yt-dlp through a private

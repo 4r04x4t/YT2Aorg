@@ -51,6 +51,7 @@ read from feed links. Feed redirects are restricted to the original origin.
 
 Live recording rejects video IDs that cannot safely form portable filenames, including path
 separators and output-template characters; it does not rename them.
+Percent signs in the work directory are treated literally by the recording output templates.
 
 Running streams are queued as live jobs. The recorder requests the platform's available beginning,
 stream-copies 45-minute segments, appends each verified segment to one item and deletes it before

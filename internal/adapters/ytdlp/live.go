@@ -267,13 +267,17 @@ func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
 	if request.Chat != "" && request.Chat != domain.ChatOff {
 		args = append(args,
 			"--write-subs", "--sub-langs", "live_chat",
-			"-o", "subtitle:"+filepath.Join(request.Dir, request.ID+".%(ext)s"))
+			"-o", "subtitle:"+filepath.Join(escapeLiveTemplateDir(request.Dir), request.ID+".%(ext)s"))
 	}
 	return args
 }
 
+func escapeLiveTemplateDir(dir string) string {
+	return strings.ReplaceAll(dir, "%", "%%")
+}
+
 func liveFFmpegArgs(request ports.LiveRecordRequest) []string {
-	pattern := filepath.Join(request.Dir, request.ID+"-%06d.mkv")
+	pattern := filepath.Join(escapeLiveTemplateDir(request.Dir), request.ID+"-%06d.mkv")
 	return []string{
 		"-hide_banner", "-loglevel", "warning", "-nostdin",
 		"-i", "pipe:0", "-map", "0", "-c", "copy",
