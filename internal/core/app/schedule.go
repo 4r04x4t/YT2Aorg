@@ -151,11 +151,14 @@ func channelCheckTime(
 	}
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), start.hour, start.minute, 0, 0, now.Location())
 	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), end.hour, end.minute, 0, 0, now.Location())
-	if todayEnd.Sub(todayStart) <= 0 {
-		todayEnd = todayEnd.AddDate(0, 0, 1)
-		if now.Before(todayStart) {
-			todayStart = todayStart.AddDate(0, 0, -1)
+	if start.hour*60+start.minute >= end.hour*60+end.minute {
+		if !now.Before(todayStart) {
+			return true, time.Date(now.Year(), now.Month(), now.Day()+1, end.hour, end.minute, 0, 0, now.Location()), nil
 		}
+		if now.Before(todayEnd) {
+			return true, todayEnd, nil
+		}
+		return false, time.Time{}, nil
 	}
 	if now.Before(todayStart) || !now.Before(todayEnd) {
 		return false, time.Time{}, nil

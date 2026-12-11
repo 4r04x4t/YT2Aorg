@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive

@@ -32,6 +32,9 @@ default sections are Videos, Shorts and Live.
 | `--chat off` | Live-chat mode: `off`, `messages` or `messages+avatars` |
 | `--auto=false` | Store the source without automatic archiving |
 
+Quiet hours include the start time and end just before the configured end time; an overnight
+window such as `22:00-06:00` permits scans during the day.
+
 ## Manage
 
 ```bash
