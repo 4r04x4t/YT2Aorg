@@ -90,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Require usage reconciliation when changing between daily and monthly data caps within a month,
+  rather than silently restoring the whole budget.
 - Reject invalid or future data-cap usage periods and missing counts rather than silently resetting
   the budget; correct the clock and reconcile the usage file when this occurs.
 - Avoid deferring data-cap jobs for an extra period when usage is checked across a UTC rollover.

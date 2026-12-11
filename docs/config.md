@@ -83,6 +83,10 @@ problems and reconcile the usage file rather than deleting it to clear an error.
 too large to represent safely are rejected rather than bypassing space or data-cap checks. This
 includes overflow while summing selected formats or estimating from bitrate.
 
+Changing `data_cap.period` between daily and monthly within a month requires reconciling the usage
+file for the new period first; the previous period's total alone cannot establish the new total.
+After a calendar-month boundary, an older period can roll over normally.
+
 If measuring or recording usage fails, the current ordinary-video transfer fails and the shared
 archiver refuses further ordinary-video downloads and uploads for the rest of that process;
 downloads already in progress may continue.
