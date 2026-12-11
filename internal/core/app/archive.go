@@ -466,13 +466,39 @@ func (a *Archiver) charge(ctx context.Context, n int64, transferred bool, measur
 	}
 	if n > 0 {
 		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRecordTimeout)
-		err := a.Budget.Record(recordCtx, n)
+		var err error
+		if transferred {
+			err = a.Budget.Record(recordCtx, n)
+		} else {
+			err = a.reserveUploadBudget(recordCtx, n)
+		}
 		cancel()
 		if err != nil {
+			var capErr *dataCapRetryError
+			if !transferred && errors.As(err, &capErr) {
+				return err
+			}
 			c.budgetErr = errors.Join(c.budgetErr, fmt.Errorf("record data cap usage: %w", err))
 		}
 	}
 	return c.budgetErr
+}
+
+func (a *Archiver) reserveUploadBudget(ctx context.Context, n int64) error {
+	var retryAt time.Time
+	budget, canRetry := a.Budget.(interface{ ResetAt() time.Time })
+	if canRetry {
+		retryAt = budget.ResetAt()
+	}
+	allowed, err := a.Budget.RecordIfAvailable(ctx, n)
+	if err != nil {
+		return err
+	}
+	if allowed {
+		return nil
+	}
+	message := fmt.Sprintf("%s: upload needs %d bytes", domain.ErrDataCap, n)
+	return &dataCapRetryError{retryAt: retryAt, message: message}
 }
 
 // filesSize returns the total size of files.

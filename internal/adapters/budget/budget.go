@@ -85,30 +85,46 @@ func (f *File) Remaining(ctx context.Context) (int64, bool, error) {
 }
 
 // Record implements ports.DataBudget. Negative values are ignored.
-func (f *File) Record(ctx context.Context, n int64) (err error) {
+func (f *File) Record(ctx context.Context, n int64) error {
+	_, err := f.record(ctx, n, false)
+	return err
+}
+
+// RecordIfAvailable implements ports.DataBudget.
+func (f *File) RecordIfAvailable(ctx context.Context, n int64) (bool, error) {
+	return f.record(ctx, n, true)
+}
+
+func (f *File) record(ctx context.Context, n int64, checkLimit bool) (accepted bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	if f.limit <= 0 || n <= 0 {
-		return nil
+		return true, nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	unlock, err := lockUsage(ctx, f.path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 	u, err := f.load()
 	if err != nil {
-		return err
+		return false, err
+	}
+	if checkLimit && n > f.limit-u.Bytes {
+		return false, nil
 	}
 	if n > math.MaxInt64-u.Bytes {
 		u.Bytes = math.MaxInt64
 	} else {
 		u.Bytes += n
 	}
-	return f.save(u)
+	if err := f.save(u); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // key names the current period, e.g. "2026-12" or "2026-12-10" (UTC).

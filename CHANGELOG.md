@@ -91,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recheck and atomically charge the remaining data cap before an ordinary-video upload, blocking
+  uploads when the preceding download used more budget than estimated. Retry deferrals whose reset
+  boundary passed during the job instead of leaving them permanently blocked.
 - Serialize data-cap usage-file updates across current-version processes to avoid losing recorded
   bytes; transfer reservations are still not shared across processes.
 - Require usage reconciliation when changing between daily and monthly data caps within a month,

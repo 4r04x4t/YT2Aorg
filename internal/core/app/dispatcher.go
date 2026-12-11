@@ -481,12 +481,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		job.State = domain.JobSkipped
 		return d.complete(ctx, &job)
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrDataCap):
-		var retry *dataCapRetryError
-		if errors.As(result.Err, &retry) && retry.retryAt.After(d.now()) {
-			return d.deferJob(ctx, job, retry.retryAt)
-		}
-		job.State = domain.JobBlocked
-		return d.complete(ctx, &job)
+		return d.finishDataCap(ctx, job, result.Err)
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrBotCheck):
 		return d.handleBotCheck(ctx, job)
 	case result.Status == StatusBlocked:
@@ -503,6 +498,20 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		return d.complete(ctx, &job)
 	}
 	return d.retry(ctx, job)
+}
+
+func (d *Dispatcher) finishDataCap(ctx context.Context, job domain.Job, cause error) error {
+	var retry *dataCapRetryError
+	if errors.As(cause, &retry) && !retry.retryAt.IsZero() {
+		retryAt := retry.retryAt
+		now := d.now()
+		if !retryAt.After(now) {
+			retryAt = now.Add(d.pollInterval())
+		}
+		return d.deferJob(ctx, job, retryAt)
+	}
+	job.State = domain.JobBlocked
+	return d.complete(ctx, &job)
 }
 
 func blockedConfiguredMembersOnly(job domain.Job, result Result) bool {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -103,6 +105,43 @@ func TestConcurrentProcessesPreserveUsage(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "usage.json")
+	runBudgetHelpers(t, dir, "TestConcurrentProcessesPreserveUsage", helperArg, workers)
+	remaining, limited, err := New(path, 1000, Day, WithClock(clockAt("2026-12-10T10:00:00Z"))).Remaining(t.Context())
+	if err != nil || !limited || remaining != 1000-workers*records {
+		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, 1000-workers*records)
+	}
+}
+
+func TestConcurrentProcessesCannotReserveBeyondCap(t *testing.T) {
+	const workers = 4
+	const helperArg = "yt2aorg-budget-reserve-helper"
+	if os.Args[len(os.Args)-1] == helperArg {
+		b := New("usage.json", 100, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+		accepted, err := b.RecordIfAvailable(t.Context(), 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if accepted {
+			fmt.Println("reservation-accepted")
+		}
+		return
+	}
+	dir := t.TempDir()
+	accepted := 0
+	for _, output := range runBudgetHelpers(t, dir, "TestConcurrentProcessesCannotReserveBeyondCap", helperArg, workers) {
+		if strings.Contains(output, "reservation-accepted") {
+			accepted++
+		}
+	}
+	b := New(filepath.Join(dir, "usage.json"), 100, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+	remaining, limited, err := b.Remaining(t.Context())
+	if accepted != 1 || err != nil || !limited || remaining != 40 {
+		t.Fatalf("accepted=%d remaining=%d limited=%t err=%v", accepted, remaining, limited, err)
+	}
+}
+
+func runBudgetHelpers(t *testing.T, dir, testName, helperArg string, workers int) []string {
+	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +157,7 @@ func TestConcurrentProcessesPreserveUsage(t *testing.T) {
 		}
 	}()
 	for i := range cmds {
-		cmds[i] = exec.CommandContext(t.Context(), executable, "-test.run=^TestConcurrentProcessesPreserveUsage$", "--", helperArg) // #nosec G204 -- current test binary
+		cmds[i] = exec.CommandContext(t.Context(), executable, "-test.run=^"+testName+"$", "--", helperArg) // #nosec G204 -- current test binary
 		cmds[i].Dir = dir
 		cmds[i].Stdout = &outputs[i]
 		cmds[i].Stderr = &outputs[i]
@@ -127,15 +166,14 @@ func TestConcurrentProcessesPreserveUsage(t *testing.T) {
 		}
 		started = append(started, cmds[i])
 	}
+	results := make([]string, workers)
 	for i, cmd := range cmds {
 		if err := cmd.Wait(); err != nil {
 			t.Fatalf("helper failed: %v: %s", err, outputs[i].String())
 		}
+		results[i] = outputs[i].String()
 	}
-	remaining, limited, err := New(path, 1000, Day, WithClock(clockAt("2026-12-10T10:00:00Z"))).Remaining(t.Context())
-	if err != nil || !limited || remaining != 1000-workers*records {
-		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, 1000-workers*records)
-	}
+	return results
 }
 
 func TestRecordWaitingForLockHonorsCancellation(t *testing.T) {
@@ -202,6 +240,22 @@ func TestOverspendClampsToZero(t *testing.T) {
 	}
 	if rem, _, _ := b.Remaining(context.Background()); rem != 0 {
 		t.Errorf("remaining = %d, want 0", rem)
+	}
+}
+
+func TestConditionalRecordPreservesExhaustedBudget(t *testing.T) {
+	b := New(filepath.Join(t.TempDir(), "usage.json"), 100, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+	if accepted, err := b.RecordIfAvailable(t.Context(), 100); err != nil || !accepted {
+		t.Fatalf("reserve full budget: accepted=%t err=%v", accepted, err)
+	}
+	if accepted, err := b.RecordIfAvailable(t.Context(), 1); err != nil || accepted {
+		t.Fatalf("reserve beyond budget: accepted=%t err=%v", accepted, err)
+	}
+	if err := b.Record(t.Context(), 50); err != nil {
+		t.Fatalf("record already-transferred bytes: %v", err)
+	}
+	if remaining, limited, err := b.Remaining(t.Context()); err != nil || !limited || remaining != 0 {
+		t.Fatalf("remaining=%d limited=%t err=%v", remaining, limited, err)
 	}
 }
 
