@@ -564,7 +564,7 @@ func (d *Dispatcher) durablePausedUntil(
 	raw string,
 ) (time.Time, bool, error) {
 	until, ok := d.pausedUntil(raw)
-	if ok {
+	if ok && until.After(d.now()) {
 		return until, true, nil
 	}
 	store, ok := d.Store.(siteCooldownStore)

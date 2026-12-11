@@ -754,6 +754,22 @@ func TestDispatcherReloadsPersistedSiteCooldown(t *testing.T) {
 	}
 }
 
+func TestDispatcherRefreshesExpiredCachedCooldown(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	first := Dispatcher{Store: store, Cooldown: &SiteCooldown{}, Now: func() time.Time { return now }}
+	other := Dispatcher{Store: store, Cooldown: &SiteCooldown{}, Now: func() time.Time { return now }}
+	first.pauseSite(t.Context(), "https://youtube.com/watch?v=one", now.Add(time.Hour))
+	now = now.Add(2 * time.Hour)
+	want := now.Add(3 * time.Hour)
+	other.pauseSite(t.Context(), "https://youtube.com/watch?v=two", want)
+
+	got, paused, err := first.durablePausedUntil(t.Context(), "https://m.youtube.com/watch?v=three")
+	if err != nil || !paused || !got.Equal(want) {
+		t.Fatalf("refreshed cooldown = %s %t %v, want %s", got, paused, err, want)
+	}
+}
+
 func TestDispatcherHandlesHeartbeatFailure(t *testing.T) {
 	t.Parallel()
 
