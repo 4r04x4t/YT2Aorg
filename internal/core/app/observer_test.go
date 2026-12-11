@@ -95,6 +95,166 @@ func TestObserverRetriesFeedItemsBeforeSavingValidators(t *testing.T) {
 	}
 }
 
+func TestObserverBotCheckPausesSiteAcrossChannelsAndRestarts(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	first := observerChannel(now)
+	second := observerChannel(now)
+	second.ID = "UC0000000000000000000002"
+	second.URL = "https://www.youtube.com/channel/" + second.ID
+	for _, channel := range []domain.Channel{first, second} {
+		if err := store.UpsertChannel(t.Context(), channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const one = "https://www.youtube.com/watch?v=video000001"
+	const two = "https://www.youtube.com/watch?v=video000002"
+	feed := &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+		first.ID:  {ETag: `"new"`, Items: []ports.ChannelFeedItem{{ID: "video000001"}, {ID: "video000002"}}},
+		second.ID: {Items: []ports.ChannelFeedItem{{ID: "video000002"}}},
+	}}
+	resolver := observerResolver(map[string]domain.Info{
+		one: {ID: "video000001", Extractor: "youtube", WebpageURL: one, Availability: "public"},
+		two: {ID: "video000002", Extractor: "youtube", WebpageURL: two, Availability: "public"},
+	})
+	resolver.probeErr = map[string]error{one: domain.ErrBotCheck}
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	_, err := observer.Scan(t.Context())
+	if !errors.Is(err, domain.ErrBotCheck) || len(resolver.probed) != 1 || feed.calls != 1 {
+		t.Fatalf("bot-check scan: probes=%v feeds=%d err=%v", resolver.probed, feed.calls, err)
+	}
+	channel := mustObserverChannel(t, store, first.ID)
+	if channel.FeedETag != "" {
+		t.Fatalf("saved incomplete feed validator: %q", channel.FeedETag)
+	}
+	until, ok, err := store.PausedUntil(t.Context(), "youtube.com")
+	if err != nil || !ok || !until.Equal(now.Add(time.Hour)) {
+		t.Fatalf("persisted cooldown = %s %t %v", until, ok, err)
+	}
+	observer.Cooldown = &SiteCooldown{}
+	if _, err := observer.Scan(t.Context()); err != nil || feed.calls != 1 {
+		t.Fatalf("restart ignored cooldown: feeds=%d err=%v", feed.calls, err)
+	}
+	now = until.Add(time.Second)
+	resolver.probeErr = nil
+	if _, err := observer.Scan(t.Context()); err != nil || len(resolver.probed) <= 1 {
+		t.Fatalf("observer did not resume: probes=%v err=%v", resolver.probed, err)
+	}
+}
+
+func TestObserverPersistsFeedBotCheckCooldown(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: failingChannelFeed{err: domain.ErrBotCheck},
+		Resolver: observerResolver(nil), Archive: &fakeArchive{},
+		Now: func() time.Time { return now },
+	}
+	if _, err := observer.Scan(t.Context()); !errors.Is(err, domain.ErrBotCheck) {
+		t.Fatalf("feed bot check = %v", err)
+	}
+	until, ok, err := store.PausedUntil(t.Context(), "youtube.com")
+	if err != nil || !ok || !until.Equal(now.Add(time.Hour)) {
+		t.Fatalf("feed cooldown = %s %t %v", until, ok, err)
+	}
+}
+
+type failingObserverCooldownStore struct {
+	ports.JobStore
+	err    error
+	until  time.Time
+	writes *int
+}
+
+func (s failingObserverCooldownStore) PauseSite(context.Context, string, time.Time) error {
+	if s.writes != nil {
+		*s.writes++
+	}
+	return s.err
+}
+
+func (s failingObserverCooldownStore) PausedUntil(context.Context, string) (time.Time, bool, error) {
+	return s.until, !s.until.IsZero(), nil
+}
+
+func TestObserverStopsWhenCooldownCannotBePersisted(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	first := observerChannel(now)
+	second := observerChannel(now)
+	second.ID = "UC0000000000000000000002"
+	second.URL = "https://www.youtube.com/channel/" + second.ID
+	for _, channel := range []domain.Channel{first, second} {
+		if err := store.UpsertChannel(t.Context(), channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed := &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+		first.ID:  {Items: []ports.ChannelFeedItem{{ID: "video000001"}}},
+		second.ID: {Items: []ports.ChannelFeedItem{{ID: "video000002"}}},
+	}}
+	resolver := observerResolver(nil)
+	resolver.probeErr = map[string]error{"https://www.youtube.com/watch?v=video000001": domain.ErrBotCheck}
+	storeErr := errors.New("cooldown store failed")
+	observer := Observer{
+		Channels: store, Jobs: failingObserverCooldownStore{JobStore: store, err: storeErr},
+		Feed: feed, Resolver: resolver, Archive: &fakeArchive{},
+		Now: func() time.Time { return now },
+	}
+	_, err := observer.Scan(t.Context())
+	if !errors.Is(err, domain.ErrBotCheck) || !errors.Is(err, storeErr) || feed.calls != 1 {
+		t.Fatalf("scan after cooldown failure: feeds=%d err=%v", feed.calls, err)
+	}
+}
+
+func TestObserverSkipsItemWhoseSiteIsCoolingDown(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.ID, channel.URL = "generic-channel", "https://example.test/channel"
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PauseSite(t.Context(), "media.test", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeResolver{entries: map[string][]ports.Entry{
+		channel.URL: {{ID: "video", Extractor: "generic", URL: "https://media.test/video"}},
+	}}
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver, Archive: &fakeArchive{},
+		Now: func() time.Time { return now },
+	}
+	report := mustObserverScan(t, &observer)
+	if len(resolver.probed) != 0 || report.Skipped != 1 {
+		t.Fatalf("cooled item was probed: probes=%v report=%+v", resolver.probed, report)
+	}
+}
+
+func TestObserverReadingCooldownDoesNotRewriteIt(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	writes := 0
+	observer := Observer{
+		Jobs: failingObserverCooldownStore{
+			JobStore: store, err: errors.New("read-only store"), until: now.Add(time.Hour), writes: &writes,
+		},
+		Now: func() time.Time { return now },
+	}
+	paused, err := observer.sitePaused(t.Context(), "https://youtube.com/watch?v=video000001")
+	if err != nil || !paused || writes != 0 {
+		t.Fatalf("read cooldown: paused=%t writes=%d err=%v", paused, writes, err)
+	}
+}
+
 func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 	t.Parallel()
 
