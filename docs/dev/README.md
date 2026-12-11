@@ -6,3 +6,4 @@
 | [prompt-fix-review-findings.md](prompt-fix-review-findings.md) | "Stop and fix": the findings of the review of the M1/M2 work at commit `e311022`, the audits the agent must run on its own code, and when it may resume |
 | [next-tasks-prompt.md](next-tasks-prompt.md) | Tasks M1–M8: everything that remains in `PLAN.md` |
 | [tasks-m9-plus-prompt.md](tasks-m9-plus-prompt.md) | Tasks M9–M16: from feature-complete to 1.0.0 |
+| [continue-to-1.0-prompt.md](continue-to-1.0-prompt.md) | Current-state handoff and operating prompt for continuing the whole project to a verified 1.0 |
