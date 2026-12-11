@@ -17,8 +17,10 @@ an unchecked checklist with a completed product.
 
 1. Establish the current repository, working directory, branch, remote, `git status -sb`, recent
    history and any uncommitted changes. Fetch the latest remote references when permitted.
-   Never overwrite, reset, stash, rebase or commit another person's work. Use an isolated worktree
-   if the checkout is shared. Do not assume the branch that contained this prompt is current.
+   Never overwrite, reset, stash, rebase or commit another person's work. Use the existing
+   `~/Documents/YT2Aorg` checkout; the owner requested no additional clones or worktrees. If the
+   checkout is shared, preserve the current branch and uncommitted changes before changing tasks.
+   Do not assume the branch that contained this prompt is current.
 2. Read `PLAN.md` (including decisions, risks, milestones, §8 and §12), `CONTRIBUTING.md`,
    `docs/architecture.md`, `docs/adr/`, `docs/config.md`, relevant user/deployment docs,
    `CHANGELOG.md` and the relevant code and tests. Read
