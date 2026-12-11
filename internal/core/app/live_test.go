@@ -155,6 +155,133 @@ func (a *liveArchive) Verify(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+type liveFetchResolver struct {
+	*fakeResolver
+	fetch domain.FetchOptions
+}
+
+func (r *liveFetchResolver) Probe(ctx context.Context, url string, fetch domain.FetchOptions) (domain.Info, error) {
+	r.fetch = fetch
+	return r.fakeResolver.Probe(ctx, url, fetch)
+}
+
+func TestLiveArchiverChecksAccessAndUsesRuntimeFetch(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		availability string
+		age          int
+		cookies      string
+		include      bool
+		dryRun       bool
+		status       Status
+		wantErr      error
+	}{
+		{name: "subscriber", availability: "subscriber_only", include: true, status: StatusBlocked, wantErr: domain.ErrMembersOnly},
+		{name: "subscriber dry run", availability: "subscriber_only", include: true, dryRun: true, status: StatusBlocked, wantErr: domain.ErrMembersOnly},
+		{name: "premium", availability: "premium_only", status: StatusBlocked, wantErr: domain.ErrMembersOnly},
+		{name: "needs auth", availability: "needs_auth", cookies: "/cookies", status: StatusBlocked, wantErr: domain.ErrAccessUnverified},
+		{name: "age without cookies", age: 18, status: StatusBlocked, wantErr: domain.ErrAgeRestricted},
+		{name: "age with cookies", age: 18, cookies: "/cookies", status: StatusDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job, err := store.Enqueue(t.Context(), domain.Job{
+				ID: "live-policy", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := testInfo("live1", job.URL)
+			info.Availability, info.AgeLimit = tc.availability, tc.age
+			resolver := &liveFetchResolver{fakeResolver: &fakeResolver{
+				infos: map[string]domain.Info{job.URL: info},
+			}}
+			recorder := &fakeLiveRecorder{batches: [][]int{{1}}}
+			archive := &liveArchive{files: make(map[string]bool)}
+			runner := LiveArchiver{
+				Job: job, Recorder: recorder, Resolver: resolver,
+				Archive: archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
+			}
+			fetch := domain.FetchOptions{CookiesFile: tc.cookies, Proxy: "http://example.test:8080"}
+			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{
+				Fetch: fetch, IncludeMembersOnly: tc.include, DryRun: tc.dryRun,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLiveResult(t, report, tc.status)
+			if !errors.Is(report.Results[0].Err, tc.wantErr) ||
+				resolver.fetch.CookiesFile != fetch.CookiesFile || resolver.fetch.Proxy != fetch.Proxy {
+				t.Fatalf("result=%+v probe fetch=%+v", report.Results[0], resolver.fetch)
+			}
+			if tc.wantErr != nil {
+				if len(recorder.requests) != 0 || len(archive.uploads) != 0 || len(archive.appends) != 0 {
+					t.Fatal("restricted live stream reached recorder or archive")
+				}
+			} else if len(recorder.requests) != 1 ||
+				recorder.requests[0].Fetch.CookiesFile != fetch.CookiesFile ||
+				recorder.requests[0].Fetch.Proxy != fetch.Proxy {
+				t.Fatalf("recorder fetch = %+v", recorder.requests)
+			}
+		})
+	}
+}
+
+func TestLiveArchiverDryRunDoesNotRecordOrRecoverSegments(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {
+			now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			job, err := store.Enqueue(t.Context(), domain.Job{
+				ID: "live-dry", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := t.TempDir()
+			dir := filepath.Join(work, job.ID)
+			path := filepath.Join(dir, "live1-000001.mkv")
+			if pending {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("pending"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.SaveLiveSegment(t.Context(), domain.LiveSegment{
+					JobID: job.ID, Sequence: 1, Name: filepath.Base(path), Path: path,
+					StartedAt: now, EndedAt: now.Add(time.Minute),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive := &liveArchive{files: make(map[string]bool)}
+			recorder := &fakeLiveRecorder{batches: [][]int{{1}}}
+			runner := LiveArchiver{
+				Job: job, Recorder: recorder,
+				Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+				Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: work,
+			}
+			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{DryRun: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLiveResult(t, report, StatusPlanned)
+			if len(recorder.requests) != 0 || len(archive.uploads) != 0 || len(archive.appends) != 0 {
+				t.Fatal("dry run recorded or uploaded media")
+			}
+			if pending {
+				data, err := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir
+				if err != nil || string(data) != "pending" {
+					t.Fatalf("pending segment changed: %q, %v", data, err)
+				}
+			} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("dry run created a work directory: %v", err)
+			}
+		})
+	}
+}
+
 type incompleteLiveArchive struct {
 	*liveArchive
 }

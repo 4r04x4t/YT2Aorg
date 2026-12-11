@@ -1,10 +1,12 @@
 package ytdlp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,74 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
+
+func TestLiveFFmpegRejectsSingleStreamInput(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	for _, tc := range []struct {
+		name       string
+		video      bool
+		audio      bool
+		wantOutput bool
+	}{
+		{name: "video and audio", video: true, audio: true, wantOutput: true},
+		{name: "video only", video: true},
+		{name: "audio only", audio: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			args := []string{"-hide_banner", "-loglevel", "error"}
+			if tc.video {
+				args = append(args, "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5")
+			}
+			if tc.audio {
+				args = append(args, "-f", "lavfi", "-i", "sine=frequency=1000")
+			}
+			args = append(args, "-t", "1")
+			if tc.video {
+				args = append(args, "-c:v", "mpeg2video")
+			}
+			if tc.audio {
+				args = append(args, "-c:a", "mp2")
+			}
+			args = append(args, "-f", "mpegts", "pipe:1")
+			fixture := exec.CommandContext(ctx, ffmpeg, args...) //nolint:gosec // test executable and fixed arguments
+			var media, fixtureErr bytes.Buffer
+			fixture.Stdout, fixture.Stderr = &media, &fixtureErr
+			if err := fixture.Run(); err != nil {
+				t.Fatalf("create fixture: %v: %s", err, fixtureErr.String())
+			}
+			request := ports.LiveRecordRequest{
+				ID: "video", Dir: t.TempDir(), SegmentDuration: time.Minute, ResumeSequence: 1,
+			}
+			cmd := exec.CommandContext(ctx, ffmpeg, liveFFmpegArgs(request)...) //nolint:gosec // test executable and generated arguments
+			cmd.Stdin = &media
+			output, err := cmd.CombinedOutput()
+			if (err == nil) != tc.wantOutput {
+				t.Fatalf("ffmpeg error = %v, output = %s", err, output)
+			}
+			segments, err := closedLiveSegments(request.Dir, request.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (len(segments) > 0) != tc.wantOutput {
+				t.Fatalf("segments = %+v, want output %t", segments, tc.wantOutput)
+			}
+			if tc.wantOutput {
+				for _, stream := range []string{"0:v:1", "0:a:1"} {
+					check := exec.CommandContext(ctx, ffmpeg, //nolint:gosec // test executable and generated arguments
+						"-v", "error", "-i", segments[0].path, "-map", stream, "-f", "null", "-")
+					if output, err := check.CombinedOutput(); err == nil {
+						t.Fatalf("unexpected duplicate stream %s: %s", stream, output)
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestRecordPipesYtDlpIntoSegmentingFFmpeg(t *testing.T) {
 	t.Parallel()

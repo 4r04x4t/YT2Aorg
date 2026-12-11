@@ -14,6 +14,8 @@ var (
 	ErrAgeRestricted = errors.New("age-restricted content needs an age-verified session")
 	// ErrMembersOnly reports content that needs a membership or subscription.
 	ErrMembersOnly = errors.New("members-only content")
+	// ErrAccessUnverified reports content whose access conditions cannot be established.
+	ErrAccessUnverified = errors.New("content access policy cannot be verified")
 	// ErrUnavailable reports a removed, private or geo-blocked video.
 	ErrUnavailable = errors.New("video unavailable")
 	// ErrNeedsSpace reports that the video does not fit the free disk space.

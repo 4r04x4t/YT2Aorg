@@ -67,7 +67,7 @@ func (s *sharedArchiver) runner(
 	return &app.LiveArchiver{
 		Job: job, Recorder: recorder, Resolver: archiver.Resolver,
 		Archive: archiver.Store, Segments: s.segments, Items: archiver.Items,
-		WorkDir: archiver.WorkDir, Fetch: job.Options.Fetch, Chat: job.Options.Chat,
+		WorkDir: archiver.WorkDir, Chat: job.Options.Chat,
 		OnEvent:       onEvent,
 		ChatProcessor: s.chatProcessor(),
 		OnWarning: func(err error) {

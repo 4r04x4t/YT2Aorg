@@ -443,6 +443,11 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 
 	switch {
+	case result.Status == StatusPlanned:
+		job.State = domain.JobBlocked
+		job.ErrorKind = "dry_run_plan"
+		job.ErrorMessage = "dry run completed; queued plans are not saved"
+		return d.complete(ctx, &job)
 	case result.Status == StatusDone:
 		job.State = domain.JobDone
 		return d.complete(ctx, &job)
@@ -858,6 +863,8 @@ func jobErrorKind(err error) string {
 		return "bot_check"
 	case errors.Is(err, domain.ErrAgeRestricted):
 		return "age_restricted"
+	case errors.Is(err, domain.ErrAccessUnverified):
+		return "access_unverified"
 	case errors.Is(err, domain.ErrMembersOnly):
 		return "members_only"
 	case errors.Is(err, domain.ErrUnavailable):

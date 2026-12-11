@@ -484,6 +484,12 @@ func TestDispatcherMapsTerminalResultsAndRetriesFailures(t *testing.T) {
 		maxAttempt int
 	}{
 		{
+			name:      "dry-run plan",
+			result:    Result{Status: StatusPlanned},
+			wantState: domain.JobBlocked,
+			wantKind:  "dry_run_plan",
+		},
+		{
 			name:      "already archived",
 			result:    Result{Status: StatusSkipped, Err: domain.ErrAlreadyArchived},
 			wantState: domain.JobSkipped,
@@ -1437,6 +1443,7 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 		{domain.ErrAlreadyArchived, "already_archived"},
 		{domain.ErrBotCheck, "bot_check"},
 		{domain.ErrAgeRestricted, "age_restricted"},
+		{domain.ErrAccessUnverified, "access_unverified"},
 		{domain.ErrMembersOnly, "members_only"},
 		{domain.ErrUnavailable, "unavailable"},
 		{domain.ErrNeedsSpace, "needs_space"},
