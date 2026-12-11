@@ -157,6 +157,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject short writes when creating temporary cookie files, so yt-dlp never receives partial session data.
 - Restricted-content checks use the selected session's flags even when a separate machine cookie
   file is configured, preventing the file from implicitly authorizing a different stored session.
 - Live jobs now pass their per-run cookie, proxy and fetch settings to both metadata probing and

@@ -2,6 +2,7 @@ package sessionfile
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,4 +79,115 @@ func TestWithCookieFileDoesNotExposePathsInFilesystemErrors(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), "private-parent") {
 		t.Fatalf("filesystem error leaks path or was missing: %v", err)
 	}
+}
+
+func TestWithCookieFileRejectsInvalidInput(t *testing.T) {
+	tests := []struct {
+		name     string
+		workDir  string
+		cookies  []byte
+		callback func(string) error
+	}{
+		{name: "missing directory", cookies: []byte("cookies"), callback: func(string) error { return nil }},
+		{name: "missing data", workDir: t.TempDir(), callback: func(string) error { return nil }},
+		{name: "missing callback", workDir: t.TempDir(), cookies: []byte("cookies")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := withCookieFile(test.workDir, test.cookies, test.callback, &fakeCookieFiles{}); err == nil {
+				t.Fatal("invalid cookie file request succeeded")
+			}
+		})
+	}
+}
+
+func TestWithCookieFileReportsFilesystemFailures(t *testing.T) {
+	failure := errors.New("operation failed")
+	tests := []struct {
+		name       string
+		configure  func(*fakeCookieFiles)
+		wantRemove bool
+		wantRun    bool
+		wantError  error
+	}{
+		{name: "create work directory", configure: func(files *fakeCookieFiles) { files.mkdirAllErr = failure }, wantError: failure},
+		{name: "create private directory", configure: func(files *fakeCookieFiles) { files.mkdirTempErr = failure }, wantError: failure},
+		{name: "create cookie file", configure: func(files *fakeCookieFiles) { files.openErr = failure }, wantRemove: true, wantError: failure},
+		{name: "write cookie file", configure: func(files *fakeCookieFiles) { files.file.writeErr = failure }, wantRemove: true, wantError: failure},
+		{name: "short cookie write", configure: func(files *fakeCookieFiles) { files.file.shortWrite = true }, wantRemove: true, wantError: io.ErrShortWrite},
+		{name: "sync cookie file", configure: func(files *fakeCookieFiles) { files.file.syncErr = failure }, wantRemove: true, wantError: failure},
+		{name: "close cookie file", configure: func(files *fakeCookieFiles) { files.file.closeErr = failure }, wantRemove: true, wantError: failure},
+		{name: "remove private directory", configure: func(files *fakeCookieFiles) { files.removeErr = failure }, wantRemove: true, wantRun: true, wantError: failure},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			files := &fakeCookieFiles{file: &fakeCookieFile{}}
+			test.configure(files)
+			ran := false
+			err := withCookieFile("work", []byte("cookies"), func(string) error {
+				ran = true
+				return nil
+			}, files)
+			if !errors.Is(err, test.wantError) {
+				t.Fatalf("error = %v, want %v", err, test.wantError)
+			}
+			if ran != test.wantRun {
+				t.Fatalf("callback ran = %v, want %v", ran, test.wantRun)
+			}
+			if (files.removeCalls > 0) != test.wantRemove {
+				t.Fatalf("remove calls = %d, want remove %v", files.removeCalls, test.wantRemove)
+			}
+		})
+	}
+}
+
+type fakeCookieFiles struct {
+	mkdirAllErr  error
+	mkdirTempErr error
+	openErr      error
+	removeErr    error
+	file         *fakeCookieFile
+	removeCalls  int
+}
+
+func (f *fakeCookieFiles) mkdirAll(string, os.FileMode) error {
+	return f.mkdirAllErr
+}
+
+func (f *fakeCookieFiles) mkdirTemp(string, string) (string, error) {
+	return "private", f.mkdirTempErr
+}
+
+func (f *fakeCookieFiles) openFile(string, int, os.FileMode) (cookieFile, error) {
+	return f.file, f.openErr
+}
+
+func (f *fakeCookieFiles) removeAll(string) error {
+	f.removeCalls++
+	return f.removeErr
+}
+
+type fakeCookieFile struct {
+	writeErr   error
+	syncErr    error
+	closeErr   error
+	shortWrite bool
+}
+
+func (f *fakeCookieFile) Write(data []byte) (int, error) {
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	if f.shortWrite {
+		return len(data) - 1, nil
+	}
+	return len(data), nil
+}
+
+func (f *fakeCookieFile) Sync() error {
+	return f.syncErr
+}
+
+func (f *fakeCookieFile) Close() error {
+	return f.closeErr
 }
