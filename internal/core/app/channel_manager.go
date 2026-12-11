@@ -247,13 +247,15 @@ func validateChannelQuiet(start, end string) error {
 		return errors.New("channel quiet hours require both start and end")
 	}
 	if start != "" {
-		if _, err := clockMinute(start); err != nil {
+		startTime, err := clockMinute(start)
+		if err != nil {
 			return err
 		}
-		if _, err := clockMinute(end); err != nil {
+		endTime, err := clockMinute(end)
+		if err != nil {
 			return err
 		}
-		if start == end {
+		if startTime == endTime {
 			return errors.New("channel quiet start and end must differ")
 		}
 	}
