@@ -285,7 +285,9 @@ func liveFFmpegArgs(request ports.LiveRecordRequest) []string {
 	pattern := filepath.Join(escapeLiveTemplateDir(request.Dir), request.ID+"-%06d.mkv")
 	return []string{
 		"-hide_banner", "-loglevel", "warning", "-nostdin",
-		"-i", "pipe:0", "-map", "0", "-c", "copy",
+		// Re-add video and audio as mandatory maps without duplicating any streams.
+		"-i", "pipe:0", "-map", "0", "-map", "-0:v", "-map", "-0:a",
+		"-map", "0:v", "-map", "0:a", "-c", "copy",
 		"-f", "segment", "-segment_format", "matroska",
 		"-segment_time", strconv.FormatFloat(request.SegmentDuration.Seconds(), 'f', -1, 64),
 		"-segment_start_number", strconv.Itoa(request.ResumeSequence),
