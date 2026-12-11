@@ -277,12 +277,82 @@ func TestFindByIDWithoutPageURL(t *testing.T) {
 	fake := newFakeIA(t)
 	fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}}
 	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
-	item, found, err := c.Find(context.Background(), domain.Info{ID: "jNQXAC9IVRw"})
+	item, found, err := c.Find(context.Background(), domain.Info{ID: "jNQXAC9IVRw", Extractor: "youtube"})
 	if err != nil || !found || item.Identifier != "hit" {
 		t.Fatalf("item=%+v found=%v err=%v, want hit", item, found, err)
 	}
 	if q := fake.recordedQueries(); len(q) != 1 || q[0] != `originalurl:("jNQXAC9IVRw")` {
 		t.Errorf("queries = %q", q)
+	}
+}
+
+func TestFindAmbiguousOriginalURL(t *testing.T) {
+	tests := []struct {
+		name string
+		info domain.Info
+		url  string
+	}{
+		{"id prefix", domain.Info{ID: "123", WebpageURL: "https://vimeo.com/123"}, "https://vimeo.com/1234"},
+		{"id in unrelated parameter", meInfo, "https://youtube.com/watch?v=other&list=jNQXAC9IVRw"},
+		{"unknown URL form", domain.Info{ID: "123", WebpageURL: "https://vimeo.com/123"}, "https://vimeo.com/videos/123"},
+		{"unknown site without page URL", domain.Info{ID: "123"}, "https://example.com/123"},
+		{"youtube without site context", domain.Info{ID: "jNQXAC9IVRw"}, "https://youtube.com/watch?v=jNQXAC9IVRw"},
+		{"duplicate youtube video parameter", meInfo, "https://youtube.com/watch?v=jNQXAC9IVRw&v=other"},
+		{"nonstandard port", meInfo, "https://youtube.com:8443/watch?v=jNQXAC9IVRw"},
+		{"userinfo", meInfo, "https://user@youtube.com/watch?v=jNQXAC9IVRw"},
+		{"youtube aliases with unknown path", domain.Info{ID: "123", WebpageURL: "https://youtube.com/channel/123"}, "https://youtu.be/channel/123"},
+		{"youtube short host unrelated path", meInfo, "https://youtu.be/embed/jNQXAC9IVRw"},
+		{"different fragment", domain.Info{ID: "123", WebpageURL: "https://example.com/video#123"}, "https://example.com/video#1234"},
+		{"different subdomain", domain.Info{ID: "123", WebpageURL: "https://example.com/123"}, "https://music.example.com/123"},
+		{"different scheme", domain.Info{ID: "123", WebpageURL: "https://example.com/123"}, "http://example.com/123"},
+		{"missing scheme", domain.Info{ID: "123", WebpageURL: "https://example.com/123"}, "example.com/123"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.searchDocs = []map[string]any{{"identifier": "unrelated", "originalurl": tt.url}}
+			c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+			if _, found, err := c.Find(t.Context(), tt.info); found || !errors.Is(err, ErrSearch) {
+				t.Fatalf("found=%v err=%v, want ambiguous search error", found, err)
+			}
+		})
+	}
+}
+
+func TestFindYouTubeURLVariants(t *testing.T) {
+	for _, u := range []string{
+		"https://youtu.be/jNQXAC9IVRw?si=x",
+		"youtube.com/watch?v=jNQXAC9IVRw&t=10",
+		"https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+		"https://m.youtube.com/shorts/jNQXAC9IVRw",
+		"https://youtube.com/live/jNQXAC9IVRw",
+	} {
+		t.Run(u, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": u}}
+			c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+			item, found, err := c.Find(t.Context(), meInfo)
+			if err != nil || !found || item.Identifier != "hit" {
+				t.Fatalf("item=%+v found=%v err=%v, want hit", item, found, err)
+			}
+		})
+	}
+}
+
+func TestFindExactMatchAfterAmbiguousPage(t *testing.T) {
+	fake := newFakeIA(t)
+	for i := 0; i < searchRows; i++ {
+		fake.searchDocs = append(fake.searchDocs, map[string]any{
+			"identifier": fmt.Sprintf("other-%03d", i), "originalurl": "https://youtube.com/watch?v=other&list=jNQXAC9IVRw",
+		})
+	}
+	fake.searchDocs = append(fake.searchDocs, map[string]any{
+		"identifier": "exact", "originalurl": "https://youtu.be/jNQXAC9IVRw",
+	})
+	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+	item, found, err := c.Find(t.Context(), meInfo)
+	if err != nil || !found || item.Identifier != "exact" {
+		t.Fatalf("item=%+v found=%v err=%v, want exact match", item, found, err)
 	}
 }
 

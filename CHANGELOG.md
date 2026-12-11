@@ -93,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Avoid treating arbitrary ID substrings in Archive.org search hits as the same video; ambiguous
+  hits now fail closed unless an exact URL or supported YouTube video URL establishes identity.
 - Paginate Archive.org search results up to 1,000 items and refuse to infer absence from malformed,
   inconsistent or larger unmatched results. Next: reconcile M3 and address the remaining
   non-atomic deduplication and ownership limitations.
