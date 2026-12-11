@@ -517,6 +517,234 @@ func TestArchiveDataAndStorageCaps(t *testing.T) {
 	}
 }
 
+type failingRecordBudget struct {
+	calls    int
+	failAt   int
+	recorded int64
+	err      error
+}
+
+func (b *failingRecordBudget) Remaining(context.Context) (int64, bool, error) {
+	return 1000, true, nil
+}
+
+func (b *failingRecordBudget) Record(ctx context.Context, n int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.calls++
+	if b.calls == b.failAt {
+		return b.err
+	}
+	b.recorded += n
+	return nil
+}
+
+func TestArchiveStopsWhenDataCapAccountingFails(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("record=%d", failAt), func(t *testing.T) {
+			e := newEnv()
+			a := e.archiver(t)
+			recordErr := errors.New("usage write failed")
+			budget := &failingRecordBudget{failAt: failAt, err: recordErr}
+			a.Budget = budget
+
+			report, err := a.Archive(t.Context(), videoURL, Options{})
+			if err != nil || len(report.Results) != 1 || !errors.Is(report.Results[0].Err, recordErr) {
+				t.Fatalf("archive after accounting error: report=%+v err=%v", report, err)
+			}
+			if len(e.archive.uploaded) != 0 {
+				t.Fatal("accounting failure must prevent upload")
+			}
+			budget.failAt = 0
+			report, err = a.Archive(t.Context(), video2URL, Options{})
+			if err != nil || len(report.Results) != 1 || !errors.Is(report.Results[0].Err, recordErr) {
+				t.Fatalf("archive after budget recovered: report=%+v err=%v", report, err)
+			}
+			if len(e.downloader.downloaded) != 1 {
+				t.Fatalf("downloads after accounting failure = %v", e.downloader.downloaded)
+			}
+		})
+	}
+}
+
+func TestDataCapRecordsOtherDownloadsAfterAccountingFailure(t *testing.T) {
+	recordErr := errors.New("usage write failed")
+	budget := &failingRecordBudget{failAt: 1, err: recordErr}
+	a := &Archiver{Budget: budget}
+	if err := a.charge(t.Context(), 5, true, nil); !errors.Is(err, recordErr) {
+		t.Fatalf("first charge: %v", err)
+	}
+	budget.failAt = 0
+	if err := a.charge(t.Context(), 7, true, nil); !errors.Is(err, recordErr) {
+		t.Fatalf("in-flight download charge: %v", err)
+	}
+	if err := a.charge(t.Context(), 9, false, nil); !errors.Is(err, recordErr) {
+		t.Fatalf("new upload charge: %v", err)
+	}
+	if budget.recorded != 7 {
+		t.Fatalf("recorded %d bytes, want only the other downloaded bytes", budget.recorded)
+	}
+}
+
+type accountingBarrierDownloader struct {
+	ports.Downloader
+	started chan string
+	release map[string]chan struct{}
+}
+
+func (d accountingBarrierDownloader) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
+	download, err := d.Downloader.Download(ctx, url, dir, opts)
+	d.started <- url
+	select {
+	case <-d.release[url]:
+		return download, err
+	case <-ctx.Done():
+		return download, errors.Join(err, ctx.Err())
+	}
+}
+
+func TestConcurrentDownloadsStopAfterAccountingFailure(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	a.OnEvent = nil
+	recordErr := errors.New("usage write failed")
+	budget := &failingRecordBudget{failAt: 1, err: recordErr}
+	a.Budget = budget
+	started := make(chan string, 2)
+	first, second := make(chan struct{}, 1), make(chan struct{}, 1)
+	a.Downloader = accountingBarrierDownloader{
+		Downloader: e.downloader, started: started,
+		release: map[string]chan struct{}{videoURL: first, video2URL: second},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	type outcome struct {
+		report Report
+		err    error
+	}
+	done := make(chan outcome, 2)
+	for _, url := range []string{videoURL, video2URL} {
+		go func() {
+			report, err := a.Archive(ctx, url, Options{})
+			done <- outcome{report: report, err: err}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("downloads did not both start")
+		}
+	}
+	for _, release := range []chan struct{}{first, second} {
+		release <- struct{}{}
+		select {
+		case result := <-done:
+			if result.err != nil || len(result.report.Results) != 1 ||
+				!errors.Is(result.report.Results[0].Err, recordErr) {
+				t.Fatalf("archive result = %+v, error %v", result.report, result.err)
+			}
+		case <-ctx.Done():
+			t.Fatal("download did not finish")
+		}
+	}
+	want := int64(5 + len(testInfo("bbbbbbbbbbb", video2URL).Raw))
+	if budget.recorded != want || len(e.archive.uploaded) != 0 {
+		t.Fatalf("recorded=%d want=%d uploads=%d", budget.recorded, want, len(e.archive.uploaded))
+	}
+}
+
+type cancellingDownloader struct {
+	ports.Downloader
+	cancel context.CancelFunc
+}
+
+func (d cancellingDownloader) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
+	download, err := d.Downloader.Download(ctx, url, dir, opts)
+	d.cancel()
+	return download, errors.Join(err, context.Canceled)
+}
+
+func TestArchiveRecordsDownloadedBytesAfterCancellation(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.Downloader = cancellingDownloader{Downloader: e.downloader, cancel: cancel}
+	budget := &failingRecordBudget{}
+	a.Budget = budget
+	result := Result{URL: videoURL, Identifier: "youtube-aaaaaaaaaaa"}
+	got := a.transfer(ctx, &result, Options{}, a.WorkDir, nil)
+	if !errors.Is(got.Err, context.Canceled) {
+		t.Fatalf("result after cancellation = %+v", got)
+	}
+	want := int64(5 + len(testInfo("aaaaaaaaaaa", videoURL).Raw))
+	if budget.recorded != want {
+		t.Fatalf("recorded %d downloaded bytes, want %d", budget.recorded, want)
+	}
+}
+
+type disappearingDownloadDir struct{ calls int }
+
+func (d *disappearingDownloadDir) Download(_ context.Context, _ string, dir string, _ domain.FetchOptions) (ports.Download, error) {
+	d.calls++
+	if err := os.Remove(dir); err != nil {
+		return ports.Download{}, err
+	}
+	return ports.Download{}, nil
+}
+
+func TestArchiveStopsWhenDownloadedUsageCannotBeMeasured(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	a.Budget = &failingRecordBudget{}
+	downloader := &disappearingDownloadDir{}
+	a.Downloader = downloader
+	for _, url := range []string{videoURL, video2URL} {
+		report, err := a.Archive(t.Context(), url, Options{})
+		if err != nil || len(report.Results) != 1 || report.Results[0].Err == nil ||
+			!strings.Contains(report.Results[0].Err.Error(), "measure downloaded data") {
+			t.Fatalf("archive after measurement failure: report=%+v err=%v", report, err)
+		}
+	}
+	if downloader.calls != 1 || len(e.archive.uploaded) != 0 {
+		t.Fatalf("downloads=%d uploads=%d", downloader.calls, len(e.archive.uploaded))
+	}
+}
+
+type invalidUploadSizes struct {
+	ports.Downloader
+	sizes []int64
+}
+
+func (d invalidUploadSizes) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
+	download, err := d.Downloader.Download(ctx, url, dir, opts)
+	for i, size := range d.sizes {
+		download.Files[i].Size = size
+	}
+	return download, err
+}
+
+func TestArchiveRejectsInvalidUploadAccountingSizes(t *testing.T) {
+	for _, sizes := range [][]int64{{-1, 0}, {1<<63 - 1, 1}} {
+		t.Run(fmt.Sprint(sizes), func(t *testing.T) {
+			e := newEnv()
+			a := e.archiver(t)
+			a.Budget = &failingRecordBudget{}
+			a.Downloader = invalidUploadSizes{Downloader: e.downloader, sizes: sizes}
+			report, err := a.Archive(t.Context(), videoURL, Options{})
+			if err != nil || len(report.Results) != 1 || report.Results[0].Err == nil ||
+				!strings.Contains(report.Results[0].Err.Error(), "measure upload data") {
+				t.Fatalf("archive with invalid upload sizes: report=%+v err=%v", report, err)
+			}
+			if len(e.archive.uploaded) != 0 {
+				t.Fatal("invalid upload sizes must prevent upload")
+			}
+		})
+	}
+}
+
 // escapingDownloader reports an info.json outside the work directory.
 type escapingDownloader struct{ outside string }
 

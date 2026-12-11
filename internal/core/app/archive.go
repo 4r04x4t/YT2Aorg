@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -23,6 +24,8 @@ var (
 	// are archived as normal videos.
 	ErrLiveNotFinished = errors.New("live stream has not finished")
 )
+
+const budgetRecordTimeout = 5 * time.Second
 
 // ItemFactory turns yt-dlp metadata into Internet Archive items. The
 // production implementation follows tubeup's format.
@@ -310,11 +313,9 @@ func (a *Archiver) transfer(
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	a.emit(opts, EventDownloading, res)
-	dl, err := a.Downloader.Download(ctx, res.URL, dir, opts.Fetch)
-	// Downloaded bytes count against the data cap whatever happens next.
-	a.charge(ctx, dirSize(dir))
+	dl, err := a.download(ctx, res.URL, dir, opts.Fetch)
 	if err != nil {
-		return res.fail(fmt.Errorf("download: %w", err))
+		return res.fail(err)
 	}
 	if err := a.checkDownloadedPolicy(dl.Info, res.Identifier, opts); err != nil {
 		return res.fail(fmt.Errorf("check downloaded metadata: %w", err))
@@ -342,6 +343,15 @@ func (a *Archiver) transfer(
 	if err != nil {
 		return res.fail(err)
 	}
+	// Reserve the full upload charge before sending bytes, including on failure.
+	uploadBytes, measureErr := filesSize(uploadItem.Files)
+	if measureErr != nil {
+		measureErr = fmt.Errorf("measure upload data: %w", measureErr)
+	}
+	if err := a.charge(ctx, uploadBytes, false, measureErr); err != nil {
+		release()
+		return res.fail(err)
+	}
 	a.emit(opts, EventUploading, res)
 	if len(uploadItem.Files) > 0 {
 		err = a.Store.Upload(ctx, uploadItem)
@@ -349,9 +359,6 @@ func (a *Archiver) transfer(
 		err = nil
 	}
 	release()
-	// Uploaded bytes count even when the upload or verification fails; an
-	// interrupted upload is charged in full, to stay on the safe side.
-	a.charge(ctx, filesSize(uploadItem.Files))
 	if err != nil {
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
@@ -363,6 +370,19 @@ func (a *Archiver) transfer(
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(opts, EventDone, res)
 	return *res
+}
+
+func (a *Archiver) download(ctx context.Context, url, dir string, fetch domain.FetchOptions) (ports.Download, error) {
+	dl, downloadErr := a.Downloader.Download(ctx, url, dir, fetch)
+	size, measureErr := dirSize(dir)
+	if measureErr != nil {
+		measureErr = fmt.Errorf("measure downloaded data: %w", measureErr)
+	}
+	chargeErr := a.charge(ctx, size, true, measureErr)
+	if downloadErr != nil {
+		downloadErr = fmt.Errorf("download: %w", downloadErr)
+	}
+	return dl, errors.Join(downloadErr, chargeErr)
 }
 
 func (a *Archiver) checkDownloadedPolicy(info domain.Info, identifier string, opts Options) error {
@@ -426,35 +446,68 @@ func (a *Archiver) scrubInfoFiles(dir string, files []domain.File) error {
 	return nil
 }
 
-// charge adds n transferred bytes to the data cap. A failure to record never
-// fails a video.
-func (a *Archiver) charge(ctx context.Context, n int64) {
-	if a.Budget != nil && n > 0 {
-		_ = a.Budget.Record(ctx, n)
+// charge records downloaded bytes even after another worker's failure, but
+// refuses new uploads once accounting is known to be incomplete.
+func (a *Archiver) charge(ctx context.Context, n int64, transferred bool, measureErr error) error {
+	if a.Budget == nil {
+		return nil
 	}
+	c := &a.claims
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.budgetErr != nil && !transferred {
+		return c.budgetErr
+	}
+	if measureErr != nil {
+		c.budgetErr = errors.Join(c.budgetErr, measureErr)
+		if !transferred {
+			return c.budgetErr
+		}
+	}
+	if n > 0 {
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRecordTimeout)
+		err := a.Budget.Record(recordCtx, n)
+		cancel()
+		if err != nil {
+			c.budgetErr = errors.Join(c.budgetErr, fmt.Errorf("record data cap usage: %w", err))
+		}
+	}
+	return c.budgetErr
 }
 
 // filesSize returns the total size of files.
-func filesSize(files []domain.File) int64 {
+func filesSize(files []domain.File) (int64, error) {
 	var total int64
 	for _, f := range files {
+		if f.Size < 0 || f.Size > math.MaxInt64-total {
+			return total, errors.New("upload file sizes exceed supported range")
+		}
 		total += f.Size
 	}
-	return total
+	return total, nil
 }
 
 // dirSize returns the total size of the regular files under dir.
-func dirSize(dir string) int64 {
+func dirSize(dir string) (int64, error) {
 	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() < 0 || info.Size() > math.MaxInt64-total {
+			return errors.New("downloaded file sizes exceed supported range")
+		}
+		total += info.Size()
 		return nil
 	})
-	return total
+	return total, err
 }
 
 // emit sends an event when a handler is set.

@@ -82,6 +82,14 @@ error rather than treated as available budget. Transfer estimates too large to r
 rejected rather than bypassing space or data-cap checks. This includes overflow while summing
 selected formats or estimating from bitrate.
 
+If measuring or recording usage fails, the current ordinary-video transfer fails and the shared
+archiver refuses further ordinary-video downloads and uploads for the rest of that process;
+downloads already in progress may continue.
+Repair the usage file and reconcile any unrecorded traffic before restarting. This protection is
+not durable across restarts or shared across processes. Uploads are charged in full before they
+start, even if an upload subsequently fails or is cancelled. Estimates and unmeasured traffic
+still mean the cap is not a hard network limit. Live recording does not yet enforce this data cap.
+
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
 
