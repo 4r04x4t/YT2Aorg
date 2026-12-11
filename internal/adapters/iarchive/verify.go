@@ -18,11 +18,12 @@ var ErrNotVerified = errors.New("internet archive does not list every uploaded f
 type expectedFile struct {
 	name string
 	size int64
-	md5  string // "" when the local file is gone
+	md5  string
 }
 
 // Verify polls the Metadata API until every file of item is listed with its
 // size and, when archive.org has computed it, the same MD5 as the local file.
+// Every local file must remain readable and regular while it is hashed.
 // It gives up when ctx ends or the verify timeout (WithVerifyPolling)
 // passes, returning an error that wraps ErrNotVerified and names the files
 // still missing.
@@ -30,7 +31,10 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	if item.Identifier == "" {
 		return errors.New("verify: empty identifier")
 	}
-	want := expectedFiles(item.Files)
+	want, err := expectedFiles(item.Files)
+	if err != nil {
+		return fmt.Errorf("verify %s: %w", item.Identifier, err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.verifyTimeout)
 	defer cancel()
 	missing := []string{"item not listed yet"}
@@ -56,22 +60,44 @@ func notVerified(id string, missing []string, cause error) error {
 	return fmt.Errorf("verify %s: %w: %s: %w", id, ErrNotVerified, strings.Join(missing, ", "), cause)
 }
 
-// expectedFiles reads sizes and checksums of the local files; when a file is
-// no longer on disk, its recorded size is used and the checksum skipped.
-func expectedFiles(files []domain.File) []expectedFile {
+// expectedFiles reads sizes and checksums of the local files.
+func expectedFiles(files []domain.File) ([]expectedFile, error) {
 	out := make([]expectedFile, 0, len(files))
 	for _, f := range files {
-		e := expectedFile{name: f.Name, size: f.Size}
-		if fh, err := os.Open(f.Path); err == nil {
-			if st, err := fh.Stat(); err == nil && st.Mode().IsRegular() {
-				e.size = st.Size()
-				e.md5, _ = fileMD5(fh, e.size)
-			}
-			_ = fh.Close()
+		e, err := expectedLocalFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("read local file %q: %w", f.Name, err)
 		}
 		out = append(out, e)
 	}
-	return out
+	return out, nil
+}
+
+func expectedLocalFile(f domain.File) (result expectedFile, err error) {
+	st, err := os.Stat(f.Path)
+	if err != nil {
+		return result, err
+	}
+	if !st.Mode().IsRegular() {
+		return result, errors.New("not a regular file")
+	}
+	fh, err := os.Open(f.Path)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, fh.Close()) }()
+	st, err = fh.Stat()
+	if err != nil {
+		return result, err
+	}
+	if !st.Mode().IsRegular() {
+		return result, errors.New("not a regular file")
+	}
+	sum, err := fileMD5(fh, st.Size())
+	if err != nil {
+		return result, err
+	}
+	return expectedFile{name: f.Name, size: st.Size(), md5: sum}, nil
 }
 
 // compareFiles returns a description of every expected file that the remote

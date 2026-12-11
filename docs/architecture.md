@@ -78,6 +78,8 @@ Every video ends with one status:
   download. Each ordinary-video attempt uses a separate temporary work directory, removed when
   the attempt returns, whether it succeeded or not. A crash or forced termination can leave it
   behind; inspect and remove abandoned directories only after confirming no process is using them.
+- Verification requires readable local files and checks their sizes against the remote listing.
+  When the remote listing provides an MD5, it must also match; a listing without one is accepted.
 - By default (`threads.downloads: 1`) videos are processed strictly one after another: each is
   downloaded, uploaded, verified and deleted before the next starts. With more downloads, that many
   workers run the same pipeline in parallel; claims keep them from overbooking the disk or the caps,

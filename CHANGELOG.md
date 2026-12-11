@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fail verification when a local file is missing, unreadable, non-regular or truncated while
+  hashing, instead of silently accepting the remote size alone. Next: reconcile M3 and verify
+  the remaining live and ownership guarantees.
 - Charge each ordinary-video upload retry against the data cap before sending it, including file
   growth beyond the initially charged size. Stop retries that exceed the remaining budget.
   Next: reconcile M3 and address the remaining non-hard-cap and ownership limitations.
