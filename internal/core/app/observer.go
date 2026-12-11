@@ -369,6 +369,9 @@ func (o *Observer) processChangedItem(
 	if channel.DailyByteCount < 0 {
 		return observerItemResult{}, errors.New("channel daily byte count is negative")
 	}
+	if channel.Options.DailyBytes > 0 && size == 0 {
+		return observerItemResult{}, errors.New("channel daily byte limit requires a size estimate")
+	}
 	if !observerQuotaAvailable(channel, size) {
 		return observerItemResult{skipped: 1, changed: boolValue(changed), retry: true}, nil
 	}
