@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject verification requests with no files instead of reporting success without checking data.
 - Reject stale Archive.org search hits whose metadata endpoint reports no item, rather than
   incorrectly reporting the video as already archived.
 - Avoid treating arbitrary ID substrings in Archive.org search hits as the same video; ambiguous

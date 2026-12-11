@@ -31,6 +31,9 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	if item.Identifier == "" {
 		return errors.New("verify: empty identifier")
 	}
+	if len(item.Files) == 0 {
+		return fmt.Errorf("verify %s: no files", item.Identifier)
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
