@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -343,7 +344,11 @@ func (a *Archiver) transfer(
 		return res.fail(err)
 	}
 	// Reserve the full upload charge before sending bytes, including on failure.
-	if err := a.charge(ctx, filesSize(uploadItem.Files), false); err != nil {
+	uploadBytes, measureErr := filesSize(uploadItem.Files)
+	if measureErr != nil {
+		measureErr = fmt.Errorf("measure upload data: %w", measureErr)
+	}
+	if err := a.charge(ctx, uploadBytes, false, measureErr); err != nil {
 		release()
 		return res.fail(err)
 	}
@@ -369,7 +374,11 @@ func (a *Archiver) transfer(
 
 func (a *Archiver) download(ctx context.Context, url, dir string, fetch domain.FetchOptions) (ports.Download, error) {
 	dl, downloadErr := a.Downloader.Download(ctx, url, dir, fetch)
-	chargeErr := a.charge(ctx, dirSize(dir), true)
+	size, measureErr := dirSize(dir)
+	if measureErr != nil {
+		measureErr = fmt.Errorf("measure downloaded data: %w", measureErr)
+	}
+	chargeErr := a.charge(ctx, size, true, measureErr)
 	if downloadErr != nil {
 		downloadErr = fmt.Errorf("download: %w", downloadErr)
 	}
@@ -439,7 +448,7 @@ func (a *Archiver) scrubInfoFiles(dir string, files []domain.File) error {
 
 // charge records downloaded bytes even after another worker's failure, but
 // refuses new uploads once accounting is known to be incomplete.
-func (a *Archiver) charge(ctx context.Context, n int64, transferred bool) error {
+func (a *Archiver) charge(ctx context.Context, n int64, transferred bool, measureErr error) error {
 	if a.Budget == nil {
 		return nil
 	}
@@ -448,6 +457,12 @@ func (a *Archiver) charge(ctx context.Context, n int64, transferred bool) error 
 	defer c.mu.Unlock()
 	if c.budgetErr != nil && !transferred {
 		return c.budgetErr
+	}
+	if measureErr != nil {
+		c.budgetErr = errors.Join(c.budgetErr, measureErr)
+		if !transferred {
+			return c.budgetErr
+		}
 	}
 	if n > 0 {
 		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRecordTimeout)
@@ -461,26 +476,38 @@ func (a *Archiver) charge(ctx context.Context, n int64, transferred bool) error 
 }
 
 // filesSize returns the total size of files.
-func filesSize(files []domain.File) int64 {
+func filesSize(files []domain.File) (int64, error) {
 	var total int64
 	for _, f := range files {
+		if f.Size < 0 || f.Size > math.MaxInt64-total {
+			return total, errors.New("upload file sizes exceed supported range")
+		}
 		total += f.Size
 	}
-	return total
+	return total, nil
 }
 
 // dirSize returns the total size of the regular files under dir.
-func dirSize(dir string) int64 {
+func dirSize(dir string) (int64, error) {
 	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() < 0 || info.Size() > math.MaxInt64-total {
+			return errors.New("downloaded file sizes exceed supported range")
+		}
+		total += info.Size()
 		return nil
 	})
-	return total
+	return total, err
 }
 
 // emit sends an event when a handler is set.

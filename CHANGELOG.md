@@ -89,8 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Stop new ordinary-video transfers when data-cap usage cannot be recorded, account for cancelled
-  downloads, and charge uploads before sending; the in-process safeguard does not survive a restart.
+- Stop new ordinary-video transfers when data-cap usage cannot be measured or recorded, account for
+  cancelled downloads, and charge uploads before sending; the safeguard does not survive a restart.
 - Release a queued job without consuming an attempt when its site-cooldown lookup fails, and
   report lookup or release errors instead of leaving the lease to expire silently.
 - Refresh the continuation handoff with the latest live-safety fixes, open PRs and known limitations.
