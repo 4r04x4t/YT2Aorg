@@ -49,6 +49,9 @@ Public-to-members-only or deleted availability changes are persisted for inspect
 YouTube feed entries must contain valid video IDs; their watch URLs are reconstructed rather than
 read from feed links. Feed redirects are restricted to the original origin.
 
+Live recording rejects video IDs that cannot safely form portable filenames, including path
+separators and output-template characters; it does not rename them.
+
 Running streams are queued as live jobs. The recorder requests the platform's available beginning,
 stream-copies 45-minute segments, appends each verified segment to one item and deletes it before
 exposing the next checkpoint. A restart resumes with the first segment that has no upload marker.

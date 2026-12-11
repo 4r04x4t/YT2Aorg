@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -211,6 +213,8 @@ func validateLiveRequest(request ports.LiveRecordRequest) error {
 	switch {
 	case request.JobID == "" || request.ID == "" || request.URL == "":
 		return errors.New("live recorder needs job ID, video ID and URL")
+	case !validLiveID(request.ID):
+		return errors.New("live recorder video ID cannot be used in a portable filename")
 	case request.Dir == "":
 		return errors.New("live recorder work directory is empty")
 	case request.SegmentDuration <= 0:
@@ -220,6 +224,35 @@ func validateLiveRequest(request ports.LiveRecordRequest) error {
 	default:
 		return nil
 	}
+}
+
+func validLiveID(id string) bool {
+	if len(id) == 0 || len(id) > 200 || !utf8.ValidString(id) ||
+		strings.HasPrefix(id, ".") || strings.HasSuffix(id, ".") {
+		return false
+	}
+	for _, r := range id {
+		if r != '-' && r != '_' && r != '.' && !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			return false
+		}
+	}
+	return !reservedLiveName(id)
+}
+
+func reservedLiveName(id string) bool {
+	base, _, _ := strings.Cut(id, ".")
+	base = strings.ToUpper(base)
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	for _, prefix := range []string{"COM", "LPT"} {
+		if suffix, found := strings.CutPrefix(base, prefix); found &&
+			utf8.RuneCountInString(suffix) == 1 && strings.Contains("123456789¹²³", suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
