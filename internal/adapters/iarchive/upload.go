@@ -136,6 +136,9 @@ func (c *Client) checkUpload(item domain.Item) error {
 	if len(item.Files) == 0 {
 		return fmt.Errorf("upload %s: no files", item.Identifier)
 	}
+	if err := rejectDuplicateFileNames(item.Files); err != nil {
+		return fmt.Errorf("upload %s: %w", item.Identifier, err)
+	}
 	for key := range item.Metadata {
 		if !validMetaKey(key) {
 			return fmt.Errorf("upload %s: invalid metadata key %q", item.Identifier, key)
@@ -145,6 +148,17 @@ func (c *Client) checkUpload(item domain.Item) error {
 		if f.Name == "" || strings.HasPrefix(f.Name, "/") || slices.Contains(strings.Split(f.Name, "/"), "..") {
 			return fmt.Errorf("upload %s: invalid file name %q", item.Identifier, f.Name)
 		}
+	}
+	return nil
+}
+
+func rejectDuplicateFileNames(files []domain.File) error {
+	seen := make(map[string]bool, len(files))
+	for _, file := range files {
+		if seen[file.Name] {
+			return fmt.Errorf("duplicate file name %q", file.Name)
+		}
+		seen[file.Name] = true
 	}
 	return nil
 }

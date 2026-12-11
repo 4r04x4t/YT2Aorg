@@ -34,6 +34,9 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	if len(item.Files) == 0 {
 		return fmt.Errorf("verify %s: no files", item.Identifier)
 	}
+	if err := rejectDuplicateFileNames(item.Files); err != nil {
+		return fmt.Errorf("verify %s: %w", item.Identifier, err)
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
