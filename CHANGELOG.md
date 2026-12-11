@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Reconstruct YouTube observer URLs from validated video IDs and reject mismatched probe identities.
 - Live recording rejects unsafe metadata IDs before creating files or running output templates.
 - Live recording treats percent signs in the work directory as literal characters in output templates.
 - YouTube feed polling validates channel and video IDs, constructs canonical video URLs, and

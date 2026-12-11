@@ -49,8 +49,9 @@ All normal job caps, request rate limits and bot-check handling still apply. A f
 is checked against the local observation ledger and archive.org before a download job is made.
 Public-to-members-only or deleted availability changes are persisted for inspection.
 
-YouTube feed entries must contain valid video IDs; their watch URLs are reconstructed rather than
-read from feed links. Feed redirects are restricted to the original origin.
+YouTube feed and backfill entries must contain valid video IDs; their watch URLs are reconstructed
+rather than trusted from entries or probe metadata. Probe identities must match the observed video.
+Feed redirects are restricted to the original origin.
 
 Live recording rejects video IDs that cannot safely form portable filenames, including path
 separators and output-template characters; it does not rename them.
