@@ -70,6 +70,10 @@ telegram:
       language: en               # optional: en or hu
 ```
 
+Server workers share the inter-video pause per site within one server process, even when downloads
+run in parallel. Different sites can proceed independently. This is not a distributed rate limit
+across separate server processes.
+
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
 (powers of 1024), case-insensitive. Durations use Go syntax: `750ms`, `5s`, `2m`.
 

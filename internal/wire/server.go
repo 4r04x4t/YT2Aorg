@@ -172,6 +172,7 @@ func (w *wiring) buildDefaultServer(
 		}
 		owners[index] = owner
 	}
+	pacer := &app.SitePacer{}
 	for _, owner := range owners {
 		dispatcher := &app.Dispatcher{
 			Store:          store,
@@ -179,6 +180,7 @@ func (w *wiring) buildDefaultServer(
 			RunnerFactory:  shared.runner,
 			Notifier:       telegramBot,
 			Cooldown:       cooldown,
+			Pacer:          pacer,
 			LeaseTTL:       cfg.Server.Lease.Std(),
 			HeartbeatEvery: cfg.Server.Heartbeat.Std(),
 			PollInterval:   cfg.Server.Poll.Std(),
