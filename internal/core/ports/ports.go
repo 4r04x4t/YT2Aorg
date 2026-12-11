@@ -164,6 +164,7 @@ type LiveRecordRequest struct {
 
 // LiveRecordResult describes the coverage achieved by one recording run.
 type LiveRecordResult struct {
+	CoverageKnown   bool
 	LiveFromStart   bool
 	FirstCapturedAt time.Time
 	Ended           bool

@@ -81,6 +81,9 @@ When waiting for a scheduled stream, yt-dlp checks its availability every 60 sec
 On retry, saved but unuploaded segment files are verified and uploaded before recording resumes.
 If other numbered segment files remain, recording stops without overwriting them; retain them for
 manual inspection. This does not yet prevent repeated footage or prove gap-free resume.
+The current recorder cannot verify whether capture started at the beginning or determine the first
+captured timestamp. It omits those item metadata fields rather than guessing; existing job records
+with `live_from_start: false` do not establish that the beginning was missed.
 
 With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
 self-contained `<id>.live_chat.html`. `--chat messages+avatars` additionally saves one bounded image
