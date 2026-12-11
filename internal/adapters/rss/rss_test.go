@@ -18,17 +18,17 @@ const atomFixture = `<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
   <title>Invented channel</title>
   <entry>
-    <yt:videoId>video-one</yt:videoId>
+    <yt:videoId>abcdefghijk</yt:videoId>
     <yt:channelId>UC0000000000000000000001</yt:channelId>
     <title>First &amp; Public</title>
-    <link rel="alternate" href="https://www.youtube.com/watch?v=video-one"/>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=abcdefghijk"/>
     <published>2026-12-10T10:00:00+00:00</published>
     <updated>2026-12-10T10:30:00+00:00</updated>
   </entry>
   <entry>
-    <yt:videoId>video-two</yt:videoId>
+    <yt:videoId>0123456789_</yt:videoId>
     <title>Second</title>
-    <link rel="alternate" href="https://www.youtube.com/watch?v=video-two"/>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=0123456789_"/>
     <published>2026-12-10T09:00:00Z</published>
   </entry>
 </feed>`
@@ -124,6 +124,121 @@ func TestClientRespectsCancellation(t *testing.T) {
 	}
 }
 
+func TestFeedBuildsCanonicalURLsFromValidatedVideoIDs(t *testing.T) {
+	t.Parallel()
+
+	feed := strings.Replace(atomFixture, "https://www.youtube.com/watch?v=abcdefghijk",
+		"http://127.0.0.1/private", 1)
+	items, err := parseFeed([]byte(feed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := items[0].URL, "https://www.youtube.com/watch?v=abcdefghijk"; got != want {
+		t.Fatalf("feed URL = %q, want %q", got, want)
+	}
+	for _, invalid := range []string{"../../etc", "abcde/ghijk", "abcdefghij!", "abcdefghij", "abcdefghijkl"} {
+		t.Run(invalid, func(t *testing.T) {
+			feed := strings.Replace(atomFixture, "<yt:videoId>abcdefghijk</yt:videoId>",
+				"<yt:videoId>"+invalid+"</yt:videoId>", 1)
+			if _, err := parseFeed([]byte(feed)); err == nil {
+				t.Fatal("invalid feed video ID accepted")
+			}
+		})
+	}
+}
+
+func TestClientRejectsMalformedChannelIDs(t *testing.T) {
+	t.Parallel()
+
+	client := New("https://example.test")
+	for _, id := range []string{"UC000000000000000000000/", "UC000000000000000000000?", "UC000000000000000000000!"} {
+		t.Run(id, func(t *testing.T) {
+			if _, err := client.endpoint(id); err == nil {
+				t.Fatal("invalid channel ID accepted")
+			}
+		})
+	}
+}
+
+func TestClientRestrictsRedirectsToOriginalOrigin(t *testing.T) {
+	t.Parallel()
+
+	var targetRequests atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetRequests.Add(1)
+		_, _ = w.Write([]byte(atomFixture))
+	}))
+	t.Cleanup(target.Close)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/private?token=synthetic-secret", http.StatusFound)
+	}))
+	t.Cleanup(source.Close)
+	client := New(source.URL, WithHTTPClient(source.Client()))
+	_, err := client.Fetch(t.Context(), domain.Channel{ID: "UC0000000000000000000001"}, "", "")
+	if err == nil {
+		t.Fatal("cross-origin redirect was accepted")
+	}
+	if strings.Contains(err.Error(), "synthetic-secret") {
+		t.Fatal("redirect error exposed the target query")
+	}
+	if got := targetRequests.Load(); got != 0 {
+		t.Fatalf("redirect target received %d requests", got)
+	}
+}
+
+func TestClientHonorsCustomRedirectPolicy(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/feed", http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+	refused := errors.New("custom redirect refusal")
+	httpClient := server.Client()
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return refused }
+	client := New(server.URL, WithHTTPClient(httpClient))
+	_, err := client.Fetch(t.Context(), domain.Channel{ID: "UC0000000000000000000001"}, "", "")
+	if !errors.Is(err, refused) {
+		t.Fatalf("redirect error = %v, want custom refusal", err)
+	}
+}
+
+func TestClientBoundsSameOriginRedirects(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Redirect(w, r, "/again", http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+	httpClient := server.Client()
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return nil }
+	client := New(server.URL, WithHTTPClient(httpClient))
+	_, err := client.Fetch(t.Context(), domain.Channel{ID: "UC0000000000000000000001"}, "", "")
+	if err == nil || requests.Load() != 10 {
+		t.Fatalf("redirect loop: requests=%d error=%v", requests.Load(), err)
+	}
+}
+
+func TestClientAllowsSameOriginRedirect(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feeds/videos.xml" {
+			http.Redirect(w, r, "/feed", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(atomFixture))
+	}))
+	t.Cleanup(server.Close)
+	client := New(server.URL, WithHTTPClient(server.Client()))
+	result, err := client.Fetch(t.Context(), domain.Channel{ID: "UC0000000000000000000001"}, "", "")
+	if err != nil || len(result.Items) != 2 {
+		t.Fatalf("same-origin redirect: %d items, %v", len(result.Items), err)
+	}
+}
+
 func serveAtomFeed(t *testing.T, writer http.ResponseWriter, request *http.Request) {
 	t.Helper()
 	if got := request.URL.Path; got != "/feeds/videos.xml" {
@@ -144,7 +259,7 @@ func serveAtomFeed(t *testing.T, writer http.ResponseWriter, request *http.Reque
 
 func requireFirstFeedItem(t *testing.T, item ports.ChannelFeedItem) {
 	t.Helper()
-	if item.ID != "video-one" || item.Title != "First & Public" ||
+	if item.ID != "abcdefghijk" || item.Title != "First & Public" ||
 		!item.PublishedAt.Equal(time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)) ||
 		item.UpdatedAt.IsZero() {
 		t.Fatalf("first item = %+v", item)

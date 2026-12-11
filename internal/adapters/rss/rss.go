@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/links"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -20,6 +21,8 @@ const maxFeedBytes = 2 << 20
 
 // ErrFeedTooLarge reports a feed body above the defensive byte bound.
 var ErrFeedTooLarge = errors.New("channel feed is too large")
+
+var errFeedRedirect = errors.New("channel feed redirect leaves its original origin")
 
 // Client fetches Atom feeds with conditional GET headers.
 type Client struct {
@@ -73,8 +76,12 @@ func (c *Client) Fetch(
 	if lastModified != "" {
 		request.Header.Set("If-Modified-Since", lastModified)
 	}
-	response, err := c.http.Do(request)
+	client := c.redirectRestrictedClient()
+	response, err := client.Do(request)
 	if err != nil {
+		if errors.Is(err, errFeedRedirect) {
+			return ports.ChannelFeedResult{}, fmt.Errorf("fetch channel feed: %w", errFeedRedirect)
+		}
 		return ports.ChannelFeedResult{}, fmt.Errorf("fetch channel feed: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
@@ -105,6 +112,25 @@ func (c *Client) Fetch(
 	}
 	result.Items, err = parseFeed(data)
 	return result, err
+}
+
+func (c *Client) redirectRestrictedClient() http.Client {
+	client := *c.http
+	previousRedirect := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.URL.User != nil || len(via) == 0 ||
+			next.URL.Scheme != via[0].URL.Scheme || next.URL.Host != via[0].URL.Host {
+			return errFeedRedirect
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 channel feed redirects")
+		}
+		if previousRedirect != nil {
+			return previousRedirect(next, via)
+		}
+		return nil
+	}
+	return client
 }
 
 func (c *Client) endpoint(channelID string) (string, error) {
@@ -164,8 +190,12 @@ func parseFeed(data []byte) ([]ports.ChannelFeedItem, error) {
 		if entry.VideoID == "" || link == "" {
 			return nil, errors.New("parse channel feed: entry lacks video ID or URL")
 		}
+		target, err := links.Parse(entry.VideoID)
+		if err != nil || target.Kind != links.KindVideo || target.VideoID != entry.VideoID {
+			return nil, errors.New("parse channel feed: invalid video ID")
+		}
 		items = append(items, ports.ChannelFeedItem{
-			ID: entry.VideoID, URL: link, Title: entry.Title,
+			ID: target.VideoID, URL: target.Canonical, Title: entry.Title,
 			PublishedAt: published, UpdatedAt: updated,
 		})
 	}
@@ -184,7 +214,8 @@ func parseAtomTime(raw string) (time.Time, error) {
 }
 
 func validChannelID(id string) bool {
-	return len(id) == 24 && strings.HasPrefix(id, "UC")
+	target, err := links.Parse("https://www.youtube.com/channel/" + id)
+	return err == nil && target.Kind == links.KindChannel && target.ChannelID == id
 }
 
 var _ ports.ChannelFeed = (*Client)(nil)

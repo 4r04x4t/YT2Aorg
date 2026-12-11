@@ -76,6 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- YouTube feed polling validates channel and video IDs, constructs canonical video URLs, and
+  refuses cross-origin redirects instead of trusting links supplied by a feed.
 - A proxy password is no longer visible in the process list: it reaches yt-dlp through a private
   temporary config file that is deleted after each call.
 - Signed media URLs (which identify the downloader) are removed from the uploaded `info.json`.
