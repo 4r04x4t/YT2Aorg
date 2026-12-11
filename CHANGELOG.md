@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prevent persistent data-cap usage from wrapping around and restoring spent budget.
 - Reject metadata size estimates that overflow rather than treating wrapped values as small or unknown.
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
 - Prevent overflow when accumulating channel daily byte estimates or checking the daily limit.
