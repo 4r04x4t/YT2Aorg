@@ -189,7 +189,6 @@ func TestFind(t *testing.T) {
 			info: meInfo,
 			docs: []map[string]any{
 				{"identifier": "other", "originalurl": "https://example.com/jNQXAC9IVRw"},
-				{"identifier": "no-url"},
 			},
 			wantQuery: true,
 		},
@@ -296,6 +295,25 @@ func TestFindRejectsStaleSearchHit(t *testing.T) {
 	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
 	if _, found, err := c.Find(t.Context(), meInfo); found || !errors.Is(err, ErrSearch) {
 		t.Fatalf("found=%v err=%v, want stale search error", found, err)
+	}
+}
+
+func TestFindRejectsSearchHitsWithoutOriginalURL(t *testing.T) {
+	for name, doc := range map[string]map[string]any{
+		"missing": {"identifier": "hit"},
+		"null":    {"identifier": "hit", "originalurl": nil},
+		"empty":   {"identifier": "hit", "originalurl": ""},
+		"spaces":  {"identifier": "hit", "originalurl": "   "},
+		"array":   {"identifier": "hit", "originalurl": []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.searchDocs = []map[string]any{doc}
+			c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+			if _, found, err := c.Find(t.Context(), meInfo); found || !errors.Is(err, ErrSearch) {
+				t.Fatalf("found=%v err=%v, want ambiguous search error", found, err)
+			}
+		})
 	}
 }
 
