@@ -140,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Service installation keeps Deno executable on systemd, fixes OpenRC supervision and Alpine user
   creation, runs Unix setup as the service account, and keeps Windows service tools administrator-owned.
 - Refresh expired in-memory site cooldowns from durable storage before allowing new requests.
+- Stop observer probes after bot checks and share a persisted site cooldown with dispatchers.
 
 <!-- Development handoff: queue audit Q1/Q3/Q5–Q12 changed archive, dispatcher, sqlstore, budget,
 config and wiring tests; Q4 is M2-only. Next pending M1 review step: repeat race-count after these

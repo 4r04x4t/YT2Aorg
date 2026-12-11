@@ -208,6 +208,7 @@ func (w *wiring) buildDefaultServer(
 		Feed:     rss.New("https://www.youtube.com"),
 		Resolver: shared,
 		Archive:  shared,
+		Cooldown: cooldown,
 		Fetch: domain.FetchOptions{
 			CookiesFile:   cfg.Cookies,
 			Proxy:         cfg.Proxy,

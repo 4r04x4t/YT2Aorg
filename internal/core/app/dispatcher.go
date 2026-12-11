@@ -530,6 +530,15 @@ func (d *Dispatcher) validate() error {
 
 func (d *Dispatcher) pauseSite(ctx context.Context, raw string, until time.Time) {
 	key := siteKey(raw)
+	d.cacheSitePause(key, until)
+	if store, ok := d.Store.(siteCooldownStore); ok {
+		if err := store.PauseSite(ctx, key, until); err != nil && d.Logger != nil {
+			d.Logger.Warn("site cooldown persistence failed", "site", key, "error_type", fmt.Sprintf("%T", err))
+		}
+	}
+}
+
+func (d *Dispatcher) cacheSitePause(key string, until time.Time) {
 	if d.Cooldown != nil {
 		d.Cooldown.pause(key, until)
 	} else {
@@ -541,11 +550,6 @@ func (d *Dispatcher) pauseSite(ctx context.Context, raw string, until time.Time)
 			d.sitePaused[key] = until
 		}
 		d.siteMu.Unlock()
-	}
-	if store, ok := d.Store.(siteCooldownStore); ok {
-		if err := store.PauseSite(ctx, key, until); err != nil && d.Logger != nil {
-			d.Logger.Warn("site cooldown persistence failed", "site", key, "error_type", fmt.Sprintf("%T", err))
-		}
 	}
 }
 
@@ -575,7 +579,7 @@ func (d *Dispatcher) durablePausedUntil(
 	if err != nil || !ok {
 		return until, ok, err
 	}
-	d.pauseSite(ctx, raw, until)
+	d.cacheSitePause(siteKey(raw), until)
 	return until, true, nil
 }
 
