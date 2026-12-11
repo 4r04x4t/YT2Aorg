@@ -88,7 +88,7 @@ create another clone, worktree or directory**. Before editing:
 - #36 (`fix/literal-channel-search`, `2bbcc33d69f0efb57b6facb75b0481f459ca3373`) was open
   with CI pending. It fixes wildcard interpretation in channel search, sharing the existing
   literal job-search escaping. It includes #34's history.
-- #37 (`fix/unverified-upload-retry`, `6fdc6e65fa77424f295ee842226ec31136edde23`) was open
+- #37 (`fix/unverified-upload-retry`, `a563b37d840d619489cfea5845ca79555863a33d`) was open
   with CI pending and includes #36's history. Previously, a persisted `Identifier` was treated as
   proof of ownership even when an attempt failed during download. The fix blocks queued video
   retries against matching existing items instead; automatic interrupted-upload recovery now

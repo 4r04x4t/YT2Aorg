@@ -1470,6 +1470,7 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 	queued := mustDispatchEnqueue(t, store, domain.Job{
 		URL:        "https://example.test/runtime-fetch",
 		Identifier: "persisted-item",
+		ItemURL:    "https://archive.org/details/persisted-item",
 		Options: domain.JobOptions{Fetch: domain.FetchOptions{
 			Proxy:       "socks5://stored:stored-secret@example.test:1080",
 			CookiesFile: "/stored/cookie-secret.txt",
