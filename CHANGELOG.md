@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Avoid deferring data-cap jobs for an extra period when usage is checked across a UTC rollover.
 - Stop new ordinary-video transfers when data-cap usage cannot be measured or recorded, account for
   cancelled downloads, and charge uploads before sending; the safeguard does not survive a restart.
 - Release a queued job without consuming an attempt when its site-cooldown lookup fails, and
