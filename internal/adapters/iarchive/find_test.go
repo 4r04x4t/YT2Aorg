@@ -302,6 +302,8 @@ func TestFindAmbiguousOriginalURL(t *testing.T) {
 		{"userinfo", meInfo, "https://user@youtube.com/watch?v=jNQXAC9IVRw"},
 		{"youtube aliases with unknown path", domain.Info{ID: "123", WebpageURL: "https://youtube.com/channel/123"}, "https://youtu.be/channel/123"},
 		{"youtube short host unrelated path", meInfo, "https://youtu.be/embed/jNQXAC9IVRw"},
+		{"different fragment", domain.Info{ID: "123", WebpageURL: "https://example.com/video#123"}, "https://example.com/video#1234"},
+		{"different subdomain", domain.Info{ID: "123", WebpageURL: "https://example.com/123"}, "https://music.example.com/123"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

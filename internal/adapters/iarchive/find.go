@@ -282,14 +282,22 @@ func matchesVideo(u string, info domain.Info) (bool, bool) {
 	if hit == nil {
 		return false, true
 	}
-	if page != nil && siteOf(u) != "youtube.com" &&
-		hit.EscapedPath() == page.EscapedPath() && hit.RawQuery == page.RawQuery {
+	if page != nil && siteOf(u) != "youtube.com" && sameGenericURL(hit, page) {
 		return true, false
 	}
 	if youtubeIdentityMatch(u, hit, page, info) {
 		return true, false
 	}
 	return false, true
+}
+
+func sameGenericURL(hit, page *url.URL) bool {
+	hitHost, pageHost := strings.ToLower(hit.Hostname()), strings.ToLower(page.Hostname())
+	sameHost := hitHost == pageHost ||
+		((hitHost == "vimeo.com" || hitHost == "www.vimeo.com") &&
+			(pageHost == "vimeo.com" || pageHost == "www.vimeo.com"))
+	return sameHost && hit.EscapedPath() == page.EscapedPath() &&
+		hit.RawQuery == page.RawQuery && hit.EscapedFragment() == page.EscapedFragment()
 }
 
 func youtubeIdentityMatch(raw string, hit, page *url.URL, info domain.Info) bool {
