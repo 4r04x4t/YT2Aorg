@@ -306,8 +306,8 @@ func (a *Archiver) transfer(
 	base string,
 	existingFiles []string,
 ) Result {
-	dir := filepath.Join(base, res.Identifier)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err := createTransferDir(base)
+	if err != nil {
 		return res.fail(fmt.Errorf("create work directory: %w", err))
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
@@ -370,6 +370,13 @@ func (a *Archiver) transfer(
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(opts, EventDone, res)
 	return *res
+}
+
+func createTransferDir(base string) (string, error) {
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, "yt2aorg-")
 }
 
 func (a *Archiver) download(ctx context.Context, url, dir string, fetch domain.FetchOptions) (ports.Download, error) {

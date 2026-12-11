@@ -92,6 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Isolate each ordinary-video transfer in its own temporary work directory, preventing concurrent
+  attempts from deleting or mixing each other's files. This does not resolve remote item ownership
+  races. Next: coordinate M3 integration and address the remaining handoff blockers.
 - Avoid overflow in the data-cap readiness warning for very large limits. Next: verify remaining
   quota limitations and the independent roadmap blockers described in the continuation handoff.
 - Recheck and atomically charge the remaining data cap before an ordinary-video upload, blocking
