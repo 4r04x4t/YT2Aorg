@@ -31,7 +31,7 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `ec89060`, including M1 PR #1, M2 PR #2, #29–#34, #36–#39 and earlier fixes.
+- `origin/main` was at `c8c58f4`, including M1 PR #1, M2 PR #2, #29–#34, #36–#42 and earlier fixes.
   Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
@@ -104,6 +104,14 @@ create another clone, worktree or directory**. Before editing:
   members-only publication even if globally configured. Direct CLI opt-in still allows unlisted
   and members-only content without verifying per-channel ownership. Availability can change
   between checks or during download; these are not complete access guarantees.
+- #40 releases a leased job without consuming an attempt if its site-cooldown lookup fails, and
+  logs both lookup and release errors. If the store cannot release the job, lease expiry remains
+  the fallback. #41 blocks new ordinary-video transfers in the shared archiver when data-cap usage
+  cannot be measured or recorded, records cancelled downloads, and charges uploads before sending.
+  The accounting failure latch is process-local and lost on restart; reconcile unrecorded traffic
+  before restarting. Live recording still bypasses this cap, and estimated usage is not a hard
+  network limit. #42 avoids deferring a job an extra day or month when a budget check crosses a UTC
+  period boundary. All three passed local checks, repeated race tests and 10/10 CI checks.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.
