@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Block ordinary videos marked private or needing authentication instead of publishing them when
+  cookies or the members-only option are present. Prevent queued jobs from publishing members-only
+  content even if the global option is enabled.
 - Require live streams to be reported public and recheck access before segment and chat publication,
   retaining pending segments when checks fail. Unlisted or unknown availability is blocked;
   changes between checks or within a segment still cannot be ruled out.

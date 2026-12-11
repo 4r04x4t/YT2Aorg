@@ -275,6 +275,8 @@ func checkPolicy(info domain.Info, opts Options) error {
 
 func checkAccessPolicy(info domain.Info, opts Options) error {
 	switch info.Availability {
+	case "private", "needs_auth":
+		return domain.ErrAccessUnverified
 	case "subscriber_only", "premium_only":
 		if !opts.IncludeMembersOnly {
 			return fmt.Errorf("%w (%s)", domain.ErrMembersOnly, info.Availability)

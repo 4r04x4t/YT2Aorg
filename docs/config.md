@@ -39,7 +39,7 @@ rate_limit:
 proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h
 cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session
 streams: mux                     # mux (join best video+audio losslessly) or separate
-include_members_only: false      # archive members-only videos instead of skipping them
+include_members_only: false      # direct CLI only; queued jobs never publish members-only content
 ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
 log:
   level: info                    # debug, info, warn or error

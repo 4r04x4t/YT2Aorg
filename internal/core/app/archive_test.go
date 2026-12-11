@@ -329,6 +329,28 @@ func TestArchiveClassifiesFailures(t *testing.T) {
 	}
 }
 
+func TestArchiveBlocksUnverifiedPrivateAccess(t *testing.T) {
+	for _, availability := range []string{"private", "needs_auth"} {
+		t.Run(availability, func(t *testing.T) {
+			e := newEnv()
+			setInfo(e, func(info *domain.Info) { info.Availability = availability })
+			report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{
+				IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookiesFile: "session.txt"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := report.Results[0]
+			if result.Status != StatusBlocked || !errors.Is(result.Err, domain.ErrAccessUnverified) {
+				t.Fatalf("result = %+v", result)
+			}
+			if len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+				t.Fatal("unverified content reached download or public upload")
+			}
+		})
+	}
+}
+
 func setInfo(e *env, f func(*domain.Info)) {
 	info := e.resolver.infos[videoURL]
 	f(&info)
