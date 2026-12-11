@@ -45,6 +45,50 @@ type SiteCooldown struct {
 	until map[string]time.Time
 }
 
+// SitePacer coordinates pauses between jobs for the same site in one process.
+type SitePacer struct {
+	mu    sync.Mutex
+	sites map[string]*sitePace
+}
+
+type sitePace struct {
+	gate    chan struct{}
+	started bool
+}
+
+func (p *SitePacer) wait(ctx context.Context, site string, pause func(context.Context) error) error {
+	p.mu.Lock()
+	if p.sites == nil {
+		p.sites = make(map[string]*sitePace)
+	}
+	state := p.sites[site]
+	if state == nil {
+		state = &sitePace{gate: make(chan struct{}, 1)}
+		state.gate <- struct{}{}
+		p.sites[site] = state
+	}
+	p.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-state.gate:
+	}
+	defer func() { state.gate <- struct{}{} }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if state.started {
+		if err := pause(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	state.started = true
+	return nil
+}
+
 type siteCooldownStore interface {
 	PauseSite(context.Context, string, time.Time) error
 	PausedUntil(context.Context, string) (time.Time, bool, error)
@@ -65,6 +109,8 @@ type Dispatcher struct {
 	RuntimeFetch domain.FetchOptions
 	// Cooldown shares a site-wide bot-check pause across a worker pool.
 	Cooldown *SiteCooldown
+	// Pacer shares inter-job pauses across a worker pool.
+	Pacer *SitePacer
 	// Owner uniquely identifies this dispatcher process. It must remain
 	// stable for a run and differ after a restart.
 	Owner string
@@ -164,27 +210,9 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bool) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	heartbeatDone := d.startHeartbeat(runCtx, cancel, job)
-	if shouldPause && d.Pause != nil {
-		pauseErr := d.Pause(runCtx)
-		if pauseErr != nil || runCtx.Err() != nil {
-			pauseErr = errors.Join(pauseErr, runCtx.Err())
-			cancel()
-			heartbeatErr := <-heartbeatDone
-			if errors.Is(heartbeatErr, domain.ErrJobLeaseLost) {
-				return nil
-			}
-			if heartbeatErr != nil {
-				return fmt.Errorf("renew job lease: %w", heartbeatErr)
-			}
-			if ctx.Err() != nil {
-				return d.releaseCancelled(ctx, job)
-			}
-			deferErr := d.deferJob(ctx, job, d.now().Add(d.pollInterval()))
-			if errors.Is(deferErr, domain.ErrJobLeaseLost) {
-				deferErr = nil
-			}
-			return errors.Join(fmt.Errorf("pause before job: %w", pauseErr), deferErr)
-		}
+	until, waitErr := d.waitBeforeJob(runCtx, job.URL, shouldPause)
+	if waitErr != nil || !until.IsZero() {
+		return d.abortBeforeJob(ctx, job, cancel, heartbeatDone, until, waitErr)
 	}
 	d.siteMu.Lock()
 	d.lastSite = siteKey(job.URL)
@@ -224,6 +252,64 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bo
 	err := errors.Join(factoryErr, runErr, progressErr)
 	eventMu.Unlock()
 	return d.finishProcess(ctx, job, report, heartbeatErr, err, factoryErr, runErr, progressErr)
+}
+
+func (d *Dispatcher) waitBeforeJob(ctx context.Context, rawURL string, shouldPause bool) (time.Time, error) {
+	if d.Pause == nil || (!shouldPause && d.Pacer == nil) {
+		return time.Time{}, nil
+	}
+	var err error
+	if d.Pacer == nil {
+		err = d.Pause(ctx)
+	} else {
+		err = d.Pacer.wait(ctx, siteKey(rawURL), d.Pause)
+	}
+	if err != nil || ctx.Err() != nil {
+		return time.Time{}, fmt.Errorf("pause before job: %w", errors.Join(err, ctx.Err()))
+	}
+	if d.Pacer == nil {
+		return time.Time{}, nil
+	}
+	until, paused, err := d.durablePausedUntil(ctx, rawURL)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read site cooldown after pause: %w", err)
+	}
+	if paused && until.After(d.now()) {
+		return until, nil
+	}
+	return time.Time{}, nil
+}
+
+func (d *Dispatcher) abortBeforeJob(
+	ctx context.Context,
+	job domain.Job,
+	cancel context.CancelFunc,
+	heartbeatDone <-chan error,
+	until time.Time,
+	cause error,
+) error {
+	cancel()
+	heartbeatErr := <-heartbeatDone
+	if errors.Is(heartbeatErr, domain.ErrJobLeaseLost) {
+		return nil
+	}
+	if heartbeatErr != nil {
+		return fmt.Errorf("renew job lease: %w", heartbeatErr)
+	}
+	if ctx.Err() != nil {
+		return d.releaseCancelled(ctx, job)
+	}
+	if until.IsZero() {
+		until = d.now().Add(d.pollInterval())
+	} else {
+		job.ErrorKind = "bot_check"
+		job.ErrorMessage = "site requests are paused"
+	}
+	err := d.deferJob(ctx, job, until)
+	if errors.Is(err, domain.ErrJobLeaseLost) {
+		err = nil
+	}
+	return errors.Join(cause, err)
 }
 
 func (d *Dispatcher) finishProcess(
@@ -357,6 +443,11 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 
 	switch {
+	case result.Status == StatusPlanned:
+		job.State = domain.JobBlocked
+		job.ErrorKind = "dry_run_plan"
+		job.ErrorMessage = "dry run completed; queued plans are not saved"
+		return d.complete(ctx, &job)
 	case result.Status == StatusDone:
 		job.State = domain.JobDone
 		return d.complete(ctx, &job)
@@ -772,6 +863,8 @@ func jobErrorKind(err error) string {
 		return "bot_check"
 	case errors.Is(err, domain.ErrAgeRestricted):
 		return "age_restricted"
+	case errors.Is(err, domain.ErrAccessUnverified):
+		return "access_unverified"
 	case errors.Is(err, domain.ErrMembersOnly):
 		return "members_only"
 	case errors.Is(err, domain.ErrUnavailable):

@@ -28,7 +28,6 @@ type LiveArchiver struct {
 	Segments        ports.LiveSegmentStore
 	Items           ItemFactory
 	WorkDir         string
-	Fetch           domain.FetchOptions
 	Chat            domain.ChatMode
 	ChatProcessor   *livechat.Processor
 	OnWarning       func(error)
@@ -54,9 +53,14 @@ func (a *LiveArchiver) ArchiveMany(
 func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Report, error) {
 	result := Result{URL: url}
 	a.emit(EventChecking, result)
-	info, err := a.Resolver.Probe(ctx, url, a.Fetch)
+	info, err := a.Resolver.Probe(ctx, url, options.Fetch)
 	if err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
+	}
+	if err := checkLiveAccess(info, options); err != nil {
+		blocked := result.fail(err)
+		blocked.Status = StatusBlocked
+		return Report{Results: []Result{blocked}}, nil
 	}
 	result.Identifier = a.Items.Identifier(info)
 	result.Title = info.Title
@@ -68,8 +72,13 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if err != nil {
 		return Report{Results: []Result{result.fail(fmt.Errorf("check live item: %w", err))}}, nil
 	}
-	if len(segments) == 0 && found && (existing.HasMedia || !options.FillIncomplete) {
+	if skipExistingLiveItem(segments, existing, found, options.FillIncomplete) {
 		return Report{Results: []Result{result.skip(existing)}}, nil
+	}
+	if options.DryRun {
+		result.Status = StatusPlanned
+		result.Metadata = a.Items.Metadata(info, options.Collection, options.Meta)
+		return Report{Results: []Result{result}}, nil
 	}
 
 	dir := filepath.Join(a.WorkDir, a.Job.ID)
@@ -87,7 +96,7 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	a.emit(EventDownloading, result)
 	recorded, err := a.Recorder.Record(ctx, ports.LiveRecordRequest{
 		JobID: a.Job.ID, ID: info.ID, URL: url, Info: info, Dir: dir,
-		Fetch: a.Fetch, SegmentDuration: a.segmentDuration(),
+		Fetch: options.Fetch, SegmentDuration: a.segmentDuration(),
 		ResumeSequence: resume, Chat: a.Chat,
 	}, func(callbackCtx context.Context, segment domain.LiveSegment) error {
 		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found)
@@ -110,6 +119,19 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	setLiveCoverage(result.Metadata, recorded.CoverageKnown, recorded.LiveFromStart, recorded.FirstCapturedAt)
 	a.emitLiveDone(result, recorded)
 	return Report{Results: []Result{result}}, nil
+}
+
+func skipExistingLiveItem(segments []domain.LiveSegment, existing domain.ExistingItem, found, fill bool) bool {
+	return len(segments) == 0 && found && (existing.HasMedia || !fill)
+}
+
+func checkLiveAccess(info domain.Info, options Options) error {
+	if info.Availability == "needs_auth" {
+		return fmt.Errorf("%w (%s)", domain.ErrAccessUnverified, info.Availability)
+	}
+	// Live publication does not yet support per-channel authorization.
+	options.IncludeMembersOnly = false
+	return checkAccessPolicy(info, options)
 }
 
 func (a *LiveArchiver) recoverLiveSegments(

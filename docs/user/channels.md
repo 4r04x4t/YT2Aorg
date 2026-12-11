@@ -76,10 +76,18 @@ video-only live streams, and does not repair previously saved segments or guaran
 audio throughout a recording. Separate formats, resume and resource-limit safeguards still need
 end-to-end verification. Do not rely on live archives until these issues are fixed.
 
+Before recording, streams marked subscriber-only or premium-only are blocked even when
+`--include-members-only` is set; streams marked `needs_auth` are blocked because their access
+conditions are unclear. Age-restricted streams require a cookie file. This check is only at the
+initial probe: it does not yet revalidate a scheduled stream at its start or track access changes
+during recording, so it is not a complete safeguard against publishing restricted content.
+
 Running streams are queued as live jobs. The intended behavior is to request the platform's
 available beginning, stream-copy 45-minute segments, append each verified segment to one item and
 delete it before exposing the next checkpoint. Resume behavior is not yet verified.
 When waiting for a scheduled stream, yt-dlp checks its availability every 60 seconds.
+Live dry runs only prepare metadata; they do not record, upload or recover segments. The queue
+cannot yet store a dry-run plan, so a queued dry run finishes as blocked with that explanation.
 On retry, saved but unuploaded segment files are verified and uploaded before recording resumes.
 If other numbered segment files remain, recording stops without overwriting them; retain them for
 manual inspection. This does not yet prevent repeated footage or prove gap-free resume.
