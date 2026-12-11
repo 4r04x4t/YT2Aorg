@@ -135,6 +135,10 @@ func (b *Bot) preview(
 	if err != nil {
 		return nil, err
 	}
+	size, err := first.EstimatedSize()
+	if err != nil {
+		return nil, err
+	}
 	token, err := telegramToken()
 	if err != nil {
 		return nil, err
@@ -149,7 +153,7 @@ func (b *Bot) preview(
 		Title:      first.Title,
 		Site:       telegramSite(first.WebpageURL, first.Extractor),
 		Duration:   time.Duration(first.Duration * float64(time.Second)),
-		Size:       first.EstimatedSize(),
+		Size:       size,
 		VideoCount: len(entries),
 		Language:   lang,
 		CreatedAt:  b.now(),

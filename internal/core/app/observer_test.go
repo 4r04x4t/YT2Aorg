@@ -259,7 +259,8 @@ func TestObserverDailyByteAccountingDoesNotOverflow(t *testing.T) {
 		wantQueued         int
 		wantErr            bool
 	}{
-		{"limited overflow", 1, math.MaxInt64, 1 << 62, 1, 0, false},
+		{"limited overflow", math.MaxInt64 - 1, math.MaxInt64, 2, math.MaxInt64 - 1, 0, false},
+		{"unrepresentable estimate", 0, math.MaxInt64, 1 << 62, 0, 0, true},
 		{"unlimited overflow", math.MaxInt64 - 1, 0, 2, math.MaxInt64, 1, false},
 		{"exact limit", 60, 100, 20, 100, 1, false},
 		{"negative stored count", -1, 100, 1, -1, 0, true},
@@ -572,12 +573,12 @@ func TestObserverScheduleHelpers(t *testing.T) {
 		t.Fatalf("cron = %s", cron)
 	}
 	unknown := domain.Info{RequestedFormats: []domain.Format{{Tbr: 0}}}
-	if got := estimatedObserverBytes(unknown); got != 0 {
-		t.Fatalf("unknown size = %d", got)
+	if got, err := estimatedObserverBytes(unknown); err != nil || got != 0 {
+		t.Fatalf("unknown size = %d, err=%v", got, err)
 	}
 	huge := domain.Info{Filesize: 1 << 62}
-	if got := estimatedObserverBytes(huge); got != 1<<63-1 {
-		t.Fatalf("huge size = %d", got)
+	if _, err := estimatedObserverBytes(huge); !errors.Is(err, domain.ErrInvalidInfo) {
+		t.Fatalf("huge size error = %v", err)
 	}
 	limited := &domain.Channel{
 		Options:         domain.ChannelOptions{DailyVideos: 1, DailyBytes: 100},

@@ -298,7 +298,10 @@ func (o *Observer) processChangedItem(
 		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
 	}
-	size := estimatedObserverBytes(info)
+	size, err := estimatedObserverBytes(info)
+	if err != nil {
+		return observerItemResult{}, err
+	}
 	if channel.DailyByteCount < 0 {
 		return observerItemResult{}, errors.New("channel daily byte count is negative")
 	}
@@ -418,15 +421,18 @@ func observerQuotaAvailable(channel *domain.Channel, bytes int64) bool {
 			bytes <= channel.Options.DailyBytes-channel.DailyByteCount
 }
 
-func estimatedObserverBytes(info domain.Info) int64 {
-	size := info.EstimatedSize()
+func estimatedObserverBytes(info domain.Info) (int64, error) {
+	size, err := info.EstimatedSize()
+	if err != nil {
+		return 0, err
+	}
 	if size <= 0 {
-		return 0
+		return 0, nil
 	}
 	if size > (1<<63-1)/2 {
-		return 1<<63 - 1
+		return 0, fmt.Errorf("%w: estimated transfer exceeds supported range", domain.ErrInvalidInfo)
 	}
-	return size * 2
+	return size * 2, nil
 }
 
 func maxTime(values ...time.Time) time.Time {
