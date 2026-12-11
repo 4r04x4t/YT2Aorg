@@ -31,7 +31,7 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `ce4d1a4`, including M1 PR #1, M2 PR #2, #29–#33 and earlier fixes.
+- `origin/main` was at `be50907`, including M1 PR #1, M2 PR #2, #29–#34, #36 and earlier fixes.
   Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
@@ -79,15 +79,12 @@ create another clone, worktree or directory**. Before editing:
   the probe and recorder. Access changes while waiting or recording remain unverified; this is
   **not** complete publication safety. #33 prevents dry-run recordings, uploads and recovery of
   pending segments, and blocks queued plans rather than retrying them. Both were merged.
-- #34 (`fix/live-require-av`, `eafabb1b29e8443b6b645b298fb9291e7e1110ad`) was open with CI
-  pending. Its ffmpeg input mapping refuses a missing video or audio stream, avoiding a known
+- #34's ffmpeg input mapping refuses a missing video or audio stream, avoiding a known
   silent single-stream publication. This also blocks genuine audio-only and video-only broadcasts,
   does not repair previously saved segments and does not guarantee complete audio over time. Real
   ffmpeg tests exercised combined and single-stream synthetic input; this is a safeguard, not a
-  replacement for the required separate-stream pipeline. It includes #33's history.
-- #36 (`fix/literal-channel-search`, `2bbcc33d69f0efb57b6facb75b0481f459ca3373`) was open
-  with CI pending. It fixes wildcard interpretation in channel search, sharing the existing
-  literal job-search escaping. It includes #34's history.
+  replacement for the required separate-stream pipeline. #36 fixes wildcard interpretation in
+  channel search, sharing the existing literal job-search escaping. Both were merged.
 - #37 (`fix/unverified-upload-retry`, `a563b37d840d619489cfea5845ca79555863a33d`) was open
   with CI pending and includes #36's history. Previously, a persisted `Identifier` was treated as
   proof of ownership even when an attempt failed during download. The fix blocks queued video
@@ -97,6 +94,11 @@ create another clone, worktree or directory**. Before editing:
   Design and test durable, authoritative ownership and fencing before restoring automatic
   recovery. M3 already uses schema migration versions 5–12 in its active branch, so coordinate
   migration numbering and upgrades with that branch's owner rather than creating a conflict.
+- #38 (`fix/recheck-live-publication`, `a668f412264cf0d1235d38c0c8d9dc6c19152e09`) was open
+  with CI pending and includes #37's history. It rechecks access before publishing a new or pending
+  live segment and before chat publication, retaining pending files when rechecks fail. It cannot
+  detect access changes between probes or within a segment, and can conservatively block content
+  that was public when captured. It is not complete publication safety.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.

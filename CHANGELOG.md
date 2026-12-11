@@ -90,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Refresh the continuation handoff with the latest live-safety fixes, open PRs and known limitations.
+- Recheck live access before segment and chat publication, retaining pending segments when the
+  check fails. Changes between checks or within a segment still cannot be ruled out.
 - Block queued video retries from modifying matching existing items based solely on a stored
   identifier; automatic interrupted-upload recovery requires ownership verification.
 - Treat percent signs and underscores literally in channel searches, consistent with job searches.

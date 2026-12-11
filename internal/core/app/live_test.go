@@ -165,6 +165,145 @@ func (r *liveFetchResolver) Probe(ctx context.Context, url string, fetch domain.
 	return r.fakeResolver.Probe(ctx, url, fetch)
 }
 
+type changingLiveResolver struct {
+	*fakeResolver
+	calls    int
+	changeAt int
+	failWith error
+	newID    string
+}
+
+func (r *changingLiveResolver) Probe(ctx context.Context, url string, fetch domain.FetchOptions) (domain.Info, error) {
+	info, err := r.fakeResolver.Probe(ctx, url, fetch)
+	r.calls++
+	if r.calls >= r.changeAt {
+		if r.failWith != nil {
+			return domain.Info{}, r.failWith
+		}
+		if r.newID != "" {
+			info.ID = r.newID
+			return info, err
+		}
+		info.Availability = "subscriber_only"
+	}
+	return info, err
+}
+
+func TestLiveArchiverBlocksPublicationWhenAccessChanges(t *testing.T) {
+	for _, ancillary := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ancillary=%t", ancillary), func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job, err := store.Enqueue(t.Context(), domain.Job{
+				ID: "live-changing", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolver := &changingLiveResolver{
+				fakeResolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+				changeAt:     3,
+			}
+			batch := []int{1, 2}
+			if ancillary {
+				batch = []int{1}
+			}
+			recorder := &fakeLiveRecorder{batches: [][]int{batch}, chatFile: ancillary}
+			archive := &liveArchive{files: make(map[string]bool)}
+			runner := LiveArchiver{
+				Job: job, Recorder: recorder, Resolver: resolver, Archive: archive,
+				Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(), Chat: domain.ChatMessages,
+				ChatProcessor: &livechat.Processor{},
+			}
+			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLiveResult(t, report, StatusBlocked)
+			if !errors.Is(report.Results[0].Err, domain.ErrMembersOnly) {
+				t.Fatalf("result = %+v", report.Results[0])
+			}
+			if len(archive.uploads) != 1 || len(archive.appends) != 0 {
+				t.Fatalf("restricted content published: uploads=%d appends=%d", len(archive.uploads), len(archive.appends))
+			}
+			if !ancillary {
+				segments, err := store.ListLiveSegments(t.Context(), job.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(segments) != 2 || !segments[1].UploadedAt.IsZero() {
+					t.Fatalf("restricted segment checkpoint = %+v", segments)
+				}
+				if _, err := os.Stat(segments[1].Path); err != nil {
+					t.Fatalf("restricted segment not retained: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestLiveArchiverRechecksAccessBeforeRecoveringSegment(t *testing.T) {
+	probeErr := errors.New("probe unavailable")
+	for _, tc := range []struct {
+		name       string
+		failure    error
+		newID      string
+		wantStatus Status
+		wantErr    error
+	}{
+		{name: "restricted", wantStatus: StatusBlocked, wantErr: domain.ErrMembersOnly},
+		{name: "probe error", failure: probeErr, wantStatus: StatusFailed, wantErr: probeErr},
+		{name: "identity changed", newID: "different", wantStatus: StatusBlocked, wantErr: domain.ErrAccessUnverified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job, err := store.Enqueue(t.Context(), domain.Job{
+				ID: "live-recovery-policy", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := t.TempDir()
+			dir := filepath.Join(work, job.ID)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "live1-000001.mkv")
+			if err := os.WriteFile(path, []byte("pending"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveLiveSegment(t.Context(), domain.LiveSegment{
+				JobID: job.ID, Sequence: 1, Name: filepath.Base(path), Path: path,
+				StartedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+				EndedAt:   time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			resolver := &changingLiveResolver{
+				fakeResolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+				changeAt:     2, failWith: tc.failure, newID: tc.newID,
+			}
+			recorder := &fakeLiveRecorder{batches: [][]int{{}}}
+			archive := &liveArchive{files: make(map[string]bool)}
+			runner := LiveArchiver{
+				Job: job, Recorder: recorder, Resolver: resolver, Archive: archive,
+				Segments: store, Items: fakeItems{}, WorkDir: work,
+			}
+			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLiveResult(t, report, tc.wantStatus)
+			if !errors.Is(report.Results[0].Err, tc.wantErr) ||
+				len(recorder.requests) != 0 || len(archive.uploads) != 0 || len(archive.appends) != 0 {
+				t.Fatalf("unsafe recovery: %+v", report.Results[0])
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("pending segment not retained: %v", err)
+			}
+		})
+	}
+}
+
 func TestLiveArchiverChecksAccessAndUsesRuntimeFetch(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
