@@ -31,16 +31,16 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `23421c3`, including merged M1 PR #1, M2 PR #2, dispatcher fix PR #4 and
-  RSS safety fix PR #5. Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0`
-  tag was absent, so do not report M2's release acceptance as complete.
+- `origin/main` was at `24540c7`, including M1 PR #1, M2 PR #2 and fixes #4, #5, #8–#11 and
+  #13. Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
+  so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
   checkout was switched to focused branches based on `origin/main`, leaving the parked branch
   intact. Do not assume that any branch or worktree is still in the same state.
 - `feat/m3-access` at `379b8e3` remains unmerged in draft PR #3. Its CI passed on that head before
-  PRs #4 and #5 were merged to main. A merge preview against `23421c3` reported a `CHANGELOG.md`
-  conflict; reconcile it without rewriting or discarding branch work, then rerun the checks. M3
-  acceptance and owner-run real-service checks remain open.
+  main advanced. An earlier merge preview reported a `CHANGELOG.md` conflict; refresh the merge
+  preview and reconcile all conflicts without rewriting or discarding branch work, then rerun the
+  checks. M3 acceptance and owner-run real-service checks remain open.
 - A read-only merge preview from the parked M9 branch to `feat/m3-access` showed conflicts in 19
   files across the app, domain, ports, translations and wiring. Do not attempt a blind merge or
   claim the M3 work is integrated. Determine the actual intended destination and reconcile changes
@@ -54,8 +54,19 @@ create another clone, worktree or directory**. Before editing:
   `make check`, relevant 20-repeat race tests and cross-builds; the RSS parser also passed a
   30-second fuzz run. Notifications remain best-effort, and feed hardening does not cover backfill
   or probe results.
-- A remaining finding to investigate is that live-recorder output paths use `request.ID` supplied
-  by metadata; verify and fix traversal and output-template injection before trusting filenames.
+- PR #8 validates live video IDs before file or process use; #10 escapes percent signs in the work
+  directory for output templates; #11 supplies the required yt-dlp live wait interval. The wait
+  fix only makes option parsing succeed; it does not establish a working live pipeline.
+- An offline probe with generated video-only MP4 and audio-only M4A files and real yt-dlp 2026.10.26
+  showed that `-f bv*+ba/b -o -` can stream incompatible formats **sequentially**, with ffprobe
+  seeing video but no audio. The ffmpeg external downloader muxed the synthetic direct-file case,
+  but yt-dlp's YouTube `--live-from-start` DASH generator cannot use an external downloader.
+  Design and test a cross-platform, bounded pipeline that preserves both best-quality streams and
+  from-start behavior; do not silently substitute combined-format `-f b` or claim live works.
+- PR #13 prevents observer daily byte-counter overflow. Unknown-size items still count as zero,
+  and source metadata size estimates can overflow. Other safety fixes were open in #12, #14 and
+  #15, and an offline real yt-dlp argument-parser test was open in #16; check their latest state
+  and merge compatibility before repeating or integrating any work.
 - No real Archive.org upload, authenticated age-restricted archive, or paid/cloud deployment was
   performed. The owner must use their own accounts and credentials for the specified real-world
   checks; never request or handle credentials in chat.

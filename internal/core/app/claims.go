@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -59,7 +60,7 @@ func (e *dataCapRetryError) Error() string { return e.message }
 func (e *dataCapRetryError) Unwrap() error { return domain.ErrDataCap }
 
 // needFor computes the room info needs in the given stream mode.
-func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) need {
+func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) (need, error) {
 	size, known := info.EstimatedSize(), true
 	var maxFile int64
 	if size <= 0 {
@@ -73,6 +74,9 @@ func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) need {
 		}
 		maxFile = size
 	}
+	if size > math.MaxInt64/2 {
+		return need{}, fmt.Errorf("estimated transfer for %d bytes exceeds supported range", size)
+	}
 	work := uint64(size) // #nosec G115 -- size is positive
 	if mode == domain.StreamsMux && info.Streams() > 1 {
 		work *= 2
@@ -81,13 +85,16 @@ func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) need {
 		work = uint64(size) // #nosec G115 -- the cap bounds the merged output
 		maxFile = size / 2
 	}
-	return need{disk: work, data: 2 * size, known: known, maxFilesize: maxFile}
+	return need{disk: work, data: 2 * size, known: known, maxFilesize: maxFile}, nil
 }
 
 // claim reserves room for info's download, waiting while other downloads
 // hold it. Release it with a.release.
 func (a *Archiver) claim(ctx context.Context, info domain.Info, mode domain.StreamMode) (claim, error) {
-	n := a.needFor(info, mode)
+	n, err := a.needFor(info, mode)
+	if err != nil {
+		return claim{}, err
+	}
 	for {
 		cl, wait, err := a.tryClaim(ctx, n)
 		if !errors.Is(err, errWait) {
@@ -115,6 +122,9 @@ func (a *Archiver) tryClaim(ctx context.Context, n need) (claim, <-chan struct{}
 	if err == nil {
 		err = a.checkBudget(ctx, n.data, c.data)
 	}
+	if err == nil && (n.disk > math.MaxUint64-c.total || n.data > math.MaxInt64-c.data) {
+		return claim{}, c.changed, errWait
+	}
 	var dir string
 	if err == nil {
 		dir, err = a.chooseDir(n, c.disk)
@@ -124,6 +134,9 @@ func (a *Archiver) tryClaim(ctx context.Context, n need) (claim, <-chan struct{}
 	}
 	if err != nil {
 		return claim{}, nil, err
+	}
+	if n.disk > math.MaxUint64-c.disk[dir] {
+		return claim{}, c.changed, errWait
 	}
 	c.disk[dir] += n.disk
 	c.total += n.disk
@@ -145,7 +158,7 @@ func (a *Archiver) release(cl claim) {
 
 // checkStorageCap enforces MaxWorkBytes over all videos in progress.
 func (a *Archiver) checkStorageCap(size, inUse uint64) error {
-	if a.MaxWorkBytes == 0 || inUse+size <= a.MaxWorkBytes {
+	if a.MaxWorkBytes == 0 || size <= a.MaxWorkBytes && inUse <= a.MaxWorkBytes-size {
 		return nil
 	}
 	if size <= a.MaxWorkBytes && inUse > 0 {
@@ -159,9 +172,12 @@ func (a *Archiver) checkStorageCap(size, inUse uint64) error {
 // otherwise ErrNeedsSpace. Free space already shrinks while other downloads
 // write, so any claim in progress means "wait", never "fail".
 func (a *Archiver) chooseDir(n need, claimed map[string]uint64) (string, error) {
+	if a.ReserveBytes > math.MaxUint64-n.disk {
+		return "", fmt.Errorf("%w: working space and reserve exceed supported range", domain.ErrNeedsSpace)
+	}
 	want := a.ReserveBytes + n.disk
 	if a.RAMDir != "" && n.known {
-		if free, err := a.Disk.Free(a.RAMDir); err == nil && free >= want+claimed[a.RAMDir] {
+		if free, err := a.Disk.Free(a.RAMDir); err == nil && fitsDiskClaim(free, want, claimed[a.RAMDir]) {
 			return a.RAMDir, nil
 		}
 	}
@@ -170,12 +186,16 @@ func (a *Archiver) chooseDir(n need, claimed map[string]uint64) (string, error) 
 		return "", fmt.Errorf("check free space: %w", err)
 	}
 	switch {
-	case free >= want+claimed[a.WorkDir]:
+	case fitsDiskClaim(free, want, claimed[a.WorkDir]):
 		return a.WorkDir, nil
 	case claimed[a.WorkDir] > 0:
 		return "", errWait
 	}
 	return "", fmt.Errorf("%w: need %d bytes, %d free", domain.ErrNeedsSpace, want, free)
+}
+
+func fitsDiskClaim(free, want, claimed uint64) bool {
+	return free >= want && free-want >= claimed
 }
 
 // checkBudget fails when the data cap cannot cover need bytes; it returns
