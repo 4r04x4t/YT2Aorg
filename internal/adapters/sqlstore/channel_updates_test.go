@@ -40,6 +40,49 @@ func TestChannelWritesRejectStalePolicyAndReplacement(t *testing.T) {
 	assertReplacementRejectsOldSnapshot(t, store, channel, current)
 }
 
+func TestPauseAndDeleteRequireCurrentChannelSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	store := openTestStore(t, func() time.Time { return now })
+	channel := testChannel(now)
+	if err := store.CreateChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := store.GetChannel(t.Context(), channel.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChannelPausedIfCurrent(t.Context(), stale, true); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.GetChannel(t.Context(), channel.ID)
+	if err != nil || !current.Paused || current.PolicyRevision == stale.PolicyRevision {
+		t.Fatalf("pause did not update the current policy revision: %+v, %v", current, err)
+	}
+	for _, err := range []error{
+		store.SetChannelPausedIfCurrent(t.Context(), stale, false),
+		store.DeleteChannelIfCurrent(t.Context(), stale),
+	} {
+		if !errors.Is(err, domain.ErrChannelChanged) {
+			t.Fatalf("stale channel action = %v, want channel changed", err)
+		}
+	}
+	if err := store.DeleteChannelIfCurrent(t.Context(), current); err != nil {
+		t.Fatalf("delete current channel: %v", err)
+	}
+	if err := store.SetChannelPausedIfCurrent(t.Context(), current, false); !errors.Is(err, domain.ErrChannelNotFound) {
+		t.Fatalf("pause deleted channel = %v, want not found", err)
+	}
+	if err := store.DeleteChannelIfCurrent(t.Context(), current); !errors.Is(err, domain.ErrChannelNotFound) {
+		t.Fatalf("delete deleted channel = %v, want not found", err)
+	}
+	if err := store.CreateChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteChannelIfCurrent(t.Context(), current); !errors.Is(err, domain.ErrChannelChanged) {
+		t.Fatalf("delete replacement channel = %v, want channel changed", err)
+	}
+}
+
 func assertReplacementRejectsOldSnapshot(t *testing.T, store *Store, channel, current domain.Channel) {
 	t.Helper()
 	if err := store.DeleteChannel(t.Context(), channel.ID); err != nil {
