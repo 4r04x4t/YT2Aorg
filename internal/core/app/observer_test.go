@@ -14,10 +14,11 @@ import (
 )
 
 type fakeChannelFeed struct {
-	feeds map[string]ports.ChannelFeedResult
-	etag  string
-	mod   string
-	calls int
+	feeds       map[string]ports.ChannelFeedResult
+	etag        string
+	mod         string
+	calls       int
+	conditional bool
 }
 
 func (f *fakeChannelFeed) Fetch(
@@ -28,7 +29,70 @@ func (f *fakeChannelFeed) Fetch(
 	f.calls++
 	f.etag = etag
 	f.mod = modified
-	return f.feeds[channel.ID], nil
+	result := f.feeds[channel.ID]
+	if f.conditional && etag != "" && etag == result.ETag {
+		return ports.ChannelFeedResult{ETag: result.ETag, LastModified: result.LastModified, NotModified: true}, nil
+	}
+	return result, nil
+}
+
+func TestObserverRetriesFeedItemsBeforeSavingValidators(t *testing.T) {
+	for _, mode := range []string{"probe failure", "daily quota"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			channel := observerChannel(now)
+			channel.FeedETag, channel.FeedLastModified = `"old"`, "old-date"
+			if mode == "daily quota" {
+				channel.Options.DailyVideos = 1
+			}
+			if err := store.UpsertChannel(t.Context(), channel); err != nil {
+				t.Fatal(err)
+			}
+			const first = "https://www.youtube.com/watch?v=video000001"
+			const second = "https://www.youtube.com/watch?v=video000002"
+			feed := &fakeChannelFeed{conditional: true, feeds: map[string]ports.ChannelFeedResult{
+				channel.ID: {
+					ETag: `"new"`, LastModified: "new-date",
+					Items: []ports.ChannelFeedItem{{ID: "video000001", URL: first}, {ID: "video000002", URL: second}},
+				},
+			}}
+			resolver := observerResolver(map[string]domain.Info{
+				first:  {ID: "video000001", Extractor: "youtube", WebpageURL: first, Availability: "public"},
+				second: {ID: "video000002", Extractor: "youtube", WebpageURL: second, Availability: "public"},
+			})
+			if mode == "probe failure" {
+				resolver.probeErr = map[string]error{second: errors.New("temporary probe failure")}
+			}
+			observer := Observer{
+				Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+				Now:     func() time.Time { return now },
+			}
+			report, err := observer.Scan(t.Context())
+			if (err != nil) != (mode == "probe failure") || report.Queued != 1 {
+				t.Fatalf("first scan = %+v, %v", report, err)
+			}
+			stored := mustObserverChannel(t, store, channel.ID)
+			if stored.FeedETag != `"old"` || stored.FeedLastModified != "old-date" {
+				t.Fatalf("unfinished feed committed validators: %+v", stored)
+			}
+			now = now.Add(24 * time.Hour)
+			stored.NextCheck = now
+			if err := store.UpsertChannel(t.Context(), stored); err != nil {
+				t.Fatal(err)
+			}
+			resolver.probeErr = nil
+			report = mustObserverScan(t, &observer)
+			if report.Queued != 1 || len(mustObserverJobs(t, store)) != 2 {
+				t.Fatalf("retry scan = %+v", report)
+			}
+			stored = mustObserverChannel(t, store, channel.ID)
+			if stored.FeedETag != `"new"` || stored.FeedLastModified != "new-date" {
+				t.Fatalf("completed feed did not commit validators: %+v", stored)
+			}
+		})
+	}
 }
 
 func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {

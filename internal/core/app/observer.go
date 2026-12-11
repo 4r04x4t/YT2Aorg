@@ -113,10 +113,6 @@ func (o *Observer) scanChannel(
 ) (ObserverReport, error) {
 	resetDaily(&channel, now)
 	items, feedETag, feedModified, err := o.channelItems(ctx, channel)
-	if err == nil {
-		channel.FeedETag = feedETag
-		channel.FeedLastModified = feedModified
-	}
 	next, scheduleErr := nextChannelCheck(channel, now)
 	channel.LastChecked = now
 	channel.NextCheck = next
@@ -127,6 +123,7 @@ func (o *Observer) scanChannel(
 	}
 
 	var report ObserverReport
+	var retry bool
 	seen := make(map[string]bool, len(items))
 	for _, item := range items {
 		key := item.ID
@@ -145,6 +142,11 @@ func (o *Observer) scanChannel(
 		report.Queued += result.queued
 		report.Skipped += result.skipped
 		report.Changes += result.changed
+		retry = retry || result.retry
+	}
+	if err == nil && !retry {
+		channel.FeedETag = feedETag
+		channel.FeedLastModified = feedModified
 	}
 	return report, errors.Join(err, o.Channels.UpsertChannel(ctx, channel))
 }
@@ -221,6 +223,7 @@ type observerItemResult struct {
 	queued  int
 	skipped int
 	changed int
+	retry   bool
 }
 
 func (o *Observer) processItem(
@@ -303,7 +306,7 @@ func (o *Observer) processChangedItem(
 		return observerItemResult{}, errors.New("channel daily byte count is negative")
 	}
 	if !observerQuotaAvailable(channel, size) {
-		return observerItemResult{skipped: 1, changed: boolValue(changed)}, nil
+		return observerItemResult{skipped: 1, changed: boolValue(changed), retry: true}, nil
 	}
 	_, err = o.Jobs.Enqueue(ctx, domain.Job{
 		URL: info.WebpageURL,
