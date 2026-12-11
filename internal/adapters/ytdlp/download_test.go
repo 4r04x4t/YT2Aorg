@@ -23,6 +23,9 @@ func TestLiveRecorderArgumentsKeepStreamCopy(t *testing.T) {
 		ResumeSequence: 3, SegmentDuration: 30 * time.Minute, Chat: domain.ChatMessages,
 	}
 	ytArgs := liveYtDlpArgs(request)
+	if index := slices.Index(ytArgs, "-f"); index < 0 || index+1 >= len(ytArgs) || ytArgs[index+1] != "b" {
+		t.Errorf("live recording must select a single audio/video format: %q", ytArgs)
+	}
 	if !slices.Contains(ytArgs, "live_chat") || !slices.Contains(ytArgs, "--write-subs") {
 		t.Errorf("yt-dlp chat args missing: %q", ytArgs)
 	}

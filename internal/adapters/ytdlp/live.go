@@ -246,7 +246,7 @@ func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
 	args := append(commonArgs(),
 		"--wait-for-video", "60", "--live-from-start",
 		"--no-playlist", "--no-overwrites",
-		"-f", "bv*+ba/b", "--merge-output-format", "mkv",
+		"-f", "b",
 		"-o", "-",
 		"--no-part",
 		"--retries", "20", "--fragment-retries", "20",

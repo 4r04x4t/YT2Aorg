@@ -59,8 +59,8 @@ recording. If a stream's access changes after that check, restricted segments co
 Do not enable live recording when that risk is unacceptable.
 After a recording restart, the downloader starts from the beginning again while segment numbering
 continues, so the resulting archive can contain duplicate footage.
-Sources with separate video and audio formats can also produce recordings without audio or with
-incomplete media because the streams may be written consecutively rather than multiplexed.
+Live recording requires a single format containing both video and audio. Sources offering only
+separate streams cannot currently be recorded.
 Content marked private or unavailable at the applicable checks is skipped rather than published.
 Age-restricted jobs require age-verified access.
 Bot-check failures cool credentials down so the next retry can fail over; session and proxy
