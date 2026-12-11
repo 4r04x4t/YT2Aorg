@@ -147,6 +147,84 @@ func (a *liveArchive) Verify(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+type incompleteLiveArchive struct {
+	*liveArchive
+}
+
+func (a *incompleteLiveArchive) Find(_ context.Context, info domain.Info) (domain.ExistingItem, bool, error) {
+	return domain.ExistingItem{Identifier: "youtube-" + info.ID}, true, nil
+}
+
+func TestLiveArchiverRespectsIncompleteItemPolicy(t *testing.T) {
+	for _, fill := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fill=%t", fill), func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job, err := store.Enqueue(t.Context(), domain.Job{
+				ID: "live-incomplete", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive := &incompleteLiveArchive{liveArchive: &liveArchive{files: make(map[string]bool)}}
+			recorder := &fakeLiveRecorder{batches: [][]int{{1}}}
+			runner := LiveArchiver{
+				Job: job, Recorder: recorder,
+				Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+				Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
+			}
+			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{FillIncomplete: fill})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fill {
+				requireLiveResult(t, report, StatusDone)
+				if len(archive.appends) != 1 {
+					t.Fatalf("appends = %d, want 1", len(archive.appends))
+				}
+			} else {
+				requireLiveResult(t, report, StatusBlocked)
+				if !errors.Is(report.Results[0].Err, domain.ErrIncompleteItem) ||
+					len(recorder.requests) != 0 || len(archive.appends) != 0 {
+					t.Fatalf("incomplete item not blocked: %+v", report.Results[0])
+				}
+			}
+		})
+	}
+}
+
+func TestLiveArchiverRecoversOwnIncompleteItem(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	job, err := store.Enqueue(t.Context(), domain.Job{
+		ID: "live-retry", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := &incompleteLiveArchive{liveArchive: &liveArchive{
+		files: make(map[string]bool), appendFails: 1,
+	}}
+	runner := LiveArchiver{
+		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1}, {}}},
+		Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+		Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
+	}
+	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{FillIncomplete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusFailed)
+	report, err = runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusDone)
+	segments, err := store.ListLiveSegments(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveCheckpoints(t, segments, true)
+}
+
 func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	t.Parallel()
 

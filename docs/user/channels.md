@@ -80,6 +80,8 @@ When waiting for a scheduled stream, yt-dlp checks its availability every 60 sec
 On retry, saved but unuploaded segment files are verified and uploaded before recording resumes.
 If other numbered segment files remain, recording stops without overwriting them; retain them for
 manual inspection. This does not yet prevent repeated footage or prove gap-free resume.
+Like ordinary archives, new live jobs block on an existing item without media unless
+`--fill-incomplete` was requested; a job may still resume its own checkpointed segments.
 
 With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
 self-contained `<id>.live_chat.html`. `--chat messages+avatars` additionally saves one bounded image
