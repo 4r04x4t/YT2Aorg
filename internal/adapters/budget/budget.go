@@ -153,6 +153,9 @@ func (f *File) load() (usage, error) {
 		return usage{}, fmt.Errorf("read data cap usage %s: period is in the future", f.path)
 	}
 	if u.Period != cur.Period {
+		if len(u.Period) != len(cur.Period) && period.Year() == now.Year() && period.Month() == now.Month() {
+			return usage{}, fmt.Errorf("read data cap usage %s: period changed within the current month", f.path)
+		}
 		return cur, nil
 	}
 	return u, nil

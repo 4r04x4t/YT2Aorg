@@ -62,10 +62,11 @@ func TestPeriodRollover(t *testing.T) {
 	if rem != 1000 {
 		t.Errorf("after month rollover remaining = %d, want 1000", rem)
 	}
-	if err := New(path, 1000, Day, WithClock(clockAt("2026-12-10T23:00:00Z"))).Record(ctx, 400); err != nil {
+	dayPath := filepath.Join(t.TempDir(), "usage.json")
+	if err := New(dayPath, 1000, Day, WithClock(clockAt("2026-12-10T23:00:00Z"))).Record(ctx, 400); err != nil {
 		t.Fatal(err)
 	}
-	if rem, _, _ := New(path, 1000, Day, WithClock(clockAt("2026-12-11T00:00:00Z"))).Remaining(ctx); rem != 1000 {
+	if rem, _, _ := New(dayPath, 1000, Day, WithClock(clockAt("2026-12-11T00:00:00Z"))).Remaining(ctx); rem != 1000 {
 		t.Errorf("after day rollover remaining = %d", rem)
 	}
 }
@@ -148,6 +149,42 @@ func TestInvalidUsageStateDoesNotRestoreBudget(t *testing.T) {
 			data, err := os.ReadFile(path) // #nosec G304 -- path is under this test's TempDir
 			if err != nil || string(data) != contents {
 				t.Fatalf("usage file changed: %q, err=%v", data, err)
+			}
+		})
+	}
+}
+
+func TestChangingPeriodDoesNotRestoreBudgetMidMonth(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured Period
+		stored     string
+		wantErr    bool
+	}{
+		{"month to day", Day, "2026-12", true},
+		{"day to month", Month, "2026-12-09", true},
+		{"old month to day", Day, "2026-11", false},
+		{"old day to month", Month, "2026-11-30", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "usage.json")
+			data := []byte(`{"period":"` + tt.stored + `","bytes":90}`)
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b := New(path, 100, tt.configured, WithClock(clockAt("2026-12-10T10:00:00Z")))
+			remaining, limited, err := b.Remaining(t.Context())
+			if (err != nil) != tt.wantErr || !limited {
+				t.Fatalf("remaining=%d limited=%t err=%v", remaining, limited, err)
+			}
+			if !tt.wantErr && remaining != 100 {
+				t.Fatalf("new period remaining = %d, want 100", remaining)
+			}
+			if tt.wantErr {
+				if err := b.Record(t.Context(), 1); err == nil {
+					t.Fatal("period change overwrote overlapping usage")
+				}
 			}
 		})
 	}
