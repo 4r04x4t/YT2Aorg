@@ -81,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Persist terminal job state before sending completion notifications, avoiding false success
+  messages when a job was cancelled or its lease was lost.
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
   outcome is already known; notification failures are best-effort and logged with the job ID.
 - One invalid Telegram update no longer stops polling or webhook dispatch; handler failures are

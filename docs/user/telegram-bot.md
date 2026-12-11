@@ -3,6 +3,10 @@
 The self-hosted server includes an optional Go Telegram bot. It uses the same archive pipeline and
 SQLite queue as the command line.
 
+Completion messages are sent only after the final job state is saved. Notifications are
+best-effort: a crash or Telegram failure after saving can leave a job without a completion message;
+use `/job` or `/history` to check its saved state.
+
 ## Configure
 
 Add at least one administrator and one or more optional users to `config.yaml`:
