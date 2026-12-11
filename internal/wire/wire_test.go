@@ -639,9 +639,37 @@ func TestServeOpensQueueAndStopsOnContext(t *testing.T) {
 	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	started := make(chan struct{}, 2)
+	w.sys.BuildServer = func(
+		ctx context.Context, cfg config.Config, paths config.Paths, logger *slog.Logger,
+	) ([]ServerComponent, io.Closer, error) {
+		components, closer, err := w.buildDefaultServer(ctx, cfg, paths, logger)
+		if err != nil {
+			return nil, closer, err
+		}
+		for i, component := range components {
+			components[i] = func(ctx context.Context) error {
+				started <- struct{}{}
+				return component(ctx)
+			}
+		}
+		return components, closer, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if err := w.serve(ctx, cfg, paths); err != nil {
+	done := make(chan error, 1)
+	go func() { done <- w.serve(ctx, cfg, paths) }()
+	for range 2 {
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("server stopped before components started: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("server startup: %v", ctx.Err())
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
 		t.Fatalf("serve: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(paths.Data, "jobs.sqlite")); err != nil {
