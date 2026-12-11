@@ -82,6 +82,9 @@ If other numbered segment files remain, recording stops without overwriting them
 manual inspection. This does not yet prevent repeated footage or prove gap-free resume.
 Like ordinary archives, new live jobs block on an existing item without media unless
 `--fill-incomplete` was requested; a job may still resume its own checkpointed segments.
+The current recorder cannot verify whether capture started at the beginning or determine the first
+captured timestamp. It omits those item metadata fields rather than guessing; existing job records
+with `live_from_start: false` do not establish that the beginning was missed.
 
 With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
 self-contained `<id>.live_chat.html`. `--chat messages+avatars` additionally saves one bounded image

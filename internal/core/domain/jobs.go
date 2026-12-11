@@ -105,8 +105,9 @@ type LiveSegment struct {
 	EndedAt    time.Time
 	CreatedAt  time.Time
 	UploadedAt time.Time
-	// LiveFromStart and CapturedAt describe the recorder's coverage and are
-	// captured into item metadata; the upload checkpoint persists below.
+	// CoverageKnown indicates whether LiveFromStart is established.
+	CoverageKnown bool
+	// LiveFromStart and CapturedAt describe verified recorder coverage.
 	LiveFromStart bool
 	CapturedAt    time.Time
 }
