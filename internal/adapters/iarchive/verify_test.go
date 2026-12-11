@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -103,13 +105,33 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-func TestVerifyWithoutLocalFile(t *testing.T) {
-	item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a.webm", Path: filepath.Join(t.TempDir(), "deleted"), Size: 5}}}
-	fake := newFakeIA(t)
-	fake.setItem("id", filesDoc([3]string{"a.webm", "5", md5hex("anything")}))
-	c, _ := newTestClient(t, fake)
-	if err := c.Verify(context.Background(), item); err != nil {
+func TestVerifyRequiresReadableRegularLocalFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{filepath.Join(dir, "deleted"), dir} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a.webm", Path: path, Size: 5}}}
+			fake := newFakeIA(t)
+			fake.setItem("id", filesDoc([3]string{"a.webm", "5", md5hex("other")}))
+			c, _ := newTestClient(t, fake)
+			if err := c.Verify(t.Context(), item); err == nil {
+				t.Fatal("verified without a readable regular local file")
+			}
+		})
+	}
+}
+
+func TestFileMD5RejectsTruncatedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "short")
+	if err := os.WriteFile(path, []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	f, err := os.Open(path) // #nosec G304 -- path is in the test's temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := fileMD5(f, 5); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("short file error = %v, want unexpected EOF", err)
 	}
 }
 
@@ -127,7 +149,7 @@ func TestVerifyErrors(t *testing.T) {
 			return true
 		}
 		c, _ := newTestClient(t, fake)
-		item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a", Size: 1}}}
+		item := testItem(t, map[string]string{"a": "x"}, "a")
 		if err := c.Verify(context.Background(), item); err == nil || errors.Is(err, ErrNotVerified) {
 			t.Errorf("err = %v", err)
 		}
@@ -135,7 +157,7 @@ func TestVerifyErrors(t *testing.T) {
 	t.Run("timeout during request", func(t *testing.T) {
 		fake := newFakeIA(t)
 		c, _ := newTestClient(t, fake, WithVerifyPolling(time.Hour, time.Nanosecond))
-		item := domain.Item{Identifier: "id", Files: []domain.File{{Name: "a", Size: 1}}}
+		item := testItem(t, map[string]string{"a": "x"}, "a")
 		err := c.Verify(context.Background(), item)
 		if !errors.Is(err, ErrNotVerified) || !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("err = %v", err)

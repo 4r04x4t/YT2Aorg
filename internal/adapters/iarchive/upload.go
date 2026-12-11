@@ -168,8 +168,12 @@ func openFiles(files []domain.File) ([]localFile, error) {
 // fileMD5 streams the file through MD5 and returns the hex digest.
 func fileMD5(f *os.File, size int64) (string, error) {
 	h := md5.New() // #nosec G401 -- checksum required by IA-S3, not used for security
-	if _, err := io.Copy(h, io.NewSectionReader(f, 0, size)); err != nil {
+	n, err := io.Copy(h, io.NewSectionReader(f, 0, size))
+	if err != nil {
 		return "", err
+	}
+	if n != size {
+		return "", fmt.Errorf("%w: read %d of %d bytes", io.ErrUnexpectedEOF, n, size)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
