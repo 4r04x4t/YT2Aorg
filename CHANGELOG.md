@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Treat percent signs and underscores literally in channel searches, consistent with job searches.
 - Refuse live recorder input missing video or audio rather than silently publishing a single-stream
   segment. This also blocks genuinely single-stream broadcasts; full live media handling remains open.
 - Prevent live dry runs from recording, uploading or recovering segments, and stop queued dry-run

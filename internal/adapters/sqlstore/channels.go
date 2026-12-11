@@ -97,8 +97,8 @@ func (s *Store) ListChannels(
 		args = append(args, filter.UserID)
 	}
 	if filter.Query != "" {
-		query += " AND (id LIKE ? OR url LIKE ? OR collection LIKE ?)"
-		needle := "%" + filter.Query + "%"
+		query += ` AND (id LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR collection LIKE ? ESCAPE '\')`
+		needle := literalContainsPattern(filter.Query)
 		args = append(args, needle, needle, needle)
 	}
 	query += " ORDER BY created_at DESC, id LIMIT ? OFFSET ?"
