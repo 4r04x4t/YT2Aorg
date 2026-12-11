@@ -61,7 +61,11 @@ func (e *dataCapRetryError) Unwrap() error { return domain.ErrDataCap }
 
 // needFor computes the room info needs in the given stream mode.
 func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) (need, error) {
-	size, known := info.EstimatedSize(), true
+	size, err := info.EstimatedSize()
+	if err != nil {
+		return need{}, err
+	}
+	known := true
 	var maxFile int64
 	if size <= 0 {
 		known = false

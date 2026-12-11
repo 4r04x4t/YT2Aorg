@@ -25,6 +25,13 @@ func TestClaimsRejectArithmeticOverflow(t *testing.T) {
 			t.Fatal("unrepresentable transfer estimate was accepted")
 		}
 	})
+	t.Run("format estimate", func(t *testing.T) {
+		a := &Archiver{WorkDir: "work", Disk: fakeDisk{free: math.MaxUint64}}
+		info := domain.Info{RequestedFormats: []domain.Format{{Filesize: math.MaxInt64}, {Filesize: 1}}}
+		if _, err := a.claim(t.Context(), info, domain.StreamsSeparate); !errors.Is(err, domain.ErrInvalidInfo) {
+			t.Fatalf("claim err = %v, want invalid info", err)
+		}
+	})
 	t.Run("storage limit", func(t *testing.T) {
 		a := &Archiver{MaxWorkBytes: 10}
 		if err := a.checkStorageCap(5, math.MaxUint64); err == nil {
