@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -475,6 +476,18 @@ func TestBotPreviewAndDocumentFailures(t *testing.T) {
 		sent, _, _ := client.snapshot()
 		if len(sent) != 1 {
 			t.Fatalf("empty preview replies = %d", len(sent))
+		}
+	})
+
+	t.Run("overflowing size estimate", func(t *testing.T) {
+		store := openDispatchStore(t, time.Now)
+		resolver := previewResolver()
+		info := resolver.infos[videoURL]
+		info.RequestedFormats = []domain.Format{{Filesize: math.MaxInt64}, {Filesize: 1}}
+		resolver.infos[videoURL] = info
+		bot := mustBot(t, store, resolver, &fakeTelegramClient{}, nil)
+		if _, err := bot.preview(t.Context(), User{ID: 1, Role: RoleAdmin}, 100, videoURL, "en"); !errors.Is(err, domain.ErrInvalidInfo) {
+			t.Fatalf("preview error = %v, want invalid info", err)
 		}
 	})
 

@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Retry feed items after probe failures or daily quota deferrals before saving feed validators.
+- Reject metadata size estimates that overflow rather than treating wrapped values as small or unknown.
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
 - Prevent overflow when accumulating channel daily byte estimates or checking the daily limit.
 - Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
