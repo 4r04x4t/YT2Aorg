@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Require an explicitly reported remote size before verifying a file, including empty files.
 - Refuse to verify an expected file while its name appears more than once in the remote listing.
 - Reject malformed or error-shaped Archive.org metadata responses rather than treating them as
   evidence that an item exists.

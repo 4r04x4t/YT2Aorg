@@ -41,22 +41,24 @@ type iaFile struct {
 	Format string    `json:"format"`
 }
 
-// flexInt64 decodes a number that archive.org sends either as a JSON number
-// or as a string.
-type flexInt64 int64
+// flexInt64 tracks whether archive.org supplied a number or a string size.
+type flexInt64 struct {
+	value int64
+	known bool
+}
 
 // UnmarshalJSON accepts 12, "12", "" and null.
 func (n *flexInt64) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
 	if s == "" || s == "null" {
-		*n = 0
+		*n = flexInt64{}
 		return nil
 	}
 	v, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
 		return fmt.Errorf("size %s: %w", b, err)
 	}
-	*n = flexInt64(v)
+	*n = flexInt64{value: v, known: true}
 	return nil
 }
 
