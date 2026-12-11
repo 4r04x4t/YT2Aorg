@@ -185,6 +185,16 @@ func TestVerifyErrors(t *testing.T) {
 			t.Error("want error")
 		}
 	})
+	t.Run("no files", func(t *testing.T) {
+		fake := newFakeIA(t)
+		c, _ := newTestClient(t, fake)
+		if err := c.Verify(t.Context(), domain.Item{Identifier: "id"}); err == nil {
+			t.Error("want error for an empty file set")
+		}
+		if calls := fake.metadataCallCount(); calls != 0 {
+			t.Errorf("metadata calls = %d, want 0", calls)
+		}
+	})
 	t.Run("metadata API error", func(t *testing.T) {
 		fake := newFakeIA(t)
 		fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {
