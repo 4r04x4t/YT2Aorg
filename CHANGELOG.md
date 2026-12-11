@@ -91,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Coordinate per-site pauses across download workers in one server process and recheck cooldowns
   after a worker waits.
+- Retry checkpointed live segments before starting a new recording, and refuse to overwrite
+  untracked segment files. Gap-free live resume and stream selection remain unverified.
 - Start exactly one dispatcher per configured download worker.
 - Retry feed items after probe failures or daily quota deferrals before saving feed validators.
 - Drop stale feed validators when a fresh response no longer supplies them.
