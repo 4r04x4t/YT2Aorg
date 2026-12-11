@@ -31,7 +31,7 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `bd1df37`, including M1 PR #1, M2 PR #2, #29–#34, #36–#48 and earlier fixes.
+- `origin/main` was at `f654bf5`, including M1 PR #1, M2 PR #2, #29–#34, #36–#51 and earlier fixes.
   Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
@@ -39,10 +39,10 @@ create another clone, worktree or directory**. Before editing:
   intact. Do not assume that any branch or worktree is still in the same state.
 - `feat/m3-access` at `379b8e3` remains unmerged in draft PR #3 and was checked out in another
   active worktree. Do not modify that branch or worktree without coordinating with its owner.
-  A read-only merge preview against `7d38404` showed conflicts in eight files, including the
-  observer, live recorder, server wiring, tests and documentation. Refresh the preview, preserve
-  both sides' fixes and rerun checks when integration can be coordinated. M3 acceptance and
-  owner-run real-service checks remain open.
+  A read-only merge preview against `f654bf5` showed conflicts in 16 files, including the
+  ordinary archiver, dispatcher, observer, live recorder, server wiring, tests and documentation.
+  Refresh the preview, preserve both sides' fixes and rerun checks when integration can be
+  coordinated. M3 acceptance and owner-run real-service checks remain open.
 - A read-only merge preview from the parked M9 branch to `feat/m3-access` showed conflicts in 19
   files across the app, domain, ports, translations and wiring. Do not attempt a blind merge or
   claim the M3 work is integrated. Determine the actual intended destination and reconcile changes
@@ -123,6 +123,12 @@ create another clone, worktree or directory**. Before editing:
   If the upload is deferred, downloaded files are removed and the next attempt downloads them again.
   Initial download claims remain uncoordinated across processes; estimated usage, in-flight downloads
   and live recording still prevent a hard network cap. Local race tests and all 10 CI checks passed.
+- #50 fixes overflow in the 80% data-cap readiness warning. #51 gives each ordinary-video attempt a
+  separate temporary work directory, preventing concurrent attempts from mixing or deleting one
+  another's local files. A crash can leave abandoned directories for careful manual cleanup; this
+  does not prevent concurrent attempts from racing to modify a remote item. Both passed local
+  checks, repeated race tests and 10/10 CI checks. The first #51 CI run timed out waiting for a macOS
+  runner; its rerun passed.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.
