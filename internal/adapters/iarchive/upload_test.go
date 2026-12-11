@@ -328,6 +328,18 @@ func TestUploadAndAppendRejectDuplicateNames(t *testing.T) {
 	}
 }
 
+func TestAppendRejectsAmbiguousPath(t *testing.T) {
+	item := testItem(t, map[string]string{"a/./b.mp4": "x"}, "a/./b.mp4")
+	fake := newFakeIA(t)
+	c, _ := newTestClient(t, fake)
+	if err := c.Append(t.Context(), item); err == nil {
+		t.Fatal("want ambiguous path error")
+	}
+	if got := len(fake.recordedPuts()); got != 0 {
+		t.Errorf("PUTs = %d, want 0", got)
+	}
+}
+
 func TestUploadRejectsRedirectToGET(t *testing.T) {
 	item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4")
 	fake := newFakeIA(t)
