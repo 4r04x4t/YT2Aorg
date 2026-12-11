@@ -68,7 +68,7 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if err != nil {
 		return Report{Results: []Result{result.fail(fmt.Errorf("check live item: %w", err))}}, nil
 	}
-	if len(segments) == 0 && found && existing.HasMedia {
+	if len(segments) == 0 && found && (existing.HasMedia || !options.FillIncomplete) {
 		return Report{Results: []Result{result.skip(existing)}}, nil
 	}
 
