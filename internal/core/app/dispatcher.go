@@ -240,9 +240,7 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bo
 		options := jobOptions(job.Options)
 		options.Fetch.Proxy = d.RuntimeFetch.Proxy
 		options.Fetch.CookiesFile = d.RuntimeFetch.CookiesFile
-		if job.ItemURL == "" {
-			options.ResumeIdentifier = job.Identifier
-		}
+		options.UnverifiedItemIdentifier = job.Identifier
 		options.OnEvent = onEvent
 		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, options)
 	}
@@ -873,10 +871,19 @@ func jobErrorKind(err error) string {
 		return "needs_space"
 	case errors.Is(err, domain.ErrDataCap):
 		return "data_cap"
+	default:
+		return jobTransferErrorKind(err)
+	}
+}
+
+func jobTransferErrorKind(err error) string {
+	switch {
 	case errors.Is(err, domain.ErrIncompleteDownload):
 		return "incomplete_download"
 	case errors.Is(err, domain.ErrIncompleteItem):
 		return "incomplete_item"
+	case errors.Is(err, domain.ErrItemOwnershipUnverified):
+		return "item_ownership_unverified"
 	case errors.Is(err, domain.ErrInvalidInfo):
 		return "invalid_info"
 	case errors.Is(err, domain.ErrUnsupportedURL):

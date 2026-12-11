@@ -1450,6 +1450,7 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 		{domain.ErrDataCap, "data_cap"},
 		{domain.ErrIncompleteDownload, "incomplete_download"},
 		{domain.ErrIncompleteItem, "incomplete_item"},
+		{domain.ErrItemOwnershipUnverified, "item_ownership_unverified"},
 		{domain.ErrInvalidInfo, "invalid_info"},
 		{domain.ErrUnsupportedURL, "unsupported_url"},
 		{context.Canceled, "cancelled"},
@@ -1469,6 +1470,7 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 	queued := mustDispatchEnqueue(t, store, domain.Job{
 		URL:        "https://example.test/runtime-fetch",
 		Identifier: "persisted-item",
+		ItemURL:    "https://archive.org/details/persisted-item",
 		Options: domain.JobOptions{Fetch: domain.FetchOptions{
 			Proxy:       "socks5://stored:stored-secret@example.test:1080",
 			CookiesFile: "/stored/cookie-secret.txt",
@@ -1491,7 +1493,7 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 			return dispatchRunnerFunc(func(_ context.Context, _ []string, options Options) (Report, error) {
 				runnerSawRuntime = options.Fetch.Proxy == runtimeFetch.Proxy &&
 					options.Fetch.CookiesFile == runtimeFetch.CookiesFile &&
-					options.ResumeIdentifier == "persisted-item"
+					options.ResumeIdentifier == "" && options.UnverifiedItemIdentifier == "persisted-item"
 				return Report{Results: []Result{{URL: queued.URL, Status: StatusDone}}}, nil
 			}), nil
 		},
@@ -1505,6 +1507,58 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 	}
 	if !runnerSawRuntime {
 		t.Fatal("archive runner did not receive runtime fetch secrets")
+	}
+}
+
+func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T) {
+	for _, stage := range []string{"download", "upload"} {
+		t.Run(stage, func(t *testing.T) {
+			now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
+			e := newEnv()
+			if stage == "download" {
+				e.downloader.err = map[string]error{videoURL: errors.New("download interrupted")}
+			} else {
+				e.archive.uploadErr = errors.New("upload interrupted")
+			}
+			archiver := e.archiver(t)
+			d := Dispatcher{
+				Store: store, Owner: "worker", LeaseTTL: time.Minute, MaxAttempts: 3,
+				Now: func() time.Time { return now },
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return archiver, nil
+				},
+			}
+			handled, err := d.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("first dispatch: handled=%t err=%v", handled, err)
+			}
+			stored, err := store.Get(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.JobQueued || stored.Identifier != "youtube-aaaaaaaaaaa" {
+				t.Fatalf("failed %s did not persist identifier: %+v", stage, stored)
+			}
+			e.archive.existing[stored.Identifier] = domain.ExistingItem{
+				Identifier: stored.Identifier, HasMedia: true,
+			}
+			now = stored.NotBefore.Add(time.Second)
+			handled, err = d.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("retry: handled=%t err=%v", handled, err)
+			}
+			stored, err = store.Get(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.JobBlocked || stored.ErrorKind != "item_ownership_unverified" ||
+				len(e.downloader.downloaded) != 1 || len(e.archive.uploaded) != 0 {
+				t.Fatalf("unsafe retry: job=%+v downloads=%d uploads=%d",
+					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
+			}
+		})
 	}
 }
 
