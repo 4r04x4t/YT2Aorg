@@ -89,13 +89,13 @@ func (c *Client) Fetch(
 		ETag:         response.Header.Get("ETag"),
 		LastModified: response.Header.Get("Last-Modified"),
 	}
-	if result.ETag == "" {
-		result.ETag = etag
-	}
-	if result.LastModified == "" {
-		result.LastModified = lastModified
-	}
 	if response.StatusCode == http.StatusNotModified {
+		if result.ETag == "" {
+			result.ETag = etag
+		}
+		if result.LastModified == "" {
+			result.LastModified = lastModified
+		}
 		result.NotModified = true
 		return result, nil
 	}
