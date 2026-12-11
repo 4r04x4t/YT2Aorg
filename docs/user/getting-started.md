@@ -73,6 +73,9 @@ yt2aorg archive --collection my_collection --batch-file links.txt
 - Videos already on archive.org are **skipped** (nothing is downloaded). If an item exists but has
   no video file (for example an interrupted upload of yours), it is reported; rerun with
   `--fill-incomplete` to complete it.
+- Queued video jobs block rather than automatically resuming into an existing item when the previous
+  attempt's ownership cannot be verified. Inspect the item and resolve it manually; retrying stays
+  blocked while it exists. Automatic interrupted-upload recovery requires a future ownership check.
 - Each video is downloaded at the **best quality, without conversion**, uploaded right away,
   verified and **deleted before the next one starts**, so the disk only ever holds one video.
 - The item uses tubeup's format: identifier `youtube-<id>`, the video, `info.json` (with your IP

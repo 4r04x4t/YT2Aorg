@@ -27,6 +27,8 @@ var (
 	// ErrIncompleteItem reports an existing item that holds no video or audio
 	// file, for example after an interrupted upload.
 	ErrIncompleteItem = errors.New("item exists but has no media file")
+	// ErrItemOwnershipUnverified prevents a retry from modifying an item it may not own.
+	ErrItemOwnershipUnverified = errors.New("existing item ownership cannot be verified; inspect before retrying")
 	// ErrInvalidInfo reports yt-dlp metadata that lacks required fields.
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.

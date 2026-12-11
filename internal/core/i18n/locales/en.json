@@ -191,5 +191,6 @@
   "bot.reason_data_cap": "the configured data cap is exhausted",
   "bot.reason_generic": "manual review is required",
   "bot.reason_dry_run_plan": "dry run completed; queued plans are not saved",
+  "bot.reason_item_ownership_unverified": "the existing item's ownership is unverified; inspect it before retrying",
   "cli.hint.incomplete": "the item exists on archive.org but holds no video file (an interrupted upload?); if it is your item, rerun with --fill-incomplete"
 }

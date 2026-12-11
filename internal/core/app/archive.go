@@ -104,9 +104,11 @@ type Options struct {
 	// OnEvent, when set, receives progress for this run. It overrides
 	// Archiver.OnEvent so a shared Archiver can serve concurrent jobs.
 	OnEvent func(Event)
-	// ResumeIdentifier identifies this job's own partially uploaded item.
+	// ResumeIdentifier is only for an item whose ownership has been verified.
 	// It is runtime state and is never serialized into durable job options.
 	ResumeIdentifier string
+	// UnverifiedItemIdentifier is a previous attempt's identifier, not proof of ownership.
+	UnverifiedItemIdentifier string
 }
 
 // Archive processes every video behind url and reports the outcome of each.
@@ -199,6 +201,9 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	if existing, found, err := a.Store.Find(ctx, quick); err != nil {
 		return res.fail(fmt.Errorf("check archive: %w", err))
 	} else if found {
+		if err := checkExistingOwnership(existing, opts); err != nil {
+			return res.fail(err)
+		}
 		files, skip := existingItemDecision(existing, opts)
 		if skip {
 			return res.skip(existing)
@@ -216,6 +221,9 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 		if existing, found, err := a.Store.Find(ctx, info); err != nil {
 			return res.fail(fmt.Errorf("check archive: %w", err))
 		} else if found {
+			if err := checkExistingOwnership(existing, opts); err != nil {
+				return res.fail(err)
+			}
 			files, skip := existingItemDecision(existing, opts)
 			if skip {
 				return res.skip(existing)
@@ -242,8 +250,15 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	return a.transfer(ctx, &res, opts, claim.dir, existingFiles)
 }
 
+func checkExistingOwnership(existing domain.ExistingItem, opts Options) error {
+	if opts.UnverifiedItemIdentifier != "" && existing.Identifier == opts.UnverifiedItemIdentifier {
+		return domain.ErrItemOwnershipUnverified
+	}
+	return nil
+}
+
 func existingItemDecision(existing domain.ExistingItem, opts Options) ([]string, bool) {
-	if existing.Identifier == opts.ResumeIdentifier {
+	if opts.ResumeIdentifier != "" && existing.Identifier == opts.ResumeIdentifier {
 		return append([]string(nil), existing.Files...), false
 	}
 	return nil, existing.HasMedia || !opts.FillIncomplete
