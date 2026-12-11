@@ -148,6 +148,65 @@ func TestBotIgnoresUnlistedUser(t *testing.T) {
 	}
 }
 
+type proxyListingStore struct {
+	ports.JobStore
+	proxies []domain.Proxy
+	err     error
+}
+
+func (s *proxyListingStore) ListProxies(context.Context, domain.ProxyFilter) ([]domain.Proxy, error) {
+	return s.proxies, s.err
+}
+
+func TestBotProxiesIsAdminOnlyAndMasksCredentials(t *testing.T) {
+	bot, client, jobs := newTestBot(t)
+	bot.store = &proxyListingStore{
+		JobStore: jobs,
+		proxies: []domain.Proxy{{
+			ID: "proxy", Label: "home", URL: "socks5://user:secret@proxy.example:1080",
+		}},
+	}
+	if err := bot.Handle(t.Context(), ports.TelegramUpdate{UserID: 2, ChatID: 200, Text: "/proxies"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bot.Handle(t.Context(), ports.TelegramUpdate{UserID: 1, ChatID: 100, Text: "/proxies"}); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, _ := client.snapshot()
+	if len(sent) != 2 || !strings.Contains(sent[0].message.Text, "rendszergazdáknak") {
+		t.Fatalf("admin authorization reply = %+v", sent)
+	}
+	if !strings.Contains(sent[1].message.Text, "home") ||
+		!strings.Contains(sent[1].message.Text, "proxy") ||
+		!strings.Contains(sent[1].message.Text, "redacted") ||
+		strings.Contains(sent[1].message.Text, "secret") {
+		t.Fatalf("proxy listing leaked credentials or omitted details: %q", sent[1].message.Text)
+	}
+}
+
+func TestBotProxiesHandlesUnavailableAndEmptyStores(t *testing.T) {
+	bot, client, jobs := newTestBot(t)
+	bot.store = &failingBotStore{JobStore: jobs}
+	if err := bot.commandProxies(t.Context(), 100, "en"); err == nil {
+		t.Fatal("proxy listing without access storage succeeded")
+	}
+
+	bot.store = &proxyListingStore{JobStore: jobs}
+	if err := bot.commandProxies(t.Context(), 100, "en"); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, _ := client.snapshot()
+	if len(sent) != 1 || !strings.Contains(sent[0].message.Text, "No proxies") {
+		t.Fatalf("empty proxy listing = %+v", sent)
+	}
+
+	storeErr := errors.New("list proxies failed")
+	bot.store = &proxyListingStore{JobStore: jobs, err: storeErr}
+	if err := bot.commandProxies(t.Context(), 100, "en"); !errors.Is(err, storeErr) {
+		t.Fatalf("proxy storage error = %v", err)
+	}
+}
+
 func TestBotCommands(t *testing.T) {
 	t.Parallel()
 
@@ -1124,6 +1183,7 @@ func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 		{State: domain.JobBlocked, ErrorKind: "needs_space"},
 		{State: domain.JobBlocked, ErrorKind: "data_cap"},
 		{State: domain.JobBlocked, ErrorKind: "other"},
+		{State: domain.JobNeedsSession, ErrorKind: "age_restricted"},
 	}
 	for _, job := range cases {
 		if text := bot.completionText("en", job); text == "" {
@@ -1148,6 +1208,27 @@ func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 	bot.lastEdit[job.ID] = time.Time{}
 	if err := bot.Progress(t.Context(), &job); err == nil {
 		t.Fatal("progress edit error ignored")
+	}
+}
+
+func TestRestrictedContentSkipNotification(t *testing.T) {
+	bot, _, _ := newTestBot(t)
+	for _, tt := range []struct{ kind, want string }{
+		{kind: "members_only", want: "members-only"},
+		{kind: "not_public", want: "private or unavailable"},
+	} {
+		text := bot.completionText("en", domain.Job{State: domain.JobSkipped, ErrorKind: tt.kind})
+		if !strings.Contains(text, tt.want) {
+			t.Errorf("%s skip notification = %q", tt.kind, text)
+		}
+	}
+}
+
+func TestNeedsSessionNotificationRequestsVerifiedCookies(t *testing.T) {
+	bot, _, _ := newTestBot(t)
+	text := bot.completionText("en", domain.Job{State: domain.JobNeedsSession})
+	if !strings.Contains(text, "age-verified") || !strings.Contains(text, "retry") {
+		t.Fatalf("needs-session notification = %q", text)
 	}
 }
 

@@ -167,9 +167,11 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 		IncludeMembersOnly: cfg.IncludeMembersOnly,
 		Meta:               meta,
 		Fetch: domain.FetchOptions{
-			CookiesFile: cfg.Cookies,
-			Proxy:       cfg.Proxy,
-			Streams:     domain.StreamMode(cfg.Streams),
+			CookiesFile:     cfg.Cookies,
+			CookiesExplicit: changed("cookies"),
+			Proxy:           cfg.Proxy,
+			ProxyExplicit:   changed("proxy"),
+			Streams:         domain.StreamMode(cfg.Streams),
 		},
 	}
 	return cfg, opts, nil
@@ -301,6 +303,8 @@ func hintKey(err error) string {
 		return "cli.hint.age_restricted"
 	case errors.Is(err, domain.ErrMembersOnly):
 		return "cli.hint.members_only"
+	case errors.Is(err, domain.ErrNotPublic):
+		return "cli.hint.not_public"
 	case errors.Is(err, domain.ErrNeedsSpace):
 		return "cli.hint.needs_space"
 	case errors.Is(err, domain.ErrDataCap):

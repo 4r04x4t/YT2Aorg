@@ -19,9 +19,10 @@ lease.
   through `downloading`, `uploading` and `verifying`.
 - `Update`, `Heartbeat`, `Fail` and `Complete` require the current owner and an unexpired lease.
   An update without that ownership is a `job lease lost`, not a retryable success.
-- `Complete` accepts only the terminal states `done`, `skipped`, `blocked` and `cancelled`. `Fail`
-  with a retry deadline releases the job to `queued`; without a deadline it becomes terminal
-  `failed`.
+- `Complete` accepts `done`, `skipped`, `blocked`, `cancelled`, and the parked `needs_session`
+  state. The latter remains unfinished for URL deduplication and is not pruned; it can be retried
+  or cancelled. `Fail` with a retry deadline releases the job to `queued`; without a deadline it
+  becomes terminal `failed`.
 - Expired active leases are reclaimable by the next atomic `Lease`. Cancellation clears the owner,
   so a stale worker cannot upload or persist progress after cancellation.
 - The dispatcher owns retry policy and exponential backoff. A lease above the configured attempt

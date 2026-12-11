@@ -20,6 +20,13 @@ type ObserverReport struct {
 	Changes int
 }
 
+var (
+	errSiteCooldownUnavailable = errors.New("site cooldown unavailable")
+	errSiteCooling             = errors.New("site cooldown active")
+)
+
+const backfillInterval = 24 * time.Hour
+
 // Observer discovers new public videos, applies schedule and daily limits, and
 // enqueues durable jobs. It never downloads media itself.
 type Observer struct {
@@ -29,6 +36,9 @@ type Observer struct {
 	Resolver ports.Resolver
 	Archive  ports.Archive
 	Fetch    domain.FetchOptions
+	Cooldown *SiteCooldown
+	// FetchForChannel selects ephemeral credentials for one channel scan.
+	FetchForChannel func(context.Context, domain.Channel, domain.FetchOptions) (domain.FetchOptions, error)
 
 	Now   func() time.Time
 	Wait  func(context.Context, time.Duration) error
@@ -80,6 +90,14 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 			if channel.NextCheck.After(now) {
 				continue
 			}
+			paused, err := o.sitePaused(ctx, channel.URL)
+			if err != nil {
+				scanErr = errors.Join(scanErr, fmt.Errorf("channel %s cooldown: %w", channel.ID, err))
+				continue
+			}
+			if paused {
+				continue
+			}
 			quiet, until, err := channelCheckTime(channel, now)
 			if err != nil {
 				scanErr = errors.Join(scanErr, fmt.Errorf("channel %s: %w", channel.ID, err))
@@ -87,7 +105,7 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 			}
 			if quiet {
 				channel.NextCheck = until
-				scanErr = errors.Join(scanErr, o.Channels.UpsertChannel(ctx, channel))
+				scanErr = errors.Join(scanErr, o.Channels.UpdateChannelScan(ctx, channel))
 				continue
 			}
 			channelReport, err := o.scanChannel(ctx, channel, now)
@@ -96,6 +114,9 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 			report.Skipped += channelReport.Skipped
 			report.Changes += channelReport.Changes
 			scanErr = errors.Join(scanErr, err)
+			if errors.Is(err, errSiteCooldownUnavailable) {
+				return report, scanErr
+			}
 		}
 		if len(channels) < 200 {
 			break
@@ -111,8 +132,25 @@ func (o *Observer) scanChannel(
 	now time.Time,
 ) (ObserverReport, error) {
 	resetDaily(&channel, now)
-	items, feedETag, feedModified, err := o.channelItems(ctx, channel)
+	fetch := o.Fetch
+	if o.FetchForChannel != nil {
+		var err error
+		fetch, err = o.FetchForChannel(ctx, channel, fetch)
+		if err != nil {
+			return ObserverReport{}, fmt.Errorf("select channel access: %w", err)
+		}
+	}
+	items, feedETag, feedModified, err := o.channelItems(ctx, channel, fetch)
+	if errors.Is(err, domain.ErrBotCheck) {
+		return ObserverReport{}, errors.Join(err, o.pauseSite(ctx, channel.URL))
+	}
+	if errors.Is(err, errSiteCooling) {
+		return ObserverReport{}, nil
+	}
 	if err == nil {
+		if err := o.Channels.AddPendingChannelItems(ctx, channel, items); err != nil {
+			return ObserverReport{}, err
+		}
 		channel.FeedETag = feedETag
 		channel.FeedLastModified = feedModified
 	}
@@ -120,61 +158,132 @@ func (o *Observer) scanChannel(
 	channel.LastChecked = now
 	channel.NextCheck = next
 	err = errors.Join(err, scheduleErr)
-	saveErr := o.Channels.UpsertChannel(ctx, channel)
-	if err != nil || saveErr != nil {
+	saveErr := o.Channels.UpdateChannelScan(ctx, channel)
+	if saveErr != nil {
 		return ObserverReport{}, errors.Join(err, saveErr)
 	}
+	report, pendingErr := o.processPendingItems(ctx, &channel, fetch)
+	return report, errors.Join(err, pendingErr, o.Channels.UpdateChannelScan(ctx, channel))
+}
 
+func (o *Observer) processPendingItems(
+	ctx context.Context,
+	channel *domain.Channel,
+	fetch domain.FetchOptions,
+) (ObserverReport, error) {
 	var report ObserverReport
-	seen := make(map[string]bool, len(items))
-	for _, item := range items {
-		key := item.ID
-		if key == "" {
-			key = item.URL
+	var err error
+	var afterSequence int64
+	for {
+		pending, pendingErr := o.Channels.ListPendingChannelItems(ctx, channel.ID, afterSequence)
+		if pendingErr != nil {
+			return report, errors.Join(err, pendingErr)
 		}
-		if key == "" || seen[key] {
-			continue
+		if len(pending) == 0 {
+			break
 		}
-		seen[key] = true
-		result, processErr := o.processItem(ctx, &channel, item)
-		if processErr != nil {
-			err = errors.Join(err, fmt.Errorf("observe %s: %w", key, processErr))
-			continue
+		for _, entry := range pending {
+			afterSequence = entry.Sequence
+			item := entry.Item
+			paused, pauseErr := o.sitePaused(ctx, item.URL)
+			if pauseErr != nil {
+				return report, errors.Join(err, pauseErr)
+			}
+			if paused {
+				continue
+			}
+			result, processErr := o.processItem(ctx, channel, item, fetch)
+			if processErr != nil {
+				err = errors.Join(err, fmt.Errorf("observe %s: %w", item.Key(), processErr))
+				if errors.Is(processErr, domain.ErrBotCheck) {
+					return report, errors.Join(err, o.pauseSite(ctx, item.URL))
+				}
+				continue
+			}
+			report.Queued += result.queued
+			report.Skipped += result.skipped
+			report.Changes += result.changed
+			if !result.deferred {
+				err = errors.Join(err, o.Channels.RemovePendingChannelItem(ctx, *channel, item))
+			}
 		}
-		report.Queued += result.queued
-		report.Skipped += result.skipped
-		report.Changes += result.changed
 	}
-	return report, errors.Join(err, o.Channels.UpsertChannel(ctx, channel))
+	return report, err
+}
+
+func (o *Observer) sitePaused(ctx context.Context, raw string) (bool, error) {
+	key := siteKey(raw)
+	if o.Cooldown != nil {
+		if until, ok := o.Cooldown.paused(key); ok && until.After(o.now()) {
+			return true, nil
+		}
+	}
+	store, ok := o.Jobs.(siteCooldownStore)
+	if !ok {
+		return false, nil
+	}
+	until, ok, err := store.PausedUntil(ctx, key)
+	if err != nil {
+		return false, fmt.Errorf("read site cooldown: %w", err)
+	}
+	if ok && until.After(o.now()) {
+		if o.Cooldown != nil {
+			o.Cooldown.pause(key, until)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (o *Observer) pauseSite(ctx context.Context, raw string) error {
+	key, until := siteKey(raw), o.now().Add(defaultSiteCooldown)
+	if o.Cooldown != nil {
+		o.Cooldown.pause(key, until)
+	}
+	if store, ok := o.Jobs.(siteCooldownStore); ok {
+		if err := store.PauseSite(ctx, key, until); err != nil {
+			return fmt.Errorf("%w: persist site cooldown: %w", errSiteCooldownUnavailable, err)
+		}
+		return nil
+	}
+	if o.Cooldown == nil {
+		return fmt.Errorf("%w: no cooldown storage is configured", errSiteCooldownUnavailable)
+	}
+	return nil
 }
 
 func (o *Observer) channelItems(
 	ctx context.Context,
 	channel domain.Channel,
+	fetch domain.FetchOptions,
 ) ([]ports.ChannelFeedItem, string, string, error) {
 	items := []ports.ChannelFeedItem{}
 	etag, modified := channel.FeedETag, channel.FeedLastModified
-	if o.Feed != nil && channelIDURL(channel.ID) {
+	feedAvailable := o.Feed != nil && channelIDURL(channel.ID)
+	if feedAvailable {
 		feed, err := o.Feed.Fetch(ctx, channel, etag, modified)
 		if err == nil {
 			etag, modified = feed.ETag, feed.LastModified
 			if !feed.NotModified {
 				items = append(items, feed.Items...)
 			}
-		} else if !errors.Is(err, domain.ErrUnsupportedURL) {
-			return nil, etag, modified, err
+		} else {
+			if !errors.Is(err, domain.ErrUnsupportedURL) {
+				return nil, etag, modified, err
+			}
+			feedAvailable = false
 		}
 	}
-	if channel.Options.Backfill || o.Feed == nil || !channelIDURL(channel.ID) {
-		entries, err := o.backfillEntries(ctx, channel)
+	if feedAvailable && channel.Options.Backfill {
+		if err := o.backfillDueSections(ctx, channel, fetch); err != nil {
+			return nil, etag, modified, err
+		}
+	} else if !feedAvailable {
+		entries, err := o.backfillEntries(ctx, channel, fetch)
 		if err != nil {
 			return nil, etag, modified, err
 		}
-		for _, entry := range entries {
-			items = append(items, ports.ChannelFeedItem{
-				ID: entry.ID, URL: entry.URL, Title: entry.Title,
-			})
-		}
+		items = append(items, feedItemsFromEntries(entries)...)
 	}
 	return items, etag, modified, nil
 }
@@ -182,6 +291,7 @@ func (o *Observer) channelItems(
 func (o *Observer) backfillEntries(
 	ctx context.Context,
 	channel domain.Channel,
+	fetch domain.FetchOptions,
 ) ([]ports.Entry, error) {
 	target, err := links.Parse(channel.URL)
 	if err != nil {
@@ -201,7 +311,7 @@ func (o *Observer) backfillEntries(
 	var entries []ports.Entry
 	seen := make(map[string]bool)
 	for _, url := range urls {
-		found, err := o.Resolver.Entries(ctx, url, o.Fetch)
+		found, err := o.sectionEntries(ctx, url, fetch)
 		if err != nil {
 			return nil, err
 		}
@@ -216,18 +326,81 @@ func (o *Observer) backfillEntries(
 	return entries, nil
 }
 
+func (o *Observer) backfillDueSections(ctx context.Context, channel domain.Channel, fetch domain.FetchOptions) error {
+	checks, err := o.Channels.ListChannelBackfillChecks(ctx, channel.ID)
+	if err != nil {
+		return fmt.Errorf("list backfill schedule: %w", err)
+	}
+	target, err := links.Parse(channel.URL)
+	if err != nil {
+		return err
+	}
+	sections := make([]links.Section, 0, len(channel.Options.Sections))
+	seen := make(map[links.Section]bool)
+	for _, name := range channel.Options.Sections {
+		if section, ok := links.ParseSection(name); ok && !seen[section] {
+			sections = append(sections, section)
+			seen[section] = true
+		}
+	}
+	if len(sections) == 0 {
+		sections = links.DefaultSections()
+	}
+	for _, section := range sections {
+		if checks[string(section)].After(o.now()) {
+			continue
+		}
+		urls := links.SectionURLs(target, []links.Section{section})
+		if len(urls) != 1 {
+			return errors.New("cannot construct backfill section URL")
+		}
+		entries, err := o.sectionEntries(ctx, urls[0], fetch)
+		if err != nil {
+			return err
+		}
+		if err := o.Channels.AddPendingChannelItems(ctx, channel, feedItemsFromEntries(entries)); err != nil {
+			return fmt.Errorf("save backfill items: %w", err)
+		}
+		if err := o.Channels.SetChannelBackfillCheck(ctx, channel, string(section), o.now().Add(backfillInterval)); err != nil {
+			return fmt.Errorf("save backfill schedule: %w", err)
+		}
+	}
+	return nil
+}
+
+func (o *Observer) sectionEntries(ctx context.Context, url string, fetch domain.FetchOptions) ([]ports.Entry, error) {
+	paused, err := o.sitePaused(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if paused {
+		return nil, errSiteCooling
+	}
+	return o.Resolver.Entries(ctx, url, fetch)
+}
+
+func feedItemsFromEntries(entries []ports.Entry) []ports.ChannelFeedItem {
+	items := make([]ports.ChannelFeedItem, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, ports.ChannelFeedItem{ID: entry.ID, URL: entry.URL, Title: entry.Title})
+	}
+	return items
+}
+
 type observerItemResult struct {
-	queued  int
-	skipped int
-	changed int
+	queued   int
+	skipped  int
+	changed  int
+	deferred bool
 }
 
 func (o *Observer) processItem(
 	ctx context.Context,
 	channel *domain.Channel,
 	item ports.ChannelFeedItem,
+	fetch domain.FetchOptions,
 ) (observerItemResult, error) {
-	info, err := o.Resolver.Probe(ctx, item.URL, o.Fetch)
+	info, err := o.Resolver.Probe(ctx, item.URL, fetch)
 	if err != nil {
 		return observerItemResult{}, err
 	}
@@ -262,7 +435,7 @@ func (o *Observer) processChangedItem(
 	changed bool,
 ) (observerItemResult, error) {
 	if observerUnavailable(info) {
-		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
+		_, recordErr := o.Channels.UpsertChannelObservation(ctx, *channel, observation)
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
 	}
 	existing, found, err := o.Archive.Find(ctx, info)
@@ -270,17 +443,18 @@ func (o *Observer) processChangedItem(
 		return observerItemResult{}, err
 	}
 	if found && existing.HasMedia {
-		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
+		_, recordErr := o.Channels.UpsertChannelObservation(ctx, *channel, observation)
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
 	}
 	size := estimatedObserverBytes(info)
 	if !observerQuotaAvailable(channel, size) {
-		return observerItemResult{skipped: 1, changed: boolValue(changed)}, nil
+		return observerItemResult{skipped: 1, changed: boolValue(changed), deferred: true}, nil
 	}
-	_, err = o.Jobs.Enqueue(ctx, domain.Job{
+	_, err = o.Jobs.EnqueueForChannel(ctx, *channel, domain.Job{
 		URL: info.WebpageURL,
 		Options: domain.JobOptions{
 			Collection: channel.Collection,
+			ChannelID:  channel.ID,
 			Fetch:      o.Fetch,
 			Chat:       channel.Options.Chat,
 		},
@@ -294,7 +468,7 @@ func (o *Observer) processChangedItem(
 	}
 	channel.DailyVideoCount++
 	channel.DailyByteCount += size
-	_, err = o.Channels.UpsertObservation(ctx, observation)
+	_, err = o.Channels.UpsertChannelObservation(ctx, *channel, observation)
 	return observerItemResult{queued: 1, changed: boolValue(changed)}, err
 }
 

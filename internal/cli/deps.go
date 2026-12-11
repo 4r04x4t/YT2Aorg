@@ -33,6 +33,8 @@ type Deps struct {
 	NewJobs func(ctx context.Context, cfg config.Config, paths config.Paths) (JobService, error)
 	// NewChannels opens channel management for `yt2aorg channels`.
 	NewChannels func(ctx context.Context, cfg config.Config, paths config.Paths) (ChannelService, error)
+	// NewAccess opens encrypted proxy and cookie-session management.
+	NewAccess func(ctx context.Context, cfg config.Config, paths config.Paths) (AccessService, error)
 	// Serve runs the self-hosted dispatcher and attached interfaces until ctx
 	// is cancelled or a fatal service error occurs.
 	Serve func(ctx context.Context, cfg config.Config, paths config.Paths) error
@@ -82,6 +84,8 @@ type Checker interface {
 type Setup interface {
 	// InstallTools installs or updates yt-dlp and Deno into paths.Bin.
 	InstallTools(ctx context.Context, paths config.Paths, progress func(string)) error
+	// EnsureSecretKey creates or validates the key used to encrypt access data.
+	EnsureSecretKey(ctx context.Context, paths config.Paths) error
 	// HasCredentials reports whether Internet Archive keys are configured.
 	HasCredentials() bool
 	// SaveCredentials writes the keys to the internetarchive ia.ini with
@@ -122,5 +126,18 @@ type ChannelService interface {
 	Pause(ctx context.Context, id string) error
 	Resume(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
+	Close() error
+}
+
+// AccessService exposes encrypted proxy and cookie-session management.
+type AccessService interface {
+	SaveProxy(ctx context.Context, proxy domain.Proxy) error
+	TestProxy(ctx context.Context, id string, userID int64) error
+	ListProxies(ctx context.Context, filter domain.ProxyFilter) ([]domain.Proxy, error)
+	RemoveProxy(ctx context.Context, id string, userID int64) error
+	ImportSession(ctx context.Context, session domain.CookieSession, cookies []byte) (domain.CookieSession, error)
+	ListSessions(ctx context.Context, filter domain.SessionFilter) ([]domain.CookieSession, error)
+	RemoveSession(ctx context.Context, id string, userID int64) error
+	RecoverLegacy(ctx context.Context, kind, id string, owner int64) error
 	Close() error
 }

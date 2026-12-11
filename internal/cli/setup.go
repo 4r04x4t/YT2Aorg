@@ -23,10 +23,10 @@ func newSetupCmd(deps Deps, u *ui) *cobra.Command {
 	var f setupFlags
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Install yt-dlp and Deno and configure your Internet Archive keys",
+		Short: "Install tools, configure Internet Archive keys, and prepare encrypted storage",
 		Long: "Guided setup: installs or updates yt-dlp and Deno (checksum-verified), asks for your\n" +
 			"Internet Archive S3 keys (the secret is not echoed) and stores them in ia.ini with\n" +
-			"owner-only permissions, then runs `yt2aorg check`.\n\n" +
+			"owner-only permissions, creates an owner-only encryption key, then runs `yt2aorg check`.\n\n" +
 			"--non-interactive asks nothing; with --save-keys it stores the keys from\n" +
 			"IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY (for scripts, containers and Colab).",
 		Args: cobra.NoArgs,
@@ -52,6 +52,10 @@ func runSetup(cmd *cobra.Command, deps Deps, u *ui, f setupFlags) error {
 	if err != nil {
 		return err
 	}
+	if err := deps.Setup.EnsureSecretKey(cmd.Context(), paths); err != nil {
+		return fmt.Errorf("prepare encrypted storage: %w", err)
+	}
+	_, _ = fmt.Fprintln(out, u.t("cli.setup.secret_key_ready"))
 	if !f.skipTools {
 		progress := func(msg string) { _, _ = fmt.Fprintln(out, "  "+msg) }
 		_, _ = fmt.Fprintln(out, u.t("cli.setup.installing_into", "dir", paths.Bin))

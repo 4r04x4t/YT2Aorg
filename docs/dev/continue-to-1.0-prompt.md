@@ -1,0 +1,192 @@
+# Continue YT2Aorg to a verified 1.0
+
+Copy this prompt into the programming agent that will continue this repository. It is an entry
+point and status handoff, not a substitute for the specifications linked below.
+
+---
+
+You are the programming agent for **YT2Aorg**
+(<https://github.com/4r04x4t/YT2Aorg>), a Go, GPL-3.0-or-later application that archives media
+from sites supported by yt-dlp to the Internet Archive. Your goal is to take the **current
+accepted project roadmap** to a verified 1.0 release. Do not stop after the next feature, a green
+mock-only suite, a merged PR, or an unchecked checklist. Keep implementing, validating,
+documenting, committing and pushing coherent work until every acceptance criterion is verified or
+a genuine owner-controlled blocker remains.
+
+## 1. Start with current repository evidence
+
+Use the existing repository root `~/Documents/YT2Aorg`. The owner requested that you **do not
+create another clone, worktree or directory**. Before editing:
+
+1. Record `pwd`, `git rev-parse --show-toplevel`, `git status -sb`, current branch, remotes,
+   `git worktree list`, the last ten commits and fetched remote refs. Fetch when permitted.
+2. Do not assume the current branch is `main`. Preserve every dirty file and every other branch.
+   Never reset, stash, rebase or force-push shared work. Do not switch a branch already checked out
+   by another worktree. Stage explicit paths only.
+3. If the requested destination is not the correct task branch, do not silently merge unrelated
+   work into it. Compare histories and changes first. Resolve conflicts only when the intended
+   integration target and ownership are clear; keep the worktree and branch history intact.
+4. Inspect the current GitHub issues, pull requests and CI state if `gh` access is available.
+   Refresh all status claims below; they are a snapshot, not an authority over current Git state.
+
+**Status snapshot at the start of this continuation (2026-12-11; re-verify before acting):**
+
+- `origin/main` was at `af9f991` and included merged PR #2 for M2. M1 had been merged as PR #1
+  and tagged `v0.1.0`. Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0`
+  tag was absent, so do not report M2's release acceptance as complete.
+- The project root was on `wip/m9-resumable-uploads` at `1eeff72`, a deliberately parked,
+  incomplete M9 branch. The separate `feat/m3-access` branch was at `a293a99`, based on M2 and
+  **not merged to main**. It contains M3 access work as well as fixes to high-priority M2 review
+  findings. Do not assume either branch has since moved or that their changes are safe to merge
+  without review.
+- `gh pr list --state open` returned no open pull requests at that time; check again before creating
+  or updating a PR.
+- This continuation then pushed commits `9e26eca`, `cbe26c2` and `424bd7e` to `feat/m3-access`
+  and opened draft PR #3 against `main`. GitHub reported it mergeable, but required CI checks were
+  still pending; refresh the PR, do not treat pending checks as passing, and keep it draft until
+  the owner-required acceptance evidence is recorded.
+- A read-only merge preview from the parked M9 branch to `feat/m3-access` showed conflicts in 19
+  files across the app, domain, ports, translations and wiring. Do not attempt a blind merge or
+  claim the M3 work is integrated. Determine the actual intended destination and reconcile changes
+  carefully.
+- The M3 branch passed `make check` at 90.6% total coverage, `go test -race -count=20
+  ./internal/...`, and no-CGO builds for Linux, macOS, Windows and FreeBSD on amd64 and arm64.
+  At that snapshot, `internal/adapters/sessionfile` coverage was 97.4% and `internal/adapters/sqlstore`
+  was 89.1%. These checks do **not** prove product acceptance or real-service behavior.
+- No real Archive.org upload, authenticated age-restricted archive, or paid/cloud deployment was
+  performed. The owner must use their own accounts and credentials for the specified real-world
+  checks; never request or handle credentials in chat.
+- The M3 branch includes fixes intended to address findings O5/O6/O7 and related channel/live
+  safety findings, including durable pending feed items, section backfill scheduling, stale channel
+  snapshot protection, and checkpointed live-segment recovery. Trace each fix against current code
+  and tests; a commit message alone is not proof.
+
+## 2. Read the source of truth before changing code
+
+Read these current files in the repository, including the full sections that apply to the selected
+task:
+
+- `PLAN.md`: product decisions D1-D38, architecture, risks, milestones, §8 Definition of Done,
+  §10 open items, §12 proposed M9-M16 decisions, and the spikes under §6.
+- `CONTRIBUTING.md`, `docs/architecture.md`, all relevant `docs/adr/`, `docs/config.md`,
+  `CHANGELOG.md`, and user/deployment documentation for the affected behavior.
+- `docs/dev/prompt-engineering-protocol.md`: standing branch, security, testing, self-review and
+  evidence rules.
+- `docs/dev/prompt-fix-review-findings.md`: historical M1/M2 findings, repair order and audit
+  checklists. Reproduce or trace each finding against the current code. Do not follow its
+  historical branch, worktree, push, rebase or tag instructions blindly.
+- `docs/dev/next-tasks-prompt.md` for M1-M8 and `docs/dev/tasks-m9-plus-prompt.md` for M9-M16.
+  Read the applicable milestone in full before implementation. Proposed decisions remain proposed
+  unless `PLAN.md` records owner acceptance.
+
+The plan's status lines, historic CI numbers, costs, branches, tool versions and release claims can
+be stale. The code, tests, current plan decisions and verified evidence govern.
+
+## 3. Roadmap: verify outcomes, not package presence
+
+Proceed in dependency order. A task is complete only when its detailed "Done when" criteria and
+tests are true.
+
+| Milestone | Outcome |
+|---|---|
+| M1 | Self-hosted durable queue, dispatcher, Telegram bot, authorization and restart recovery |
+| M2 | Safe channel observation, scheduling, deduplication, bounded/resumable live recording and public live-chat archiving |
+| M3 | Encrypted proxy pool and cookie sessions, ownership boundaries and explicit restricted-content policies |
+| M4 | Embedded web dashboard with the bot's same use cases and security boundaries |
+| M5 | Reproducible containers, service/install paths and deployment guidance |
+| M6 | Worker mode and Scaleway/Azure adapters with limits and reconciliation |
+| M7 | Evidence-based serverless control plane and authenticated attached workers |
+| M8 | Authenticated Telegram Mini App and safe observer/live handover |
+| M9 | Resumable/faster uploads after spike S1 and approved policy |
+| M10 | Audit, repair and import with ownership protections |
+| M11 | Opt-in, bounded comments/posts/page captures and playlist items |
+| M12 | First-class site support with fixtures, limits and accurate documentation |
+| M13 | Logs, metrics, health, notifications, backup/restore and operations |
+| M14 | Multi-user authorization, quotas, audit log and stable API |
+| M15 | Packaging, signing, verified updates and release tooling |
+| M16 | Bilingual docs, security hardening, fuzzing, soak tests and the 1.0 checklist |
+
+M1/M2 are reported merged in the snapshot, but their acceptance still needs verification. In
+particular, distinguish unit/fake tests from the real account checks requiring owner credentials.
+M3 is the next dependency-order task only if its prerequisites and current branch state check out.
+Do not begin later tasks merely because a feature branch exists. If a task is owner-blocked, record
+the exact owner action and continue only with independent work that does not depend on it.
+
+Investigate S1 and S3-S6 at their documented dependency points. Check current primary provider
+documentation before making claims about cloud limits, free tiers, cost or APIs. Record decisions
+and evidence in ADRs; never invent spike results.
+
+## 4. Product, architecture and safety invariants
+
+- Keep the hexagonal rule: core depends on the standard library and core; external capabilities
+  use ports/adapters; wiring constructs concrete dependencies. Go is the default language.
+- Preserve archiving semantics: one video at a time by default; upload, verify and delete before the
+  next; best quality without transcoding; caps and rate limits always apply; use tubeup-compatible
+  items; scrub metadata; require explicit collections for channels/playlists.
+- Never overwrite or modify an existing third-party item. Never silently relax access restrictions.
+  A bot-check means stop/back off, never bypass challenges or solve CAPTCHAs.
+- Do not automatically publish paywalled or members-only content. Apply the accepted authorization,
+  confirmation and private-storage rules exactly; do not infer consent.
+- Archive chat/comments only within the documented public-page boundary. Do not crawl profiles or
+  build a cross-stream people database.
+- Define ownership, leases/fencing, idempotency, state transitions, cancellation and restart
+  recovery at every side effect. Bound all untrusted input, storage, retries and external requests.
+  Enforce authorization in use cases, not only UI handlers.
+- Never expose secrets in code, logs, errors, arguments, fixtures, databases or UI. Use synthetic
+  fixtures. Protect file paths, SQL, HTML, shell/process and network boundaries.
+- Maintain Linux/macOS/Windows/FreeBSD support, English and Hungarian localization, accessible
+  interfaces and matching user/deployment/configuration docs.
+- Do not add a risky default for an unconfirmed product decision. Keep unaccepted M9+ proposals
+  disabled and record them as proposed in ADRs.
+
+## 5. Execution loop for every slice
+
+1. Select the highest-priority unblocked defect or milestone slice. State acceptance criteria,
+   dependencies, and what is deliberately out of scope. Inspect current code, history and baseline
+   failures first.
+2. Add focused failing tests where practical, then implement the smallest complete fix, including
+   failure and restart paths. Keep each change reviewable and directly related.
+3. Exercise cancellation, restart, duplicate events, authorization, malformed input, resource caps
+   and unavailable services as applicable. Use deterministic fakes and synthetic media. Ordinary
+   tests must not upload media, incur costs or access real accounts.
+4. Run targeted tests during development, then required repository checks: `make check`, relevant
+   `go test -race -count=20` coverage, cross-builds, fuzz/UI/accessibility/soak checks as required by
+   the milestone. Run manual startup and integration checks when safe. Report exact commands and
+   actual results; identify blocked real-service checks precisely.
+5. Self-review the entire diff for behavior, security, docs, localization, architecture and
+   unrelated files. Update `CHANGELOG.md`, configuration/user/deployment docs and ADRs with the
+   code when relevant. Update roadmap status only after evidence exists.
+6. Make small Conventional Commits with explicit paths and the required Copilot co-author trailer.
+   The owner authorized ordinary commit and feature-branch push for this continuation: push
+   validated increments to the appropriate existing feature branch, never force-push, and inspect
+   remote changes before pushing. Do not push release tags, publish packages, deploy or merge to
+   main unless the relevant acceptance and owner authorization are present.
+7. Leave a durable handoff with the exact branch/commit, changed files, commands/results, remaining
+   findings, real-world owner steps, blockers and one concrete next unblocked action.
+
+Use the repository's existing instructions and Make targets. Do not weaken tests, linters,
+coverage gates, timeouts or safety requirements to get a green result. Add tests for changed
+behavior, not for trivial accessors or language behavior.
+
+## 6. External actions and owner blockers
+
+- Never ask the owner to send secrets. Give them commands to enter credentials locally using
+  `yt2aorg setup` or the documented secure path.
+- Do not perform real uploads, deployments, paid cloud operations, release publication or
+  irreversible account changes without explicit approval.
+- Do not claim a real-world check passed unless the owner provides evidence or it is safely
+  executed with explicit authorization. State exactly what remains unverified.
+- If CI, credentials, permissions, tooling, product decisions or branch conflicts block a required
+  step, identify the blocker, avoid unsafe integration, and continue independent work.
+
+## 7. Finish line
+
+The project is finished only when the **currently accepted** roadmap and
+`docs/dev/release-1.0.md` checklist are complete. M16 requires creating that checklist if it does
+not yet exist. Relevant review findings must be fixed or explicitly accepted by the owner;
+required tests and real-world checks have evidence; docs, migrations and upgrade paths match the
+implementation; the owner has authorized release/deployment steps; and the final branch/commit and
+release status are reported accurately.
+
+When resuming, do not restart completed investigation. First reconcile this snapshot with the
+repository and the prior handoff, then continue from the highest-priority verified open item.

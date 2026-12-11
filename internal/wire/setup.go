@@ -3,11 +3,47 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/secretbox"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 )
+
+// EnsureSecretKey implements cli.Setup.
+func (w *wiring) EnsureSecretKey(_ context.Context, paths config.Paths) error {
+	getenv := w.sys.Getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	if getenv("YT2AORG_SECRET_KEY") != "" {
+		_, err := secretbox.LoadKey(getenv, "")
+		return err
+	}
+	if paths.Config == "" {
+		return errors.New("configuration directory is empty")
+	}
+	if err := os.MkdirAll(paths.Config, 0o700); err != nil {
+		return fmt.Errorf("create configuration directory: %w", err)
+	}
+	path := paths.SecretKeyFile()
+	if _, err := os.Lstat(path); err == nil {
+		_, err = secretbox.LoadKey(getenv, path)
+		return err
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect secret key file: %w", err)
+	}
+	if err := secretbox.CreateKeyFile(path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			_, loadErr := secretbox.LoadKey(getenv, path)
+			return loadErr
+		}
+		return err
+	}
+	return nil
+}
 
 // InstallTools implements cli.Setup: yt-dlp is required; Deno is reported but
 // not fatal where no official build exists (FreeBSD).

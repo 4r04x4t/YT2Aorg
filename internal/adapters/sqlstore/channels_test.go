@@ -287,10 +287,14 @@ func TestChannelSchemaMigratesFromVersionOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = store.db.ExecContext(t.Context(), `
+		DROP TABLE channel_backfill_state;
+		DROP TABLE channel_pending_items;
 		DROP TABLE channel_observations;
 		DROP TABLE channels;
 		DROP TABLE site_cooldowns;
 		DROP TABLE live_segments;
+		DROP TABLE cookie_sessions;
+		DROP TABLE proxies;
 		ALTER TABLE jobs DROP COLUMN kind;
 		ALTER TABLE jobs DROP COLUMN live_from_start;
 		ALTER TABLE jobs DROP COLUMN first_captured_at;

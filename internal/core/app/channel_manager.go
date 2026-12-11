@@ -59,7 +59,7 @@ func (m *ChannelManager) Add(ctx context.Context, input ChannelAdd) (domain.Chan
 		Auto: input.Auto, UserID: input.UserID, ChatID: input.ChatID,
 		NextCheck: m.now(),
 	}
-	if err := m.Channels.UpsertChannel(ctx, channel); err != nil {
+	if err := m.Channels.CreateChannel(ctx, channel); err != nil {
 		return domain.Channel{}, err
 	}
 	return m.Channels.GetChannel(ctx, id)
@@ -88,14 +88,8 @@ func (m *ChannelManager) Update(ctx context.Context, channel domain.Channel) err
 	if err := validChannelCollection(channel.Collection); err != nil {
 		return err
 	}
-	current, err := m.Get(ctx, channel.ID)
-	if err != nil {
-		return err
-	}
-	channel.URL = current.URL
-	channel.CreatedAt = current.CreatedAt
 	channel.Options = options
-	return m.channelStore().UpsertChannel(ctx, channel)
+	return m.channelStore().UpdateChannelPolicy(ctx, channel)
 }
 
 // Pause disables automatic scans but keeps registry history.
@@ -113,13 +107,18 @@ func (m *ChannelManager) Remove(ctx context.Context, id string) error {
 	return m.channelStore().DeleteChannel(ctx, id)
 }
 
+// SetPausedIfCurrent changes the channel previously checked by the caller.
+func (m *ChannelManager) SetPausedIfCurrent(ctx context.Context, channel domain.Channel, paused bool) error {
+	return m.channelStore().SetChannelPausedIfCurrent(ctx, channel, paused)
+}
+
+// RemoveIfCurrent removes the channel previously checked by the caller.
+func (m *ChannelManager) RemoveIfCurrent(ctx context.Context, channel domain.Channel) error {
+	return m.channelStore().DeleteChannelIfCurrent(ctx, channel)
+}
+
 func (m *ChannelManager) setPaused(ctx context.Context, id string, paused bool) error {
-	channel, err := m.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	channel.Paused = paused
-	return m.channelStore().UpsertChannel(ctx, channel)
+	return m.channelStore().SetChannelPaused(ctx, id, paused)
 }
 
 func (m *ChannelManager) canonicalChannel(

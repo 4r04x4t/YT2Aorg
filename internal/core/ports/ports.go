@@ -78,6 +78,7 @@ type JobStore interface {
 	// Enqueue persists a job once, returning an existing unfinished job for
 	// the same URL instead of creating a duplicate.
 	Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
+	EnqueueForChannel(ctx context.Context, channel domain.Channel, job domain.Job) (domain.Job, error)
 	// Lease claims the next runnable job. ok is false when no job is ready.
 	Lease(ctx context.Context, owner string, ttl time.Duration) (job domain.Job, ok bool, err error)
 	// Heartbeat renews an owned lease.
@@ -103,15 +104,47 @@ type JobStore interface {
 	Stats(ctx context.Context) (domain.JobStats, error)
 }
 
+// SecretBox encrypts and authenticates a value before it is persisted.
+type SecretBox interface {
+	Seal(plaintext []byte) (string, error)
+	Open(ciphertext string) ([]byte, error)
+}
+
+// AccessStore persists encrypted proxy credentials and cookie sessions.
+type AccessStore interface {
+	UpsertProxy(ctx context.Context, proxy domain.Proxy) error
+	GetProxy(ctx context.Context, id string) (domain.Proxy, error)
+	ListProxies(ctx context.Context, filter domain.ProxyFilter) ([]domain.Proxy, error)
+	SetProxyHealth(ctx context.Context, id string, userID int64, cooldownUntil time.Time) error
+	DeleteProxy(ctx context.Context, id string, userID int64) error
+	UpsertSession(ctx context.Context, session domain.CookieSession) error
+	GetSession(ctx context.Context, id string) (domain.CookieSession, error)
+	ListSessions(ctx context.Context, filter domain.SessionFilter) ([]domain.CookieSession, error)
+	SetSessionHealth(ctx context.Context, id string, userID int64, cooldownUntil time.Time) error
+	DeleteSession(ctx context.Context, id string, userID int64) error
+}
+
 // ChannelStore persists watched sources and their public feed observations.
 type ChannelStore interface {
 	UpsertChannel(ctx context.Context, channel domain.Channel) error
+	CreateChannel(ctx context.Context, channel domain.Channel) error
+	UpdateChannelPolicy(ctx context.Context, channel domain.Channel) error
+	UpdateChannelScan(ctx context.Context, channel domain.Channel) error
+	SetChannelPaused(ctx context.Context, id string, paused bool) error
+	SetChannelPausedIfCurrent(ctx context.Context, channel domain.Channel, paused bool) error
 	GetChannel(ctx context.Context, id string) (domain.Channel, error)
 	ListChannels(ctx context.Context, filter domain.ChannelFilter, page domain.ChannelPage) ([]domain.Channel, error)
 	DeleteChannel(ctx context.Context, id string) error
+	DeleteChannelIfCurrent(ctx context.Context, channel domain.Channel) error
 	UpsertObservation(ctx context.Context, observation domain.ChannelObservation) (changed bool, err error)
+	UpsertChannelObservation(ctx context.Context, channel domain.Channel, observation domain.ChannelObservation) (changed bool, err error)
 	GetObservation(ctx context.Context, channelID, videoID string) (domain.ChannelObservation, error)
 	ListObservations(ctx context.Context, channelID string, page domain.ChannelPage) ([]domain.ChannelObservation, error)
+	AddPendingChannelItems(ctx context.Context, channel domain.Channel, items []ChannelFeedItem) error
+	ListPendingChannelItems(ctx context.Context, channelID string, afterSequence int64) ([]PendingChannelItem, error)
+	RemovePendingChannelItem(ctx context.Context, channel domain.Channel, item ChannelFeedItem) error
+	ListChannelBackfillChecks(ctx context.Context, channelID string) (map[string]time.Time, error)
+	SetChannelBackfillCheck(ctx context.Context, channel domain.Channel, section string, next time.Time) error
 }
 
 // ChannelFeedItem is one public feed entry.
@@ -121,6 +154,20 @@ type ChannelFeedItem struct {
 	Title       string
 	PublishedAt time.Time
 	UpdatedAt   time.Time
+}
+
+// PendingChannelItem identifies a durably queued feed item.
+type PendingChannelItem struct {
+	Sequence int64
+	Item     ChannelFeedItem
+}
+
+// Key identifies a feed item consistently across fetches.
+func (item ChannelFeedItem) Key() string {
+	if item.ID != "" {
+		return item.ID
+	}
+	return item.URL
 }
 
 // ChannelFeedResult is one conditional feed response.

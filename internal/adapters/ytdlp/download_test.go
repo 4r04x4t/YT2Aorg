@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,23 +23,42 @@ func TestLiveRecorderArgumentsKeepStreamCopy(t *testing.T) {
 		ResumeSequence: 3, SegmentDuration: 30 * time.Minute, Chat: domain.ChatMessages,
 	}
 	ytArgs := liveYtDlpArgs(request)
+	if index := slices.Index(ytArgs, "-f"); index < 0 || index+1 >= len(ytArgs) || ytArgs[index+1] != "b" {
+		t.Errorf("live recording must select a single audio/video format: %q", ytArgs)
+	}
 	if !slices.Contains(ytArgs, "live_chat") || !slices.Contains(ytArgs, "--write-subs") {
 		t.Errorf("yt-dlp chat args missing: %q", ytArgs)
 	}
-	for _, want := range []string{"--wait-for-video", "--live-from-start", "-o", "-"} {
+	for _, want := range []string{"--wait-for-video", "-o", "-"} {
 		if !slices.Contains(ytArgs, want) {
 			t.Errorf("yt-dlp args %q lack %q", ytArgs, want)
 		}
 	}
+	if index := slices.Index(ytArgs, "--wait-for-video"); index < 0 || index+1 >= len(ytArgs) {
+		t.Errorf("yt-dlp args %q do not specify a live wait interval", ytArgs)
+	} else if seconds, err := strconv.Atoi(ytArgs[index+1]); err != nil || seconds <= 0 {
+		t.Errorf("yt-dlp args %q do not specify a positive live wait interval", ytArgs)
+	}
 	ffArgs := liveFFmpegArgs(request)
 	joined := strings.Join(ffArgs, " ")
-	for _, want := range []string{"-c copy", "-f segment", "1800", "-segment_start_number 3", "video-%06d.mkv"} {
+	for _, want := range []string{"-c copy", "-f segment", "1800", "-segment_start_number 3", "-n", "video-%06d.mkv"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("ffmpeg args %q lack %q", ffArgs, want)
 		}
 	}
 	if err := validateLiveRequest(ports.LiveRecordRequest{}); err == nil {
 		t.Fatal("invalid live request accepted")
+	}
+}
+
+func TestLiveRecorderRequestsStartOnlyOnFirstAttempt(t *testing.T) {
+	request := ports.LiveRecordRequest{ResumeSequence: 1}
+	if !slices.Contains(liveYtDlpArgs(request), "--live-from-start") {
+		t.Fatal("initial recording must request the beginning")
+	}
+	request.ResumeSequence = 3
+	if slices.Contains(liveYtDlpArgs(request), "--live-from-start") {
+		t.Fatal("resumed recording must not replay from the beginning")
 	}
 }
 

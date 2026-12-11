@@ -115,11 +115,19 @@ func TestArchiveCommandFlagsOverrideConfig(t *testing.T) {
 		o.Fetch.Proxy != "http://cfg:1" || o.Fetch.Streams != domain.StreamsSeparate {
 		t.Errorf("opts = %+v", o)
 	}
+	assertExplicitCookieOption(t, o.Fetch)
 	if got := h.gotCfg.Collection; got != "from_flag" {
 		t.Errorf("config collection = %q", got)
 	}
 	if m := o.Meta; len(m["subject"]) != 1 || m["language"][0] != "eng" {
 		t.Errorf("meta = %v", m)
+	}
+}
+
+func assertExplicitCookieOption(t *testing.T, fetch domain.FetchOptions) {
+	t.Helper()
+	if !fetch.CookiesExplicit || fetch.ProxyExplicit {
+		t.Fatal("explicit credential flags were not preserved")
 	}
 }
 

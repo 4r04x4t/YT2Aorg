@@ -25,7 +25,7 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 4
+	schemaVersion = 12
 )
 
 //go:embed migrations/001_jobs.sql
@@ -40,6 +40,30 @@ var channelSchema string
 //go:embed migrations/004_live.sql
 var liveSchema string
 
+//go:embed migrations/005_access.sql
+var accessSchema string
+
+//go:embed migrations/006_needs_session.sql
+var needsSessionSchema string
+
+//go:embed migrations/007_access_owner.sql
+var accessOwnerSchema string
+
+//go:embed migrations/008_session_health.sql
+var sessionHealthSchema string
+
+//go:embed migrations/009_access_site.sql
+var accessSiteSchema string
+
+//go:embed migrations/010_pending_feed.sql
+var pendingFeedSchema string
+
+//go:embed migrations/011_backfill_state.sql
+var backfillStateSchema string
+
+//go:embed migrations/012_channel_revision.sql
+var channelRevisionSchema string
+
 const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 	lease_expires, identifier, item_url, error_kind, error_message, user_id,
 	chat_id, message_id, created_at, updated_at, started_at, finished_at,
@@ -47,8 +71,9 @@ const jobColumns = `id, url, options, state, attempts, not_before, lease_owner,
 
 // Store is a SQLite-backed JobStore.
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db        *sql.DB
+	now       func() time.Time
+	secretBox ports.SecretBox
 }
 
 // Option configures a Store.
@@ -57,6 +82,11 @@ type Option func(*Store)
 // WithNow replaces the clock used for leases and timestamps.
 func WithNow(now func() time.Time) Option {
 	return func(s *Store) { s.now = now }
+}
+
+// WithSecretBox configures encryption for proxy and cookie-session values.
+func WithSecretBox(box ports.SecretBox) Option {
+	return func(s *Store) { s.secretBox = box }
 }
 
 // Open creates or opens the queue database at path and applies migrations.
@@ -120,6 +150,18 @@ func (s *Store) Close() error {
 // Enqueue persists job once. A matching unfinished URL returns the existing
 // job and preserves its original options and owner.
 func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error) {
+	return s.enqueue(ctx, nil, job)
+}
+
+// EnqueueForChannel creates a job only while the observed policy is current.
+func (s *Store) EnqueueForChannel(ctx context.Context, channel domain.Channel, job domain.Job) (domain.Job, error) {
+	if job.Options.ChannelID != channel.ID {
+		return domain.Job{}, errors.New("enqueue channel job: channel mismatch")
+	}
+	return s.enqueue(ctx, &channel, job)
+}
+
+func (s *Store) enqueue(ctx context.Context, channel *domain.Channel, job domain.Job) (domain.Job, error) {
 	if strings.TrimSpace(job.URL) == "" {
 		return domain.Job{}, errors.New("enqueue job: URL is empty")
 	}
@@ -129,6 +171,11 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 		return domain.Job{}, fmt.Errorf("enqueue job: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if channel != nil {
+		if err := checkChannelSnapshot(ctx, tx, *channel); err != nil {
+			return domain.Job{}, err
+		}
+	}
 	existing, ok, err := findUnfinished(ctx, tx, job.URL)
 	if err != nil {
 		return domain.Job{}, err
@@ -256,22 +303,26 @@ func (s *Store) Update(ctx context.Context, job domain.Job) error {
 	return leaseResult("update job", result, err)
 }
 
-// Complete marks a job done, skipped, blocked or cancelled and clears its
+// Complete records a terminal or parked job state and clears its
 // lease. It never changes the owner of a different lease.
 func (s *Store) Complete(ctx context.Context, job domain.Job) error {
 	if !terminalState(job.State) {
 		return fmt.Errorf("complete job: state %q is not terminal", job.State)
 	}
+	options, err := json.Marshal(job.Options.Durable())
+	if err != nil {
+		return fmt.Errorf("complete job: encode options: %w", err)
+	}
 	now := s.now().UTC()
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
-		SET state = ?, identifier = ?, item_url = ?, error_kind = ?,
+		SET state = ?, options = ?, identifier = ?, item_url = ?, error_kind = ?,
 			error_message = ?, message_id = ?, live_from_start = ?,
 			first_captured_at = ?, lease_owner = '', lease_expires = '',
 			updated_at = ?, finished_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')
 		  AND julianday(lease_expires) > julianday(?)`,
-		job.State, job.Identifier, job.ItemURL, job.ErrorKind, job.ErrorMessage,
+		job.State, string(options), job.Identifier, job.ItemURL, job.ErrorKind, job.ErrorMessage,
 		job.MessageID, boolValue(job.LiveFromStart), timeValue(job.FirstCapturedAt),
 		timeValue(now), timeValue(now), job.ID, job.LeaseOwner, timeValue(now))
 	return leaseResult("complete job", result, err)
@@ -343,14 +394,14 @@ func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error
 		return fmt.Errorf("retry job: read: %w", err)
 	}
 	switch domain.JobState(state) {
-	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled:
+	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession, domain.JobCancelled:
 	default:
 		return domain.ErrJobNotFound
 	}
 	var unfinished int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs
 		WHERE url = ? AND id <> ? AND state IN
-		('queued', 'leased', 'downloading', 'uploading', 'verifying', 'blocked')`,
+		('queued', 'leased', 'downloading', 'uploading', 'verifying', 'blocked', 'needs_session')`,
 		url, id).Scan(&unfinished); err != nil {
 		return fmt.Errorf("retry job: conflict: %w", err)
 	}
@@ -360,7 +411,7 @@ func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error
 	result, err := tx.ExecContext(ctx, `UPDATE jobs
 		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
 			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
-		WHERE id = ? AND state IN ('done', 'failed', 'skipped', 'blocked', 'cancelled')`,
+		WHERE id = ? AND state IN ('done', 'failed', 'skipped', 'blocked', 'needs_session', 'cancelled')`,
 		timeValue(notBefore.UTC()), timeValue(now), id)
 	if err != nil {
 		return fmt.Errorf("retry job: %w", err)
@@ -534,7 +585,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		_ = tx.Rollback()
 		return fmt.Errorf("job database version %d is newer than this binary supports", current)
 	}
-	migrations := []string{initialSchema, siteCooldownSchema, channelSchema, liveSchema}
+	migrations := []string{initialSchema, siteCooldownSchema, channelSchema, liveSchema, accessSchema, needsSessionSchema, accessOwnerSchema, sessionHealthSchema, accessSiteSchema, pendingFeedSchema, backfillStateSchema, channelRevisionSchema}
 	for version := current + 1; version <= schemaVersion; version++ {
 		if _, err := tx.ExecContext(ctx, migrations[version-1]); err != nil {
 			_ = tx.Rollback()
@@ -610,7 +661,7 @@ func sqliteURLPath(path string) string {
 func findUnfinished(ctx context.Context, tx *sql.Tx, url string) (domain.Job, bool, error) {
 	row := tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs
 		WHERE url = ? AND state IN ('queued', 'leased', 'downloading',
-			'uploading', 'verifying', 'blocked')`, url)
+			'uploading', 'verifying', 'blocked', 'needs_session')`, url)
 	job, err := scanJob(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -708,7 +759,7 @@ func activeState(state domain.JobState) bool {
 
 func terminalState(state domain.JobState) bool {
 	switch state {
-	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled:
+	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession, domain.JobCancelled:
 		return true
 	default:
 		return false

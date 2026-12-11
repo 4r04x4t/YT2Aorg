@@ -9,19 +9,21 @@ today; the [plan](../PLAN.md) lists what comes next.
 cmd/yt2aorg/            main: builds the context, calls wire.Deps and cli.Execute
 internal/
   buildinfo/            version metadata stamped in at build time
-  cli/                  cobra commands (archive, check, setup, version); thin, no business logic
+  cli/                  cobra commands (archive, check, setup, access, jobs, channels)
   config/               paths per platform, YAML configuration loading and validation
   wire/                 composition root: builds the adapters and use cases for the CLI
   core/                 standard library only
     domain/             video info, Internet Archive item, error sentinels
     ports/              interfaces the core needs (Resolver, Downloader, Archive,
-                        DiskSpace, DataBudget, JobStore, Notifier, BotCheckRecovery)
+                        DiskSpace, DataBudget, JobStore, AccessStore, SecretBox, Notifier,
+                        BotCheckRecovery)
+    access/             encrypted session import, proxy and session selection policies
     app/                use cases: the Archiver pipeline, report, worker pool, Dispatcher
     metadata/           tubeup-compatible identifiers, file names and metadata
     links/              parses pasted links into canonical targets (no network I/O)
     i18n/               message catalogs (English, Hungarian) and lookup
   adapters/
-    sqlstore/           ports.JobStore: durable SQLite queue, leases and migrations
+    sqlstore/           durable SQLite jobs, access records, leases and migrations
     rss/                ports.ChannelFeed: conditional YouTube Atom feed polling
     iarchive/           ports.Archive: archive.org metadata, search and IA-S3 upload
     ytdlp/              ports.Resolver and ports.Downloader: runs yt-dlp
@@ -29,6 +31,8 @@ internal/
     tools/              finds yt-dlp, Deno and ffmpeg; installs yt-dlp and Deno (setup, check)
     disk/               ports.DiskSpace: free space per directory
     budget/             ports.DataBudget: data cap counted in a JSON file
+    secretbox/          ports.SecretBox: AES-256-GCM envelopes and private master-key files
+    sessionfile/        short-lived private cookie files passed to yt-dlp
     terminal/           cli.Prompt: reads answers and secrets from the terminal
 deploy/                 install.sh, install.ps1, Colab notebook
 ```
@@ -70,7 +74,8 @@ Every video ends with one status:
 | `done` | uploaded and verified |
 | `planned` | `--dry-run`: the run stops after the policy check and reports the planned item |
 | `skipped` | already archived, members-only (unless allowed), or a live stream that has not finished |
-| `blocked` | bot check, age-restricted without cookies, or data cap reached |
+| `blocked` | bot check or data cap reached |
+| `needs_session` | age-restricted content requires an age-verified session |
 | `failed` | any other error |
 
 - Already archived videos are found before anything is downloaded.
@@ -92,8 +97,11 @@ Internet Archive client and yt-dlp retain their request-level retries.
 `app.Dispatcher` leases one durable video job, runs it through the existing `Archiver`, renews the
 lease and writes every pipeline transition. Failed jobs receive exponential backoff and a jittered
 retry time. A bot check pauses that site, increases the yt-dlp request delay on the next attempt,
-then asks `ports.BotCheckRecovery` for a healthier session or proxy. The interface has no-op
-behaviour until the access-management milestone adds concrete sessions and proxies.
+and the shared runner selects another eligible user session or site-scoped proxy. Failed access
+records are cooled down so a retry can fail over. Age-restricted items require an age-verified
+session; members-only items require an explicit opt-in and member credentials.
+An age-restricted job without suitable credentials is parked as `needs_session`. It remains
+deduplicated and is not pruned while waiting; an operator can retry or cancel it.
 
 `app.Observer` reads the persistent channel registry, conditional `ports.ChannelFeed` results and
 yt-dlp section backfills. It records public video observations before queuing, applies interval or
@@ -111,6 +119,10 @@ is the local segment deleted.
 The live side-file stage parses only `live_chat.json` records published in the broadcast. The
 `livechat` core writes escaped offline HTML and a path-safe avatar zip; the avatar adapter downloads
 only referenced image hosts with same-host redirects, timeouts and byte limits.
+
+`ports.SecretBox` encrypts credentials before persistence using versioned AES-256-GCM envelopes.
+The adapter accepts a base64 environment key or a non-symlink owner-only key file; key-file
+creation is exclusive and never replaces an existing key.
 
 `app.TelegramBot` holds bot commands, preview state, allowlisting and progress-message throttling
 behind `ports.TelegramClient`. `internal/adapters/telegram` is only the Telegram HTTP transport:

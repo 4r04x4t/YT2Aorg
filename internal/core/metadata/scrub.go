@@ -78,7 +78,8 @@ var (
 //     emptied: the url, manifest_url and fragment_base_url values and the url
 //     and path of fragments entries whose host ends in googlevideo.com or
 //     that carry expire= together with sig=, signature= or lsig=;
-//   - Cookie headers inside http_headers and every "cookies" key are removed;
+//   - request headers are limited to common non-authentication headers, and
+//     every "cookies" key is removed;
 //   - absolute local paths in filename, _filename, filepath, infojson_filename,
 //     __finaldir and __files_to_move are reduced to their base names.
 //
@@ -130,8 +131,12 @@ func scrubObject(m map[string]any) map[string]any {
 			m[k] = ""
 		case k == "fragments":
 			m[k] = scrubValue(blankSignedFragments(x))
-		case k == "http_headers":
-			m[k] = scrubValue(dropCookieHeaders(x))
+		case strings.EqualFold(k, "http_headers"):
+			if headers, ok := safeRequestHeaders(x); ok {
+				m[k] = scrubValue(headers)
+			} else {
+				delete(m, k)
+			}
 		case pathKeys[k]:
 			m[k] = scrubValue(baseIfAbs(x))
 		case k == "__files_to_move":
@@ -181,18 +186,22 @@ func isSignedMediaURL(v any) bool {
 	return expireParamRE.MatchString(s) && signatureParamRE.MatchString(s)
 }
 
-// dropCookieHeaders removes Cookie headers from an http_headers object.
-func dropCookieHeaders(v any) any {
+func safeRequestHeaders(v any) (map[string]any, bool) {
 	headers, ok := v.(map[string]any)
 	if !ok {
-		return v
+		return nil, false
 	}
-	for name := range headers {
-		if strings.EqualFold(name, "Cookie") {
+	for name, value := range headers {
+		switch strings.ToLower(name) {
+		case "user-agent", "accept", "accept-language", "accept-encoding", "sec-fetch-mode":
+			if _, ok := value.(string); !ok {
+				delete(headers, name)
+			}
+		default:
 			delete(headers, name)
 		}
 	}
-	return headers
+	return headers, true
 }
 
 // filesToMove reduces the paths of yt-dlp's __files_to_move, an object of

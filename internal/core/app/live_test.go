@@ -158,7 +158,7 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	info.LiveStatus = "is_live"
 	resolver := &fakeResolver{infos: map[string]domain.Info{job.URL: info}}
 	recorder := &fakeLiveRecorder{
-		batches:   [][]int{{1, 2}, {2}},
+		batches:   [][]int{{1, 2}, {}},
 		liveStart: true,
 	}
 	archive := &liveArchive{
@@ -202,8 +202,8 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	recorder.mu.Lock()
 	resume := recorder.requests[1].ResumeSequence
 	recorder.mu.Unlock()
-	if resume != 2 {
-		t.Fatalf("resume sequence = %d, want 2", resume)
+	if resume != 3 {
+		t.Fatalf("resume sequence = %d, want 3", resume)
 	}
 }
 

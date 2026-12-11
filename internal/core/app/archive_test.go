@@ -233,6 +233,53 @@ func TestArchiveDryRunPlansWithoutSideEffects(t *testing.T) {
 	}
 }
 
+func TestArchiveRechecksCapturedAvailabilityBeforeUpload(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		availability string
+		age          int
+		options      Options
+		wantStatus   Status
+		wantErr      error
+	}{
+		{name: "subscriber-only", availability: "subscriber_only", wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "premium-only", availability: "premium_only", wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "authentication required", availability: "needs_auth", wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "private capture", availability: "private", wantStatus: StatusSkipped, wantErr: domain.ErrNotPublic},
+		{name: "unavailable capture", availability: "unavailable", wantStatus: StatusSkipped, wantErr: domain.ErrNotPublic},
+		{name: "member flag cannot publish private capture", availability: "private", options: Options{
+			IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookieData: []byte("cookies"), Member: true},
+		}, wantStatus: StatusSkipped, wantErr: domain.ErrNotPublic},
+		{name: "new age restriction", age: 18, wantStatus: StatusBlocked, wantErr: domain.ErrAgeRestricted},
+		{name: "public capture", availability: "public", wantStatus: StatusDone},
+		{name: "unlisted capture", availability: "unlisted", wantStatus: StatusDone},
+		{name: "authorized standalone member", availability: "subscriber_only", options: Options{
+			IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookieData: []byte("cookies"), Member: true},
+		}, wantStatus: StatusDone},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv()
+			info := e.downloader.infos[videoURL]
+			info.Availability, info.AgeLimit = tt.availability, tt.age
+			e.downloader.infos[videoURL] = info
+			report, err := e.archiver(t).Archive(t.Context(), videoURL, tt.options)
+			if err != nil || len(report.Results) != 1 || report.Results[0].Status != tt.wantStatus ||
+				!errors.Is(report.Results[0].Err, tt.wantErr) {
+				t.Fatalf("capture policy result = %+v, error %v", report, err)
+			}
+			if tt.wantErr != nil && len(e.archive.uploaded) != 0 {
+				t.Fatal("restricted capture was uploaded")
+			}
+			if len(e.downloader.dirs) != 1 {
+				t.Fatal("download did not run")
+			}
+			if _, err := os.Stat(e.downloader.dirs[0]); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("captured work directory was not removed: %v", err)
+			}
+		})
+	}
+}
+
 func TestArchiveClassifiesFailures(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -244,8 +291,15 @@ func TestArchiveClassifiesFailures(t *testing.T) {
 		{name: "not enough disk", mutate: func(e *env) { e.disk.free = 50 }, wantStatus: StatusFailed, wantErr: domain.ErrNeedsSpace},
 		{name: "disk check error", mutate: func(e *env) { e.disk.err = errors.New("statfs") }, wantStatus: StatusFailed},
 		{name: "members-only skipped by default", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "subscriber_only" }) }, wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "auth-required skipped by default", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "needs_auth" }) }, wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "private skipped despite member access", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "private" }) }, opts: Options{IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookieData: []byte("cookies"), Member: true}}, wantStatus: StatusSkipped, wantErr: domain.ErrNotPublic},
+		{name: "unavailable skipped", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "unavailable" }) }, wantStatus: StatusSkipped, wantErr: domain.ErrNotPublic},
+		{name: "members-only requires session when enabled", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "subscriber_only" }) }, opts: Options{IncludeMembersOnly: true}, wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "members-only requires member session", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "subscriber_only" }) }, opts: Options{IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookieData: []byte("cookies")}}, wantStatus: StatusSkipped, wantErr: domain.ErrMembersOnly},
+		{name: "members-only with member session downloads", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.Availability = "subscriber_only" }) }, opts: Options{IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookieData: []byte("cookies"), Member: true}}, wantStatus: StatusDone},
 		{name: "age-restricted without cookies", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.AgeLimit = 18 }) }, wantStatus: StatusBlocked, wantErr: domain.ErrAgeRestricted},
 		{name: "age-restricted with cookies downloads", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.AgeLimit = 18 }) }, opts: Options{Fetch: domain.FetchOptions{CookiesFile: "c.txt"}}, wantStatus: StatusDone},
+		{name: "age-restricted with verified session downloads", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.AgeLimit = 18 }) }, opts: Options{Fetch: domain.FetchOptions{CookieData: []byte("cookies"), AgeVerified: true}}, wantStatus: StatusDone},
 		{name: "live not finished", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.LiveStatus = "is_live" }) }, wantStatus: StatusSkipped, wantErr: ErrLiveNotFinished},
 		{name: "upcoming live", mutate: func(e *env) { setInfo(e, func(i *domain.Info) { i.LiveStatus = "is_upcoming" }) }, wantStatus: StatusSkipped, wantErr: ErrLiveNotFinished},
 		{name: "probe bot check", mutate: func(e *env) { e.resolver.probeErr = map[string]error{videoURL: domain.ErrBotCheck} }, wantStatus: StatusBlocked, wantErr: domain.ErrBotCheck},

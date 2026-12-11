@@ -31,10 +31,11 @@ func (w *wiring) newChannelService(
 	resolver := &lazyResolver{new: func(ctx context.Context) (ports.Resolver, error) {
 		return w.newYtDlp(ctx, cfg, paths)
 	}}
+	shared := w.localAccess(store, cfg)
 	return &channelService{
 		ChannelManager: &app.ChannelManager{
 			Channels: store,
-			Resolver: resolver,
+			Resolver: &scopedResolver{inner: resolver, fetch: shared.previewFetch, owner: domain.LocalAccessOwner},
 			Fetch: domain.FetchOptions{
 				CookiesFile:   cfg.Cookies,
 				Proxy:         cfg.Proxy,
@@ -45,6 +46,28 @@ func (w *wiring) newChannelService(
 		},
 		close: store.Close,
 	}, nil
+}
+
+type scopedResolver struct {
+	inner ports.Resolver
+	fetch func(context.Context, int64, string, domain.FetchOptions) (domain.FetchOptions, error)
+	owner int64
+}
+
+func (r *scopedResolver) Entries(ctx context.Context, url string, options domain.FetchOptions) ([]ports.Entry, error) {
+	fetch, err := r.fetch(ctx, r.owner, url, options)
+	if err != nil {
+		return nil, err
+	}
+	return r.inner.Entries(ctx, url, fetch)
+}
+
+func (r *scopedResolver) Probe(ctx context.Context, url string, options domain.FetchOptions) (domain.Info, error) {
+	fetch, err := r.fetch(ctx, r.owner, url, options)
+	if err != nil {
+		return domain.Info{}, err
+	}
+	return r.inner.Probe(ctx, url, fetch)
 }
 
 type lazyResolver struct {
@@ -91,4 +114,5 @@ func (l *lazyResolver) get(ctx context.Context) (ports.Resolver, error) {
 var (
 	_ cli.ChannelService = (*channelService)(nil)
 	_ ports.Resolver     = (*lazyResolver)(nil)
+	_ ports.Resolver     = (*scopedResolver)(nil)
 )

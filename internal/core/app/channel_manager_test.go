@@ -44,7 +44,7 @@ func TestChannelManagerResolvesHandlesAndDefaults(t *testing.T) {
 		len(channel.Options.Sections) != 3 || channel.NextCheck != now {
 		t.Fatalf("channel = %+v", channel)
 	}
-	direct, err := manager.Add(t.Context(), ChannelAdd{
+	_, err = manager.Add(t.Context(), ChannelAdd{
 		URL:        channel.URL,
 		Collection: "science",
 		Auto:       false,
@@ -54,11 +54,12 @@ func TestChannelManagerResolvesHandlesAndDefaults(t *testing.T) {
 			Chat:     domain.ChatMessages,
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, domain.ErrChannelExists) {
+		t.Fatalf("duplicate registration error = %v", err)
 	}
-	if direct.ID != channel.ID || direct.Auto || direct.Options.Chat != domain.ChatMessages {
-		t.Fatalf("direct update = %+v", direct)
+	direct, err := manager.Get(t.Context(), channel.ID)
+	if err != nil || direct.UserID != channel.UserID || direct.Collection != channel.Collection || !direct.Auto {
+		t.Fatalf("duplicate altered channel = %+v, %v", direct, err)
 	}
 }
 
@@ -74,14 +75,14 @@ func TestChannelManagerStableOtherSiteID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := manager.Add(t.Context(), ChannelAdd{
+	_, err = manager.Add(t.Context(), ChannelAdd{
 		URL: "https://example.test/channel", Collection: "preservation", Auto: true,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, domain.ErrChannelExists) {
+		t.Fatalf("duplicate registration error = %v", err)
 	}
-	if first.ID != second.ID || !strings.HasPrefix(first.ID, "site-") {
-		t.Fatalf("stable IDs = %q %q", first.ID, second.ID)
+	if !strings.HasPrefix(first.ID, "site-") {
+		t.Fatalf("stable ID = %q", first.ID)
 	}
 }
 
@@ -128,6 +129,30 @@ func TestChannelManagerLifecycle(t *testing.T) {
 	}
 	if _, err := manager.Get(t.Context(), first.ID); !errors.Is(err, domain.ErrChannelNotFound) {
 		t.Fatalf("removed = %v", err)
+	}
+}
+
+func TestChannelManagerRejectsStalePolicyUpdates(t *testing.T) {
+	t.Parallel()
+
+	store := openDispatchStore(t, time.Now)
+	manager := ChannelManager{Channels: store, Resolver: &fakeResolver{}}
+	channel, err := manager.Add(t.Context(), ChannelAdd{
+		URL: "https://example.test/channel", Collection: "preservation", Auto: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Pause(t.Context(), channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	channel.Collection = "science"
+	if err := manager.Update(t.Context(), channel); !errors.Is(err, domain.ErrChannelChanged) {
+		t.Fatalf("stale policy update = %v", err)
+	}
+	current, err := manager.Get(t.Context(), channel.ID)
+	if err != nil || !current.Paused || current.Collection != "preservation" {
+		t.Fatalf("stale update changed policy: %+v, %v", current, err)
 	}
 }
 

@@ -52,6 +52,10 @@ func rules() []rule {
 			"members-only", "join this channel", "available to this channel's members",
 			"subscriber_only", "premium", "requires payment",
 		}},
+		{domain.ErrAccessTimeout, []string{
+			"the read operation timed out", "<urlopen error timed out>",
+			"connection timed out", "read timed out", "connecttimeout", "readtimeout",
+		}},
 		{domain.ErrUnavailable, []string{
 			"video unavailable", "video is unavailable", "this video is private", "account associated with this video has been terminated", "private video", "has been removed", "available in your country",
 			"not available from your location", "this live event will begin", "premieres in",
@@ -156,27 +160,52 @@ func message(stderr string, red redactor) string {
 
 var cookieHeader = regexp.MustCompile(`(?i)((?:set-)?cookie:\s*)[^\r\n]*`)
 
-// redactor removes proxy credentials and cookie values from text.
+// redactor removes proxy details, cookie paths and cookie values from text.
 type redactor struct {
 	secrets []string
 }
 
 func newRedactor(opts domain.FetchOptions) redactor {
 	var r redactor
-	u, err := url.Parse(opts.Proxy)
-	if opts.Proxy == "" || err != nil || u.User == nil {
-		return r
+	for _, secret := range []string{opts.Proxy, opts.CookiesFile} {
+		if secret != "" {
+			r.secrets = append(r.secrets, secret)
+		}
 	}
-	// Longest first, so the whole user:password pair is replaced before its parts.
-	userinfo, _, _ := strings.Cut(strings.TrimPrefix(opts.Proxy, u.Scheme+"://"), "@")
-	_, escaped, _ := strings.Cut(userinfo, ":")
-	pass, _ := u.User.Password()
-	for _, s := range []string{userinfo, escaped, pass, u.User.Username()} {
-		if s != "" {
-			r.secrets = append(r.secrets, s)
+	r.addProxySecrets(opts.Proxy)
+	for _, line := range strings.Split(string(opts.CookieData), "\n") {
+		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
+		if len(fields) == 7 {
+			for _, secret := range []string{line, fields[5], fields[6], fields[5] + "=" + fields[6]} {
+				if secret != "" {
+					r.secrets = append(r.secrets, secret)
+				}
+			}
 		}
 	}
 	return r
+}
+
+func (r *redactor) addProxySecrets(proxy string) {
+	u, err := url.Parse(proxy)
+	if proxy != "" && err == nil {
+		for _, secret := range []string{u.Host, u.Hostname()} {
+			if secret != "" {
+				r.secrets = append(r.secrets, secret)
+			}
+		}
+	}
+	if proxy != "" && err == nil && u.User != nil {
+		// Longest first, so the whole user:password pair is replaced before its parts.
+		userinfo, _, _ := strings.Cut(strings.TrimPrefix(proxy, u.Scheme+"://"), "@")
+		_, escaped, _ := strings.Cut(userinfo, ":")
+		pass, _ := u.User.Password()
+		for _, s := range []string{userinfo, escaped, pass, u.User.Username()} {
+			if s != "" {
+				r.secrets = append(r.secrets, s)
+			}
+		}
+	}
 }
 
 func (r redactor) redact(s string) string {

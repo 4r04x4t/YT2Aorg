@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/rss"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/secretbox"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/urlcheck"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
+	coreaccess "github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	corebot "github.com/4r04x4t/YT2Aorg/internal/core/bot"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -32,12 +34,25 @@ func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths con
 	if err != nil {
 		return nil, err
 	}
+	shared := w.localAccess(store, cfg)
 	return &queueService{
 		Store: store,
 		newResolver: func(ctx context.Context) (ports.Resolver, error) {
-			return w.newYtDlp(ctx, cfg, paths)
+			resolver, err := w.newYtDlp(ctx, cfg, paths)
+			if err != nil {
+				return nil, err
+			}
+			return &scopedResolver{inner: resolver, fetch: shared.previewFetch, owner: domain.LocalAccessOwner}, nil
 		},
 	}, nil
+}
+
+func (w *wiring) localAccess(store *sqlstore.Store, cfg config.Config) *sharedArchiver {
+	return &sharedArchiver{
+		cfg: cfg, accessStore: store,
+		sessions: &coreaccess.SessionPool{Store: store, Now: w.sys.Now},
+		proxies:  &coreaccess.ProxyPool{Store: store, Now: w.sys.Now},
+	}
 }
 
 type queueService struct {
@@ -58,7 +73,7 @@ func (s *queueService) Add(
 		return nil, fmt.Errorf("open job resolver: %w", s.resolverErr)
 	}
 	return (app.JobSubmitter{Store: s.Store, Resolver: s.resolver}).Submit(
-		ctx, urls, options, 0, 0)
+		ctx, urls, options, domain.LocalAccessOwner, 0)
 }
 
 func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
@@ -67,6 +82,10 @@ func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerF
 }
 
 func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
+	return w.openJobStore(ctx, cfg, paths, true)
+}
+
+func (w *wiring) openJobStore(ctx context.Context, cfg config.Config, paths config.Paths, prune bool) (*sqlstore.Store, error) {
 	path, err := jobDatabasePath(cfg.Server.Database, paths.Data)
 	if err != nil {
 		return nil, err
@@ -75,11 +94,25 @@ func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.P
 	if w.sys.Now != nil {
 		opts = append(opts, sqlstore.WithNow(w.sys.Now))
 	}
+	getenv := w.sys.Getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	key, keyErr := secretbox.LoadKey(getenv, paths.SecretKeyFile())
+	if keyErr == nil {
+		box, err := secretbox.New(key)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, sqlstore.WithSecretBox(box))
+	} else if !errors.Is(keyErr, os.ErrNotExist) || getenv("YT2AORG_SECRET_KEY") != "" {
+		return nil, fmt.Errorf("load access-data encryption key: %w", keyErr)
+	}
 	store, err := sqlstore.Open(ctx, path, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("open job queue %s: %w", path, err)
 	}
-	if cfg.Server.Retention > 0 {
+	if prune && cfg.Server.Retention > 0 {
 		now := time.Now()
 		if w.sys.Now != nil {
 			now = w.sys.Now()
@@ -157,14 +190,11 @@ func (w *wiring) buildDefaultServer(
 			closer = nil
 		}
 	}()
-	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
-	closer = store
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, store.Close())
-			closer = nil
-		}
-	}()
+	shared := &sharedArchiver{
+		w: w, cfg: cfg, paths: paths, segments: store, accessStore: store,
+		sessions: &coreaccess.SessionPool{Store: store},
+		proxies:  &coreaccess.ProxyPool{Store: store},
+	}
 	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, shared, logger)
 	if err != nil {
 		return nil, nil, err
@@ -200,14 +230,15 @@ func (w *wiring) buildDefaultServer(
 			},
 		}
 		components = append(components, dispatcher.Run)
-		components = append(components, dispatcher.Run)
 	}
 	observer := &app.Observer{
-		Channels: store,
-		Jobs:     store,
-		Feed:     rss.New("https://www.youtube.com"),
-		Resolver: shared,
-		Archive:  shared,
+		Channels:        store,
+		Jobs:            store,
+		Cooldown:        cooldown,
+		Feed:            rss.New("https://www.youtube.com"),
+		Resolver:        shared,
+		Archive:         shared,
+		FetchForChannel: shared.channelFetch,
 		Fetch: domain.FetchOptions{
 			CookiesFile:   cfg.Cookies,
 			Proxy:         cfg.Proxy,
@@ -353,11 +384,16 @@ func (w *wiring) telegram(
 	for i, user := range cfg.Telegram.Users {
 		users[i] = corebot.User{ID: user.ID, Role: user.Role, Language: user.Language}
 	}
+	var previewFetch func(context.Context, int64, string, domain.FetchOptions) (domain.FetchOptions, error)
+	if shared, ok := resolver.(*sharedArchiver); ok {
+		previewFetch = shared.previewFetch
+	}
 	service, err := corebot.New(corebot.Options{
-		Store:    store,
-		Resolver: resolver,
-		Client:   transport.Client(),
-		Users:    users,
+		Store:        store,
+		Resolver:     resolver,
+		Client:       transport.Client(),
+		Users:        users,
+		PreviewFetch: previewFetch,
 		Channels: &app.ChannelManager{
 			Channels: store,
 			Resolver: resolver,

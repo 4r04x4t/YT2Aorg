@@ -1,8 +1,9 @@
 # Configuration
 
 YT2Aorg reads an optional YAML file. Every key is optional; unknown keys are rejected so typos are
-caught. Secrets (Internet Archive keys, bot tokens) are **not** stored here: they come from the
-environment or the `internetarchive` `ia.ini` file.
+caught. Internet Archive keys, bot tokens, proxy credentials and cookie contents are **not** stored
+here. They come from the `internetarchive` `ia.ini` file, the environment, or encrypted access
+records in the application database.
 
 ## Where files live
 
@@ -14,6 +15,10 @@ environment or the `internetarchive` `ia.ini` file.
 
 `YT2AORG_HOME=/some/dir` puts everything under one directory (handy for jails and containers).
 Tools installed by `yt2aorg setup` go to `<data>/bin`.
+`yt2aorg setup` also creates `<config>/secret.key` with owner-only permissions for encrypted proxy
+and cookie-session records. `YT2AORG_SECRET_KEY`, when set, overrides this file and must be
+unpadded base64 encoding exactly 32 bytes; keep a backup because losing the key makes stored access
+records unreadable.
 
 ## config.yaml
 
@@ -39,7 +44,7 @@ rate_limit:
 proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h
 cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session
 streams: mux                     # mux (join best video+audio losslessly) or separate
-include_members_only: false      # archive members-only videos instead of skipping them
+include_members_only: false      # allow standalone members-only uploads you have permission to publish
 ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
 log:
   level: info                    # debug, info, warn or error

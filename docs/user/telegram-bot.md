@@ -77,9 +77,9 @@ a localized, secret-free failure hint.
 | Command | Meaning |
 |---|---|
 | `/start`, `/help` | Introduction and command list |
-| `/queue` | Runnable and active jobs |
+| `/queue` | Runnable, active and session-waiting jobs |
 | `/job <id>` | One job and its current result |
-| `/retry <id>` | Queue a failed, blocked or cancelled job again |
+| `/retry <id>` | Queue a failed, blocked, session-waiting or cancelled job again |
 | `/cancel <id>` | Cancel one job |
 | `/history` | Completed, failed, skipped, blocked and cancelled jobs |
 | `/stats` | Queue totals |
@@ -87,6 +87,28 @@ a localized, secret-free failure hint.
 | `/lang en`, `/lang hu` | Change the current language |
 | `/check` | Readiness checks for tools, keys, data and storage |
 | `/users` | Administrator-only allowlist |
+| `/proxies` | Administrator-only proxy listing with credentials masked |
+| `/session list` | List your cookie sessions, expiry and active cooldowns |
+| `/session remove <id>` | Remove your cookie session |
 
-The bot never solves CAPTCHAs or bypasses bot checks. A bot check backs off, pauses that site and asks
-for a later retry; cookie sessions and proxy failover are added by the access-management milestone.
+The bot never solves CAPTCHAs or bypasses bot checks. A bot check backs off and pauses that site;
+eligible configured sessions and proxies can be rotated on retry. Age-restricted jobs wait in
+`needs_session` until an age-verified session is configured and the job is retried.
+
+To import your own session, send a Netscape-format `cookies.txt` document in your private chat
+with the caption `/session add my-session youtube.com --age-verified`. Only use `--age-verified`
+when that account is age verified; `--member` declares membership access. Import requires the
+encryption key created by `yt2aorg setup`. Sessions are encrypted at rest and selected only for
+the importing user's jobs. After import, use `/retry <id>` on a waiting job. To replace a session,
+remove its ID first and import the new file.
+
+Link previews use the sender's eligible session and proxy without storing the credentials in the
+preview or job. Import a session first if the site requires login even to resolve the link.
+Add `--channel=ID` to limit a session to jobs from that watched channel; unscoped sessions can
+also be selected. Direct-link previews and jobs do not yet identify a channel and therefore cannot
+use a channel-scoped session. Channel discovery uses matching stored sessions for yt-dlp
+backfill and probes; the public RSS feed is fetched separately without these credentials.
+
+Telegram receives the cookie file as a message; encryption in YT2Aorg does not protect it from
+Telegram. Delete the message from your chat when appropriate and revoke the session with the
+provider if it is exposed.

@@ -18,7 +18,7 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 	}
 	keys := []string{
 		"cli.summary", "cli.hint", "cli.reason.already_archived", "cli.check.ready", "cli.check.missing",
-		"cli.check.fix", "cli.setup.installing_into", "cli.setup.keys_exist_prompt", "cli.setup.keys_where",
+		"cli.check.fix", "cli.setup.installing_into", "cli.setup.secret_key_ready", "cli.setup.keys_exist_prompt", "cli.setup.keys_where",
 		"cli.setup.access_prompt", "cli.setup.secret_prompt", "cli.setup.keys_saved", "cli.setup.checking",
 		"cli.serve.start", "cli.jobs.empty", "cli.jobs.header", "cli.jobs.detail", "cli.jobs.retried",
 		"cli.jobs.cancelled", "cli.jobs.added", "cli.serve.version", "cli.serve.storage",
@@ -28,6 +28,10 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 		"cli.serve.not_ready", "prompt.yes",
 		"cli.channels.added", "cli.channels.empty", "cli.channels.header", "cli.channels.paused",
 		"cli.channels.resumed", "cli.channels.removed", "cli.channels.updated",
+		"cli.proxies.added", "cli.proxies.empty", "cli.proxies.header", "cli.proxies.removed",
+		"cli.proxies.username_prompt", "cli.proxies.password_prompt",
+		"cli.sessions.added", "cli.sessions.empty", "cli.sessions.header",
+		"cli.sessions.never", "cli.sessions.removed",
 	}
 	for _, k := range []app.EventKind{app.EventChecking, app.EventDownloading, app.EventUploading, app.EventVerifying, app.EventDone} {
 		keys = append(keys, "cli.event."+string(k))
@@ -35,7 +39,7 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 	for _, s := range []app.Status{app.StatusDone, app.StatusPlanned, app.StatusSkipped, app.StatusBlocked, app.StatusFailed} {
 		keys = append(keys, "cli.status."+string(s))
 	}
-	for _, err := range []error{domain.ErrBotCheck, domain.ErrAgeRestricted, domain.ErrMembersOnly,
+	for _, err := range []error{domain.ErrBotCheck, domain.ErrAgeRestricted, domain.ErrMembersOnly, domain.ErrNotPublic,
 		domain.ErrNeedsSpace, domain.ErrDataCap, domain.ErrIncompleteItem} {
 		keys = append(keys, hintKey(err))
 	}

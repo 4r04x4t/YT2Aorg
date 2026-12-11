@@ -98,7 +98,7 @@ func (b *Bot) enqueuePreview(
 		UserID: userID,
 		States: []domain.JobState{
 			domain.JobQueued, domain.JobLeased, domain.JobDownloading,
-			domain.JobUploading, domain.JobVerifying, domain.JobBlocked,
+			domain.JobUploading, domain.JobVerifying, domain.JobBlocked, domain.JobNeedsSession,
 		},
 	}, domain.JobPage{Limit: b.maxQueued})
 	if err != nil {

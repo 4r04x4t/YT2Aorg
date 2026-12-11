@@ -71,6 +71,8 @@ func (b *Bot) handleLinks(
 			switch {
 			case errors.Is(err, domain.ErrBotCheck):
 				key = "bot.preview_blocked"
+			case errors.Is(err, domain.ErrAgeRestricted):
+				key = "bot.preview_needs_session"
 			case errors.Is(err, errTelegramEntriesLimit):
 				key = "bot.entries_limit"
 			case errors.Is(err, context.DeadlineExceeded):
@@ -121,7 +123,15 @@ func (b *Bot) preview(
 			return nil, err
 		}
 	}
-	entries, err := b.resolver.Entries(resolveCtx, sourceURL, b.defaultOptions.Fetch)
+	fetch := b.defaultOptions.Fetch
+	if b.previewFetch != nil {
+		var err error
+		fetch, err = b.previewFetch(resolveCtx, user.ID, sourceURL, fetch)
+		if err != nil {
+			return nil, err
+		}
+	}
+	entries, err := b.resolver.Entries(resolveCtx, sourceURL, fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +141,7 @@ func (b *Bot) preview(
 	if len(entries) > b.maxEntries {
 		return nil, errTelegramEntriesLimit
 	}
-	first, err := b.resolver.Probe(resolveCtx, firstURL(entries, sourceURL), b.defaultOptions.Fetch)
+	first, err := b.resolver.Probe(resolveCtx, firstURL(entries, sourceURL), fetch)
 	if err != nil {
 		return nil, err
 	}

@@ -16,6 +16,85 @@ type failingResolver struct {
 	calls []string
 }
 
+type accessCapturingResolver struct {
+	*fakeResolver
+	entriesFetch map[string]domain.FetchOptions
+	probeFetch   map[string]domain.FetchOptions
+}
+
+func (r *accessCapturingResolver) Entries(ctx context.Context, url string, fetch domain.FetchOptions) ([]ports.Entry, error) {
+	r.entriesFetch[url] = fetch
+	return r.fakeResolver.Entries(ctx, url, fetch)
+}
+
+func (r *accessCapturingResolver) Probe(ctx context.Context, url string, fetch domain.FetchOptions) (domain.Info, error) {
+	r.probeFetch[url] = fetch
+	return r.fakeResolver.Probe(ctx, url, fetch)
+}
+
+type accessCapturingDownloader struct {
+	*fakeDownloader
+	fetch map[string]domain.FetchOptions
+}
+
+func (d *accessCapturingDownloader) Download(ctx context.Context, url, dir string, fetch domain.FetchOptions) (ports.Download, error) {
+	d.fetch[url] = fetch
+	return d.fakeDownloader.Download(ctx, url, dir, fetch)
+}
+
+func TestArchiveManySelectsFetchOptionsPerVideo(t *testing.T) {
+	e := newEnv()
+	archiver := e.archiver(t)
+	resolver := &accessCapturingResolver{fakeResolver: e.resolver, entriesFetch: map[string]domain.FetchOptions{}, probeFetch: map[string]domain.FetchOptions{}}
+	downloader := &accessCapturingDownloader{fakeDownloader: e.downloader, fetch: map[string]domain.FetchOptions{}}
+	archiver.Resolver, archiver.Downloader = resolver, downloader
+	opts := Options{
+		Collection: "collection",
+		Fetch:      domain.FetchOptions{CookiesFile: "machine", Proxy: "http://machine"},
+		FetchForURL: func(_ context.Context, url string, base domain.FetchOptions) (domain.FetchOptions, error) {
+			if url == videoURL {
+				base.CookiesFile, base.CookieData, base.Proxy = "", []byte("first-secret"), "http://first"
+				base.AgeVerified = true
+			}
+			return base, nil
+		},
+	}
+	info := e.resolver.infos[videoURL]
+	info.AgeLimit = 18
+	e.resolver.infos[videoURL] = info
+	report, err := archiver.ArchiveMany(t.Context(), []string{videoURL, video2URL}, opts)
+	if err != nil || report.Count(StatusDone) != 2 {
+		t.Fatalf("report statuses=%v err=%v", statuses(report), err)
+	}
+	for _, captured := range []map[string]domain.FetchOptions{resolver.entriesFetch, resolver.probeFetch, downloader.fetch} {
+		first, second := captured[videoURL], captured[video2URL]
+		if string(first.CookieData) != "first-secret" || first.Proxy != "http://first" || !first.AgeVerified {
+			t.Fatal("first video did not receive its selected access")
+		}
+		if len(second.CookieData) != 0 || second.CookiesFile != "machine" || second.Proxy != "http://machine" || second.AgeVerified {
+			t.Fatal("access leaked to the second video")
+		}
+	}
+}
+
+func TestArchiveManyReportsAccessSelectionFailure(t *testing.T) {
+	e := newEnv()
+	archiver := e.archiver(t)
+	wantErr := errors.New("access store failed")
+	report, err := archiver.ArchiveMany(t.Context(), []string{videoURL, video2URL}, Options{
+		FetchForURL: func(_ context.Context, url string, fetch domain.FetchOptions) (domain.FetchOptions, error) {
+			if url == videoURL {
+				return domain.FetchOptions{}, wantErr
+			}
+			return fetch, nil
+		},
+	})
+	if err != nil || len(report.Results) != 2 || !errors.Is(report.Results[0].Err, wantErr) ||
+		report.Results[0].Status != StatusFailed || report.Results[1].Status != StatusDone {
+		t.Fatalf("report statuses=%v err=%v", statuses(report), err)
+	}
+}
+
 func (r *failingResolver) Entries(ctx context.Context, url string, o domain.FetchOptions) ([]ports.Entry, error) {
 	r.calls = append(r.calls, url)
 	if err := r.fail[url]; err != nil {

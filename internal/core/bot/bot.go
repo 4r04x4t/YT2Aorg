@@ -57,6 +57,8 @@ type Options struct {
 	Users          []User
 	Channels       *app.ChannelManager
 	DefaultOptions domain.JobOptions
+	// PreviewFetch supplies ephemeral, user-scoped credentials for link previews.
+	PreviewFetch func(context.Context, int64, string, domain.FetchOptions) (domain.FetchOptions, error)
 	// Check runs the existing system readiness checks. Empty means /check is
 	// not configured.
 	Check func(context.Context) (string, error)
@@ -93,6 +95,7 @@ type Bot struct {
 	previewTTL     time.Duration
 	resolveSlots   chan struct{}
 	urlPolicy      URLPolicy
+	previewFetch   func(context.Context, int64, string, domain.FetchOptions) (domain.FetchOptions, error)
 
 	Now          func() time.Time
 	EditInterval time.Duration
@@ -186,6 +189,7 @@ func New(options Options) (*Bot, error) {
 		previewTTL:     previewTTL,
 		resolveSlots:   make(chan struct{}, maxResolves),
 		urlPolicy:      options.URLPolicy,
+		previewFetch:   options.PreviewFetch,
 		Now:            now,
 		EditInterval:   interval,
 		languages:      make(map[int64]string),

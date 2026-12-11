@@ -18,6 +18,7 @@ var inherited = []string{
 
 var forbidden = map[string]bool{
 	"YT2AORG_TELEGRAM_TOKEN": true,
+	"YT2AORG_SECRET_KEY":     true,
 	"IA_ACCESS_KEY_ID":       true,
 	"IA_SECRET_ACCESS_KEY":   true,
 }

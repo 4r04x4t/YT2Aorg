@@ -113,6 +113,86 @@ func TestProxyConfigRemovedOnFailure(t *testing.T) {
 	assertNoEntries(t, tmp)
 }
 
+func TestProxyCleanupFailurePreservesProcessError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		exit int
+	}{
+		{name: "successful process"},
+		{name: "failed process", exit: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			r, _ := newFake(t, fakeConfig{Default: fakeResponse{
+				Stdout: tinyInfo, Stderr: "ERROR: process-marker", Exit: tc.exit,
+				BreakConfigCleanup: true,
+			}}, Options{TempDir: tmp})
+			_, err := r.Probe(context.Background(), videoURL, domain.FetchOptions{Proxy: secretProxy})
+			if err == nil || !strings.Contains(err.Error(), "remove private yt-dlp config") {
+				t.Fatalf("cleanup error = %v", err)
+			}
+			if strings.Contains(err.Error(), tmp) || strings.Contains(err.Error(), secretPassword) {
+				t.Fatalf("cleanup error leaks a path or secret: %v", err)
+			}
+			if tc.exit != 0 && !strings.Contains(err.Error(), "process-marker") {
+				t.Fatalf("process error lost: %v", err)
+			}
+		})
+	}
+}
+
+func TestDownloaderErrorsRedactCookiePathAndProxyHost(t *testing.T) {
+	cookiePath := filepath.Join(t.TempDir(), "cookies.txt")
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{
+		Exit: 1, Stderr: "ERROR: proxy.example:8080\n", StderrArg: "--cookies",
+	}}, Options{})
+	_, err := r.Probe(t.Context(), videoURL, domain.FetchOptions{
+		CookiesFile: cookiePath, Proxy: "http://proxy.example:8080",
+	})
+	if err == nil || strings.Contains(err.Error(), cookiePath) || strings.Contains(err.Error(), "proxy.example") {
+		t.Fatalf("downloader error exposed private data: %v", err)
+	}
+}
+
+func TestCookieDataIsPrivateRuntimeOnlyAndCleaned(t *testing.T) {
+	tmp := t.TempDir()
+	cookies := []byte("# Netscape HTTP Cookie File\nexample.test\tTRUE\t/\tTRUE\t0\tSID\tcookie-secret\n")
+	r, f := newFake(t, fakeConfig{Default: fakeResponse{Stdout: tinyInfo}}, Options{TempDir: tmp})
+	if _, err := r.Probe(context.Background(), videoURL, domain.FetchOptions{CookieData: cookies}); err != nil {
+		t.Fatal(err)
+	}
+	args := f.calls()[0]
+	cookiePath := ""
+	for i, arg := range args {
+		if strings.Contains(arg, "cookie-secret") {
+			t.Fatalf("cookie content appeared in argv: %q", args)
+		}
+		if arg == "--cookies" && i+1 < len(args) {
+			cookiePath = args[i+1]
+		}
+	}
+	if cookiePath == "" || !filepath.IsAbs(cookiePath) {
+		t.Fatalf("cookie argument path = %q", cookiePath)
+	}
+	if _, err := os.Stat(cookiePath); !os.IsNotExist(err) {
+		t.Fatalf("temporary cookie file remains after yt-dlp call: %v", err)
+	}
+	assertNoEntries(t, tmp)
+}
+
+func TestCookieDataIsRedactedFromDownloaderErrors(t *testing.T) {
+	tmp := t.TempDir()
+	const secret = "cookie-value-marker"
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stderr: "ERROR: " + secret, Exit: 1}}, Options{TempDir: tmp})
+	_, err := r.Probe(context.Background(), videoURL, domain.FetchOptions{
+		CookieData: []byte("example.test\tTRUE\t/\tTRUE\t0\tSID\t" + secret + "\n"),
+	})
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("Probe error = %v, want redacted cookie value", err)
+	}
+	assertNoEntries(t, tmp)
+}
+
 func TestProxyConfigCreateError(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	r, f := newFake(t, fakeConfig{Default: fakeResponse{Stdout: tinyInfo}}, Options{TempDir: missing})
