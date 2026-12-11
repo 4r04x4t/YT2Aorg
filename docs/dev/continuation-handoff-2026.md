@@ -31,16 +31,18 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `24540c7`, including M1 PR #1, M2 PR #2 and fixes #4, #5, #8–#11 and
-  #13. Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
+- `origin/main` was at `7d38404`, including M1 PR #1, M2 PR #2 and fixes through #25.
+  Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
   checkout was switched to focused branches based on `origin/main`, leaving the parked branch
   intact. Do not assume that any branch or worktree is still in the same state.
-- `feat/m3-access` at `379b8e3` remains unmerged in draft PR #3. Its CI passed on that head before
-  main advanced. An earlier merge preview reported a `CHANGELOG.md` conflict; refresh the merge
-  preview and reconcile all conflicts without rewriting or discarding branch work, then rerun the
-  checks. M3 acceptance and owner-run real-service checks remain open.
+- `feat/m3-access` at `379b8e3` remains unmerged in draft PR #3 and was checked out in another
+  active worktree. Do not modify that branch or worktree without coordinating with its owner.
+  A read-only merge preview against `7d38404` showed conflicts in eight files, including the
+  observer, live recorder, server wiring, tests and documentation. Refresh the preview, preserve
+  both sides' fixes and rerun checks when integration can be coordinated. M3 acceptance and
+  owner-run real-service checks remain open.
 - A read-only merge preview from the parked M9 branch to `feat/m3-access` showed conflicts in 19
   files across the app, domain, ports, translations and wiring. Do not attempt a blind merge or
   claim the M3 work is integrated. Determine the actual intended destination and reconcile changes
@@ -49,11 +51,10 @@ create another clone, worktree or directory**. Before editing:
   ./internal/...`, and no-CGO builds for Linux, macOS, Windows and FreeBSD on amd64 and arm64.
   At that snapshot, `internal/adapters/sessionfile` coverage was 97.4% and `internal/adapters/sqlstore`
   was 89.1%. These checks do **not** prove product acceptance or real-service behavior.
-- PR #4 persists terminal job state before sending completion notifications. PR #5 validates
-  YouTube feed IDs, reconstructs watch URLs and blocks cross-origin redirects. Both passed CI, local
-  `make check`, relevant 20-repeat race tests and cross-builds; the RSS parser also passed a
-  30-second fuzz run. Notifications remain best-effort, and feed hardening does not cover backfill
-  or probe results.
+- PR #4 persists terminal job state before best-effort notifications. #5 and #18 validate feed
+  and backfill identities, reconstruct YouTube watch URLs and restrict feed redirects.
+  #20 retries failed or deferred feed batches rather than advancing validators, but this is not a
+  durable backlog: items can disappear from the feed before retry.
 - PR #8 validates live video IDs before file or process use; #10 escapes percent signs in the work
   directory for output templates; #11 supplies the required yt-dlp live wait interval. The wait
   fix only makes option parsing succeed; it does not establish a working live pipeline.
@@ -63,10 +64,16 @@ create another clone, worktree or directory**. Before editing:
   but yt-dlp's YouTube `--live-from-start` DASH generator cannot use an external downloader.
   Design and test a cross-platform, bounded pipeline that preserves both best-quality streams and
   from-start behavior; do not silently substitute combined-format `-f b` or claim live works.
-- PR #13 prevents observer daily byte-counter overflow. Unknown-size items still count as zero,
-  and source metadata size estimates can overflow. Other safety fixes were open in #12, #14 and
-  #15, and an offline real yt-dlp argument-parser test was open in #16; check their latest state
-  and merge compatibility before repeating or integrating any work.
+- #12 fixes overnight quiet hours; #13–#15 and #19 reject or prevent byte-accounting overflows;
+  #16 tests real yt-dlp argument parsing offline. #21 fixes duplicate dispatcher startup; #22
+  pauses before the next same-site job and keeps its lease alive; #23 refreshes stored cooldowns;
+  #24 applies site cooldowns after observer bot checks; #25 removes HTTP timeout-test races.
+  #24 uses a fixed one-hour cooldown without escalation. It does not cancel in-flight requests.
+- PR #26 defers unknown-size items when a channel has a byte limit instead of treating them as
+  zero; PR #27 recovers checkpointed live segments before recording resumes and refuses to
+  overwrite leftover numbered files. Both were open at this snapshot; check their current heads,
+  CI and merge status. Size limits based on metadata remain estimates, not measured hard caps.
+  Live retry can still repeat footage; gaps, coverage metadata and bounded disk use are not solved.
 - No real Archive.org upload, authenticated age-restricted archive, or paid/cloud deployment was
   performed. The owner must use their own accounts and credentials for the specified real-world
   checks; never request or handle credentials in chat.
