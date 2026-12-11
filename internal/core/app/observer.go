@@ -228,9 +228,22 @@ func (o *Observer) processItem(
 	channel *domain.Channel,
 	item ports.ChannelFeedItem,
 ) (observerItemResult, error) {
+	youtubeURL, err := youtubeObservationURL(channel.ID, item.ID)
+	if err != nil {
+		return observerItemResult{}, err
+	}
+	if youtubeURL != "" {
+		item.URL = youtubeURL
+	}
 	info, err := o.Resolver.Probe(ctx, item.URL, o.Fetch)
 	if err != nil {
 		return observerItemResult{}, err
+	}
+	if youtubeURL != "" {
+		if info.ID != item.ID || !strings.EqualFold(info.Extractor, "youtube") {
+			return observerItemResult{}, errors.New("YouTube probe identity does not match the observed video")
+		}
+		info.WebpageURL = youtubeURL
 	}
 	if info.ID == "" {
 		info.ID = item.ID
@@ -252,6 +265,17 @@ func (o *Observer) processItem(
 		return observerItemResult{skipped: 1}, nil
 	}
 	return o.processChangedItem(ctx, channel, item, info, observation, changed)
+}
+
+func youtubeObservationURL(channelID, videoID string) (string, error) {
+	if !channelIDURL(channelID) {
+		return "", nil
+	}
+	target, err := links.Parse(videoID)
+	if err != nil || target.Kind != links.KindVideo || target.VideoID != videoID {
+		return "", errors.New("YouTube observation has an invalid video ID")
+	}
+	return target.Canonical, nil
 }
 
 func (o *Observer) processChangedItem(
