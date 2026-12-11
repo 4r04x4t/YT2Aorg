@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Check a live stream's initially reported access restrictions before recording and pass runtime
+  cookie and proxy settings to its probe and recorder. Access changes after probing remain unverified.
 - Omit unverified live coverage metadata instead of claiming the stream started at the beginning or
   using the recording end time as its first captured timestamp.
 - Retry checkpointed live segments before starting a new recording, and refuse to overwrite

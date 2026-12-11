@@ -1134,6 +1134,8 @@ func TestTelegramNotifierOutcomeHelpers(t *testing.T) {
 		{State: domain.JobFailed},
 		{State: domain.JobBlocked, ErrorKind: "bot_check"},
 		{State: domain.JobBlocked, ErrorKind: "age_restricted"},
+		{State: domain.JobBlocked, ErrorKind: "access_unverified"},
+		{State: domain.JobBlocked, ErrorKind: "members_only"},
 		{State: domain.JobBlocked, ErrorKind: "needs_space"},
 		{State: domain.JobBlocked, ErrorKind: "data_cap"},
 		{State: domain.JobBlocked, ErrorKind: "other"},

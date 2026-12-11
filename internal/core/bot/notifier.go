@@ -84,6 +84,10 @@ func (b *Bot) blockedReason(lang, kind string) string {
 		return b.t(lang, "bot.reason_bot_check")
 	case "age_restricted":
 		return b.t(lang, "bot.reason_age")
+	case "access_unverified":
+		return b.t(lang, "bot.reason_access_unverified")
+	case "members_only":
+		return b.t(lang, "bot.reason_members_only_live")
 	case "needs_space":
 		return b.t(lang, "bot.reason_space")
 	case "data_cap":
