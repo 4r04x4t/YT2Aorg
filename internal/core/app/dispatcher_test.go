@@ -1437,6 +1437,7 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 		{domain.ErrAlreadyArchived, "already_archived"},
 		{domain.ErrBotCheck, "bot_check"},
 		{domain.ErrAgeRestricted, "age_restricted"},
+		{domain.ErrAccessUnverified, "access_unverified"},
 		{domain.ErrMembersOnly, "members_only"},
 		{domain.ErrUnavailable, "unavailable"},
 		{domain.ErrNeedsSpace, "needs_space"},
