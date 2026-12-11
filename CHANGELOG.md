@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Refreshed the continuation handoff with quota-state validation and cross-process accounting limits.
 - Refreshed the continuation handoff with the merged queue and data-cap safeguards and their limits.
 - Added `docs/dev/continue-to-completion-prompt.md` and indexed it in `docs/dev/README.md` for a
   project-wide coding-agent handoff. Next: verify current milestone status and unresolved review
