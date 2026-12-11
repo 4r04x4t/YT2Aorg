@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Live recording rejects unsafe metadata IDs before creating files or running output templates.
+- Live recording treats percent signs in the work directory as literal characters in output templates.
 - YouTube feed polling validates channel and video IDs, constructs canonical video URLs, and
   refuses cross-origin redirects instead of trusting links supplied by a feed.
 - A proxy password is no longer visible in the process list: it reaches yt-dlp through a private
@@ -88,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
+- Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
