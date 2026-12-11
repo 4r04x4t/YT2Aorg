@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,65 @@ func TestRecordPropagatesFFmpegAndCallbackFailures(t *testing.T) {
 			func(context.Context, domain.LiveSegment) error { return callbackErr })
 		if !errors.Is(err, callbackErr) {
 			t.Fatalf("callback error = %v", err)
+		}
+	})
+}
+
+func TestRecordRejectsUnsafeVideoIDsBeforeCreatingFiles(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{
+		"../escape", `..\escape`, "/absolute", `C:\absolute`, "video%06d",
+		"video%(title)s", "video\nname", "..", ".hidden", "video.",
+		"CON", "aux.data", "LPT9", "COM¹", strings.Repeat("x", 201), string([]byte{0xff}),
+	}
+	for _, id := range ids {
+		t.Run(id, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "not-created")
+			request := ports.LiveRecordRequest{
+				JobID: "job", ID: id, URL: "https://example.test/live",
+				Dir: dir, SegmentDuration: time.Minute, ResumeSequence: 1,
+			}
+			_, err := new(Runner).Record(t.Context(), request, nil)
+			if err == nil {
+				t.Fatal("unsafe ID accepted")
+			}
+			if _, statErr := os.Stat(dir); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("unsafe ID created the work directory: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestValidateLiveRequestAcceptsPortableVideoIDs(t *testing.T) {
+	t.Parallel()
+
+	for _, id := range []string{"abcdefghijk", "clip-123_45", "clip.v1", "COM10", "árvíz123"} {
+		t.Run(id, func(t *testing.T) {
+			request := ports.LiveRecordRequest{
+				JobID: "job", ID: id, URL: "https://example.test/live",
+				Dir: "work", SegmentDuration: time.Minute, ResumeSequence: 1,
+			}
+			if err := validateLiveRequest(request); err != nil {
+				t.Fatalf("portable ID rejected: %v", err)
+			}
+		})
+	}
+}
+
+func FuzzLiveVideoID(f *testing.F) {
+	for _, id := range []string{"abcdefghijk", "../escape", `..\escape`, "video%(title)s", "COM¹"} {
+		f.Add(id)
+	}
+	f.Fuzz(func(t *testing.T, id string) {
+		if !validLiveID(id) {
+			return
+		}
+		request := ports.LiveRecordRequest{ID: id, Dir: "parent", SegmentDuration: time.Minute}
+		pattern := liveFFmpegArgs(request)
+		output := pattern[len(pattern)-1]
+		if filepath.Dir(output) != "parent" || strings.Count(output, "%") != 1 {
+			t.Fatalf("unsafe segment template for ID %q: %q", id, output)
 		}
 	})
 }
