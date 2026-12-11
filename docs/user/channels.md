@@ -32,8 +32,9 @@ default sections are Videos, Shorts and Live.
 | `--chat off` | Live-chat mode: `off`, `messages` or `messages+avatars` |
 | `--auto=false` | Store the source without automatic archiving |
 
-Daily byte counts are estimates, not measured network usage; unknown-size items currently count
-as zero, so this setting alone is not a hard data cap.
+Daily byte counts are estimates, not measured network usage, so this setting alone is not a hard
+data cap. When a byte limit is configured, items without a size estimate are deferred with an
+error and retried on later scans while they remain in the feed. This can include live streams.
 
 ## Manage
 
