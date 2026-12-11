@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refresh the continuation handoff with the latest live-safety fixes, open PRs and known limitations.
 - Block ordinary videos marked private or needing authentication instead of publishing them when
   cookies or the members-only option are present. Require explicit public availability in queued
   jobs' probe and downloaded metadata, even if the global members-only option is enabled; unlisted

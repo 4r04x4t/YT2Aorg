@@ -31,7 +31,7 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `7d38404`, including M1 PR #1, M2 PR #2 and fixes through #25.
+- `origin/main` was at `ec89060`, including M1 PR #1, M2 PR #2, #29–#34, #36–#39 and earlier fixes.
   Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
@@ -69,11 +69,44 @@ create another clone, worktree or directory**. Before editing:
   pauses before the next same-site job and keeps its lease alive; #23 refreshes stored cooldowns;
   #24 applies site cooldowns after observer bot checks; #25 removes HTTP timeout-test races.
   #24 uses a fixed one-hour cooldown without escalation. It does not cancel in-flight requests.
-- PR #26 defers unknown-size items when a channel has a byte limit instead of treating them as
-  zero; PR #27 recovers checkpointed live segments before recording resumes and refuses to
-  overwrite leftover numbered files. Both were open at this snapshot; check their current heads,
-  CI and merge status. Size limits based on metadata remain estimates, not measured hard caps.
-  Live retry can still repeat footage; gaps, coverage metadata and bounded disk use are not solved.
+- #26 defers unknown-size items when a channel has a byte limit; #27 recovers checkpointed live
+  segments and refuses to overwrite leftover numbered files. #29 coordinates per-site pauses
+  across workers. #30 omits unverified live coverage metadata. #31 blocks a new live job from
+  appending to an incomplete existing item unless filling was requested, while allowing recovery
+  of the job's own segments. These changes were merged; byte limits based on metadata remain
+  estimates, and live retry can repeat footage or miss gaps.
+- #32 checks initially reported access restrictions and passes runtime cookie/proxy settings to
+  the probe and recorder. Access changes while waiting or recording remain unverified; this is
+  **not** complete publication safety. #33 prevents dry-run recordings, uploads and recovery of
+  pending segments, and blocks queued plans rather than retrying them. Both were merged.
+- #34's ffmpeg input mapping refuses a missing video or audio stream, avoiding a known
+  silent single-stream publication. This also blocks genuine audio-only and video-only broadcasts,
+  does not repair previously saved segments and does not guarantee complete audio over time. Real
+  ffmpeg tests exercised combined and single-stream synthetic input; this is a safeguard, not a
+  replacement for the required separate-stream pipeline. #36 fixes wildcard interpretation in
+  channel search, sharing the existing literal job-search escaping. Both were merged.
+- #37 was merged. Previously, a persisted `Identifier` was treated as
+  proof of ownership even when an attempt failed during download. The fix blocks queued video
+  retries against matching existing items instead; automatic interrupted-upload recovery now
+  requires manual intervention. This does not resolve an item being created between an initial
+  existence check and upload, or verify ownership in the separate live checkpoint path.
+  Design and test durable, authoritative ownership and fencing before restoring automatic
+  recovery. M3 already uses schema migration versions 5–12 in its active branch, so coordinate
+  migration numbering and upgrades with that branch's owner rather than creating a conflict.
+- #38 was merged. It requires `public` availability and rechecks access
+  before publishing a new or pending live segment and before chat publication, retaining pending
+  files when rechecks fail. Private, unlisted, missing and unknown availability is blocked, which
+  can block otherwise accessible streams. It cannot detect access changes between probes or within
+  a segment, and can block content that was public when captured. It is not complete publication safety.
+- #39 was merged after all 10 CI checks passed. It blocks ordinary videos marked private or
+  `needs_auth`, requires explicitly public availability for queued video jobs at both the initial
+  probe and in downloaded metadata, verifies matching identity and live status, and prevents queued
+  members-only publication even if globally configured. Direct CLI opt-in still allows unlisted
+  and members-only content without verifying per-channel ownership. Availability can change
+  between checks or during download; these are not complete access guarantees.
+- Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
+  local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
+  checks; reconcile any concurrent changes and obtain fresh evidence.
 - No real Archive.org upload, authenticated age-restricted archive, or paid/cloud deployment was
   performed. The owner must use their own accounts and credentials for the specified real-world
   checks; never request or handle credentials in chat.
