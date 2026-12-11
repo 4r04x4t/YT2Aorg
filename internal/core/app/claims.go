@@ -19,11 +19,12 @@ const DefaultUnknownSize int64 = 2_000_000_000
 // so parallel workers never overbook the disk, the storage cap or the data
 // cap. A video that would fit once other downloads finish waits for them.
 type claims struct {
-	mu      sync.Mutex
-	disk    map[string]uint64 // bytes claimed per directory
-	total   uint64            // bytes claimed in all directories (storage cap)
-	data    int64             // data-cap bytes claimed
-	changed chan struct{}     // closed and replaced on every release
+	mu        sync.Mutex
+	disk      map[string]uint64 // bytes claimed per directory
+	total     uint64            // bytes claimed in all directories (storage cap)
+	data      int64             // data-cap bytes claimed
+	changed   chan struct{}     // closed and replaced on every release
+	budgetErr error             // an unrecorded transfer makes later estimates unsafe
 }
 
 // claim is what one video holds while it is transferred.
@@ -207,6 +208,9 @@ func fitsDiskClaim(free, want, claimed uint64) bool {
 func (a *Archiver) checkBudget(ctx context.Context, need, pending int64) error {
 	if a.Budget == nil {
 		return nil
+	}
+	if a.claims.budgetErr != nil {
+		return a.claims.budgetErr
 	}
 	remaining, limited, err := a.Budget.Remaining(ctx)
 	if err != nil {

@@ -24,6 +24,8 @@ var (
 	ErrLiveNotFinished = errors.New("live stream has not finished")
 )
 
+const budgetRecordTimeout = 5 * time.Second
+
 // ItemFactory turns yt-dlp metadata into Internet Archive items. The
 // production implementation follows tubeup's format.
 type ItemFactory interface {
@@ -310,11 +312,9 @@ func (a *Archiver) transfer(
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	a.emit(opts, EventDownloading, res)
-	dl, err := a.Downloader.Download(ctx, res.URL, dir, opts.Fetch)
-	// Downloaded bytes count against the data cap whatever happens next.
-	a.charge(ctx, dirSize(dir))
+	dl, err := a.download(ctx, res.URL, dir, opts.Fetch)
 	if err != nil {
-		return res.fail(fmt.Errorf("download: %w", err))
+		return res.fail(err)
 	}
 	if err := a.checkDownloadedPolicy(dl.Info, res.Identifier, opts); err != nil {
 		return res.fail(fmt.Errorf("check downloaded metadata: %w", err))
@@ -342,6 +342,11 @@ func (a *Archiver) transfer(
 	if err != nil {
 		return res.fail(err)
 	}
+	// Reserve the full upload charge before sending bytes, including on failure.
+	if err := a.charge(ctx, filesSize(uploadItem.Files), false); err != nil {
+		release()
+		return res.fail(err)
+	}
 	a.emit(opts, EventUploading, res)
 	if len(uploadItem.Files) > 0 {
 		err = a.Store.Upload(ctx, uploadItem)
@@ -349,9 +354,6 @@ func (a *Archiver) transfer(
 		err = nil
 	}
 	release()
-	// Uploaded bytes count even when the upload or verification fails; an
-	// interrupted upload is charged in full, to stay on the safe side.
-	a.charge(ctx, filesSize(uploadItem.Files))
 	if err != nil {
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
@@ -363,6 +365,15 @@ func (a *Archiver) transfer(
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(opts, EventDone, res)
 	return *res
+}
+
+func (a *Archiver) download(ctx context.Context, url, dir string, fetch domain.FetchOptions) (ports.Download, error) {
+	dl, downloadErr := a.Downloader.Download(ctx, url, dir, fetch)
+	chargeErr := a.charge(ctx, dirSize(dir), true)
+	if downloadErr != nil {
+		downloadErr = fmt.Errorf("download: %w", downloadErr)
+	}
+	return dl, errors.Join(downloadErr, chargeErr)
 }
 
 func (a *Archiver) checkDownloadedPolicy(info domain.Info, identifier string, opts Options) error {
@@ -426,12 +437,27 @@ func (a *Archiver) scrubInfoFiles(dir string, files []domain.File) error {
 	return nil
 }
 
-// charge adds n transferred bytes to the data cap. A failure to record never
-// fails a video.
-func (a *Archiver) charge(ctx context.Context, n int64) {
-	if a.Budget != nil && n > 0 {
-		_ = a.Budget.Record(ctx, n)
+// charge records downloaded bytes even after another worker's failure, but
+// refuses new uploads once accounting is known to be incomplete.
+func (a *Archiver) charge(ctx context.Context, n int64, transferred bool) error {
+	if a.Budget == nil {
+		return nil
 	}
+	c := &a.claims
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.budgetErr != nil && !transferred {
+		return c.budgetErr
+	}
+	if n > 0 {
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetRecordTimeout)
+		err := a.Budget.Record(recordCtx, n)
+		cancel()
+		if err != nil {
+			c.budgetErr = errors.Join(c.budgetErr, fmt.Errorf("record data cap usage: %w", err))
+		}
+	}
+	return c.budgetErr
 }
 
 // filesSize returns the total size of files.
