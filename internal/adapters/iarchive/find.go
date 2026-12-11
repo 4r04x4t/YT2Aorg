@@ -114,9 +114,12 @@ func (c *Client) Find(ctx context.Context, info domain.Info) (domain.ExistingIte
 	if err != nil || id == "" {
 		return domain.ExistingItem{}, false, err
 	}
-	md, _, err := c.metadata(ctx, id)
+	md, found, err := c.metadata(ctx, id)
 	if err != nil {
 		return domain.ExistingItem{}, false, err
+	}
+	if !found {
+		return domain.ExistingItem{}, false, fmt.Errorf("%w: search hit has no item metadata", ErrSearch)
 	}
 	return c.existing(id, md), true, nil
 }

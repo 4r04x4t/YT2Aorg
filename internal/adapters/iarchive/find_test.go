@@ -180,6 +180,7 @@ func TestFind(t *testing.T) {
 		{
 			name:      "found by video id in another youtube url form",
 			info:      meInfo,
+			items:     map[string]string{"me-at-the-zoo": sideFilesOnly},
 			docs:      []map[string]any{{"identifier": "me-at-the-zoo", "originalurl": []string{"https://youtu.be/jNQXAC9IVRw?si=x"}}},
 			wantFound: true, wantID: "me-at-the-zoo", wantQuery: true,
 		},
@@ -195,6 +196,7 @@ func TestFind(t *testing.T) {
 		{
 			name:      "found by video id in a scheme-less originalurl",
 			info:      meInfo,
+			items:     map[string]string{"x": sideFilesOnly},
 			docs:      []map[string]any{{"identifier": "x", "originalurl": "youtube.com/watch?v=jNQXAC9IVRw"}},
 			wantFound: true, wantID: "x", wantQuery: true,
 		},
@@ -205,8 +207,9 @@ func TestFind(t *testing.T) {
 			wantQuery: true,
 		},
 		{
-			name: "short id on other site needs same host",
-			info: domain.Info{ID: "123", Extractor: "vimeo", WebpageURL: "https://vimeo.com/123"},
+			name:  "short id on other site needs same host",
+			info:  domain.Info{ID: "123", Extractor: "vimeo", WebpageURL: "https://vimeo.com/123"},
+			items: map[string]string{"vimeo-copy": sideFilesOnly},
 			docs: []map[string]any{
 				{"identifier": "unrelated", "originalurl": "https://example.org/page/123"},
 				{"identifier": "vimeo-copy", "originalurl": "https://www.vimeo.com/123"},
@@ -276,6 +279,7 @@ func TestFindEmptyIdentifierSkipsMetadata(t *testing.T) {
 func TestFindByIDWithoutPageURL(t *testing.T) {
 	fake := newFakeIA(t)
 	fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}}
+	fake.setItem("hit", sideFilesOnly)
 	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
 	item, found, err := c.Find(context.Background(), domain.Info{ID: "jNQXAC9IVRw", Extractor: "youtube"})
 	if err != nil || !found || item.Identifier != "hit" {
@@ -283,6 +287,15 @@ func TestFindByIDWithoutPageURL(t *testing.T) {
 	}
 	if q := fake.recordedQueries(); len(q) != 1 || q[0] != `originalurl:("jNQXAC9IVRw")` {
 		t.Errorf("queries = %q", q)
+	}
+}
+
+func TestFindRejectsStaleSearchHit(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.searchDocs = []map[string]any{{"identifier": "stale", "originalurl": meInfo.WebpageURL}}
+	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
+	if _, found, err := c.Find(t.Context(), meInfo); found || !errors.Is(err, ErrSearch) {
+		t.Fatalf("found=%v err=%v, want stale search error", found, err)
 	}
 }
 
@@ -330,6 +343,7 @@ func TestFindYouTubeURLVariants(t *testing.T) {
 		t.Run(u, func(t *testing.T) {
 			fake := newFakeIA(t)
 			fake.searchDocs = []map[string]any{{"identifier": "hit", "originalurl": u}}
+			fake.setItem("hit", sideFilesOnly)
 			c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
 			item, found, err := c.Find(t.Context(), meInfo)
 			if err != nil || !found || item.Identifier != "hit" {
@@ -349,6 +363,7 @@ func TestFindExactMatchAfterAmbiguousPage(t *testing.T) {
 	fake.searchDocs = append(fake.searchDocs, map[string]any{
 		"identifier": "exact", "originalurl": "https://youtu.be/jNQXAC9IVRw",
 	})
+	fake.setItem("exact", sideFilesOnly)
 	c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "" }))
 	item, found, err := c.Find(t.Context(), meInfo)
 	if err != nil || !found || item.Identifier != "exact" {
