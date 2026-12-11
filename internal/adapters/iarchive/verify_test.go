@@ -195,6 +195,21 @@ func TestVerifyErrors(t *testing.T) {
 			t.Errorf("metadata calls = %d, want 0", calls)
 		}
 	})
+	t.Run("duplicate file names", func(t *testing.T) {
+		item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4", "a.mp4")
+		if err := os.WriteFile(item.Files[1].Path, []byte("y"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fake := newFakeIA(t)
+		fake.setItem(item.Identifier, `{"files":[{"name":"a.mp4","size":1}]}`)
+		c, _ := newTestClient(t, fake)
+		if err := c.Verify(t.Context(), item); err == nil {
+			t.Error("want duplicate file name error")
+		}
+		if calls := fake.metadataCallCount(); calls != 0 {
+			t.Errorf("metadata calls = %d, want 0", calls)
+		}
+	})
 	t.Run("metadata API error", func(t *testing.T) {
 		fake := newFakeIA(t)
 		fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {

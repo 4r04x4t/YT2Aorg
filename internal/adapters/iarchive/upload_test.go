@@ -301,6 +301,28 @@ func TestUploadValidation(t *testing.T) {
 	}
 }
 
+func TestUploadAndAppendRejectDuplicateNames(t *testing.T) {
+	for _, mode := range []string{"upload", "append"} {
+		t.Run(mode, func(t *testing.T) {
+			item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4", "a.mp4")
+			fake := newFakeIA(t)
+			c, _ := newTestClient(t, fake)
+			var err error
+			if mode == "upload" {
+				err = c.Upload(t.Context(), item)
+			} else {
+				err = c.Append(t.Context(), item)
+			}
+			if err == nil {
+				t.Error("want duplicate file name error")
+			}
+			if got := len(fake.recordedPuts()); got != 0 {
+				t.Errorf("PUTs = %d, want 0", got)
+			}
+		})
+	}
+}
+
 func TestUploadRejectsRedirectToGET(t *testing.T) {
 	item := testItem(t, map[string]string{"a.mp4": "x"}, "a.mp4")
 	fake := newFakeIA(t)

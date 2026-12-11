@@ -93,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject identical file names before uploads, appends or verification, preventing exact-name
+  overwrites within an attempt.
 - Reject verification requests with no files instead of reporting success without checking data.
 - Reject stale Archive.org search hits whose metadata endpoint reports no item, rather than
   incorrectly reporting the video as already archived.
