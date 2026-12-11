@@ -73,8 +73,10 @@ telegram:
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
 (powers of 1024), case-insensitive. Durations use Go syntax: `750ms`, `5s`, `2m`.
 
-Transfer estimates too large to represent safely are rejected rather than bypassing space or
-data-cap checks. This includes overflow while summing selected formats or estimating from bitrate.
+The data-cap usage file persists across restarts. A negative stored byte count is reported as an
+error rather than treated as available budget. Transfer estimates too large to represent safely are
+rejected rather than bypassing space or data-cap checks. This includes overflow while summing
+selected formats or estimating from bitrate.
 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
