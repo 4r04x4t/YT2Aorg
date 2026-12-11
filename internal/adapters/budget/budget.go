@@ -23,8 +23,7 @@ const (
 	Month Period = "month"
 )
 
-// File is a data cap stored in a JSON file. It is safe for concurrent use
-// within one process.
+// File is a data cap stored in a JSON file.
 type File struct {
 	path   string
 	limit  int64
@@ -86,7 +85,7 @@ func (f *File) Remaining(ctx context.Context) (int64, bool, error) {
 }
 
 // Record implements ports.DataBudget. Negative values are ignored.
-func (f *File) Record(ctx context.Context, n int64) error {
+func (f *File) Record(ctx context.Context, n int64) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -95,6 +94,11 @@ func (f *File) Record(ctx context.Context, n int64) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	unlock, err := lockUsage(ctx, f.path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
 	u, err := f.load()
 	if err != nil {
 		return err

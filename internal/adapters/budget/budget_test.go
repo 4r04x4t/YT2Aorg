@@ -1,10 +1,14 @@
 package budget
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -49,6 +53,126 @@ func TestRecordAndRemaining(t *testing.T) {
 	}
 	if st, err := os.Stat(path); err != nil || st.Mode().Perm()&0o077 != 0 && !isWindows() {
 		t.Errorf("usage file permissions: %v %v", st, err)
+	}
+}
+
+func TestConcurrentInstancesPreserveUsage(t *testing.T) {
+	const workers, records = 8, 20
+	path := filepath.Join(t.TempDir(), "usage.json")
+	now := WithClock(clockAt("2026-12-10T10:00:00Z"))
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b := New(path, 1000, Day, now)
+			<-start
+			for range records {
+				if err := b.Record(t.Context(), 1); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	remaining, limited, err := New(path, 1000, Day, now).Remaining(t.Context())
+	if err != nil || !limited || remaining != 1000-workers*records {
+		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, 1000-workers*records)
+	}
+}
+
+func TestConcurrentProcessesPreserveUsage(t *testing.T) {
+	const workers, records = 4, 20
+	const helperArg = "yt2aorg-budget-lock-helper"
+	if os.Args[len(os.Args)-1] == helperArg {
+		b := New("usage.json", 1000, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+		for range records {
+			if err := b.Record(t.Context(), 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "usage.json")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmds := make([]*exec.Cmd, workers)
+	outputs := make([]bytes.Buffer, workers)
+	var started []*exec.Cmd
+	defer func() {
+		for _, cmd := range started {
+			if cmd.ProcessState == nil {
+				_ = cmd.Wait()
+			}
+		}
+	}()
+	for i := range cmds {
+		cmds[i] = exec.CommandContext(t.Context(), executable, "-test.run=^TestConcurrentProcessesPreserveUsage$", "--", helperArg) // #nosec G204 -- current test binary
+		cmds[i].Dir = dir
+		cmds[i].Stdout = &outputs[i]
+		cmds[i].Stderr = &outputs[i]
+		if err := cmds[i].Start(); err != nil {
+			t.Fatal(err)
+		}
+		started = append(started, cmds[i])
+	}
+	for i, cmd := range cmds {
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("helper failed: %v: %s", err, outputs[i].String())
+		}
+	}
+	remaining, limited, err := New(path, 1000, Day, WithClock(clockAt("2026-12-10T10:00:00Z"))).Remaining(t.Context())
+	if err != nil || !limited || remaining != 1000-workers*records {
+		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, 1000-workers*records)
+	}
+}
+
+func TestRecordWaitingForLockHonorsCancellation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	unlock, err := lockUsage(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := unlock(); err != nil {
+			t.Error(err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	err = New(path, 1000, Day).Record(ctx, 1)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("record while locked: %v", err)
+	}
+}
+
+func TestRecordReleasesLockAfterUsageError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := WithClock(clockAt("2026-12-10T10:00:00Z"))
+	if err := New(path, 1000, Day, now).Record(t.Context(), 1); err == nil {
+		t.Fatal("invalid usage was accepted")
+	}
+	if err := os.WriteFile(path, []byte(`{"period":"2026-12-10","bytes":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := New(path, 1000, Day, now).Record(ctx, 1); err != nil {
+		t.Fatalf("record after error: %v", err)
 	}
 }
 
