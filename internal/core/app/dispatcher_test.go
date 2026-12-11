@@ -56,6 +56,22 @@ func (s *recordingJobStore) counts() ([]domain.JobState, int) {
 	return append([]domain.JobState(nil), s.updates...), s.heartbeats
 }
 
+type heartbeatSignalStore struct {
+	ports.JobStore
+	renewed chan struct{}
+}
+
+func (s *heartbeatSignalStore) Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error {
+	if err := s.JobStore.Heartbeat(ctx, id, owner, ttl); err != nil {
+		return err
+	}
+	select {
+	case s.renewed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
 type recordingNotifier struct {
 	mu       sync.Mutex
 	progress []domain.JobState
@@ -949,15 +965,16 @@ func TestDispatcherPausesBetweenSameSiteJobs(t *testing.T) {
 		mustDispatchEnqueue(t, store, domain.Job{URL: raw})
 		now = now.Add(time.Duration(i+1) * time.Second)
 	}
-	pauses := 0
+	var sequence []string
 	d := Dispatcher{
 		Store: store, Owner: "worker", LeaseTTL: time.Minute,
 		Pause: func(context.Context) error {
-			pauses++
+			sequence = append(sequence, "pause")
 			return nil
 		},
 		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 			return dispatchRunnerFunc(func(_ context.Context, urls []string, _ Options) (Report, error) {
+				sequence = append(sequence, urls[0])
 				return Report{Results: []Result{{URL: urls[0], Status: StatusDone}}}, nil
 			}), nil
 		},
@@ -968,8 +985,98 @@ func TestDispatcherPausesBetweenSameSiteJobs(t *testing.T) {
 			t.Fatalf("dispatch: handled=%t err=%v", handled, err)
 		}
 	}
-	if pauses != 1 {
-		t.Fatalf("same-site pauses = %d, want 1", pauses)
+	want := "https://www.youtube.com/watch?v=one,pause,https://m.youtube.com/watch?v=two,https://vimeo.com/three"
+	if got := strings.Join(sequence, ","); got != want {
+		t.Fatalf("dispatch order = %q, want %q", got, want)
+	}
+}
+
+func TestDispatcherRenewsLeaseDuringPause(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	mustDispatchEnqueue(t, store, domain.Job{URL: "https://www.youtube.com/watch?v=two"})
+	signals := &heartbeatSignalStore{JobStore: store, renewed: make(chan struct{}, 1)}
+	ran := false
+	d := Dispatcher{
+		Store: signals, Owner: "worker", LeaseTTL: 2 * time.Second, HeartbeatEvery: 10 * time.Millisecond,
+		lastSite: "youtube.com",
+		Pause: func(ctx context.Context) error {
+			select {
+			case <-signals.renewed:
+				return nil
+			case <-time.After(time.Second):
+				return errors.New("lease was not renewed while pausing")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			ran = true
+			return dispatchRunnerFunc(func(_ context.Context, urls []string, _ Options) (Report, error) {
+				return Report{Results: []Result{{URL: urls[0], Status: StatusDone}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled || !ran {
+		t.Fatalf("dispatch: handled=%t ran=%t err=%v", handled, ran, err)
+	}
+}
+
+func TestDispatcherReleasesJobWhenPauseIsCancelled(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://www.youtube.com/watch?v=two"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ran := false
+	d := Dispatcher{
+		Store: store, Owner: "worker", LeaseTTL: time.Minute, lastSite: "youtube.com",
+		Pause: func(ctx context.Context) error {
+			cancel()
+			return ctx.Err()
+		},
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			ran = true
+			return nil, errors.New("unexpected runner")
+		},
+	}
+	handled, err := d.DispatchNext(ctx)
+	if err != nil || !handled || ran {
+		t.Fatalf("dispatch: handled=%t ran=%t err=%v", handled, ran, err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued || stored.Attempts != 0 {
+		t.Fatalf("cancelled pause left job %+v", stored)
+	}
+}
+
+func TestDispatcherDefersJobWhenPauseFails(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://www.youtube.com/watch?v=two"})
+	pauseErr := errors.New("pause failed")
+	ran := false
+	d := Dispatcher{
+		Store: store, Owner: "worker", LeaseTTL: time.Minute, PollInterval: time.Minute,
+		Now: func() time.Time { return now }, lastSite: "youtube.com",
+		Pause: func(context.Context) error { return pauseErr },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			ran = true
+			return nil, errors.New("unexpected runner")
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if !errors.Is(err, pauseErr) || !handled || ran {
+		t.Fatalf("dispatch: handled=%t ran=%t err=%v", handled, ran, err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued || stored.Attempts != 0 || !stored.NotBefore.Equal(now.Add(time.Minute)) {
+		t.Fatalf("failed pause left job %+v", stored)
 	}
 }
 

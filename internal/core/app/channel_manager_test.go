@@ -177,6 +177,10 @@ func TestChannelManagerRejectsInvalidPolicy(t *testing.T) {
 			URL: "https://example.test/channel", Collection: "preservation",
 			Options: domain.ChannelOptions{QuietStart: "22:00", QuietEnd: "22:00"},
 		},
+		{
+			URL: "https://example.test/channel", Collection: "preservation",
+			Options: domain.ChannelOptions{QuietStart: "6:00", QuietEnd: "06:00"},
+		},
 	}
 	for i, input := range tests {
 		if _, err := manager.Add(t.Context(), input); err == nil {

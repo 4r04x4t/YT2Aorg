@@ -151,23 +151,44 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	site := siteKey(job.URL)
-	err = d.process(ctx, job)
 	d.siteMu.Lock()
 	shouldPause := d.lastSite == site
-	d.lastSite = site
 	d.siteMu.Unlock()
-	if shouldPause && d.Pause != nil && ctx.Err() == nil {
-		err = errors.Join(err, d.Pause(ctx))
-	}
+	err = d.process(ctx, job, shouldPause)
 	if err != nil {
 		d.logJobFailure(job, err)
 	}
 	return true, err
 }
 
-func (d *Dispatcher) process(ctx context.Context, job domain.Job) error {
+func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bool) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	heartbeatDone := d.startHeartbeat(runCtx, cancel, job)
+	if shouldPause && d.Pause != nil {
+		pauseErr := d.Pause(runCtx)
+		if pauseErr != nil || runCtx.Err() != nil {
+			pauseErr = errors.Join(pauseErr, runCtx.Err())
+			cancel()
+			heartbeatErr := <-heartbeatDone
+			if errors.Is(heartbeatErr, domain.ErrJobLeaseLost) {
+				return nil
+			}
+			if heartbeatErr != nil {
+				return fmt.Errorf("renew job lease: %w", heartbeatErr)
+			}
+			if ctx.Err() != nil {
+				return d.releaseCancelled(ctx, job)
+			}
+			deferErr := d.deferJob(ctx, job, d.now().Add(d.pollInterval()))
+			if errors.Is(deferErr, domain.ErrJobLeaseLost) {
+				deferErr = nil
+			}
+			return errors.Join(fmt.Errorf("pause before job: %w", pauseErr), deferErr)
+		}
+	}
+	d.siteMu.Lock()
+	d.lastSite = siteKey(job.URL)
+	d.siteMu.Unlock()
 	var (
 		eventMu     sync.Mutex
 		progressErr error
