@@ -99,6 +99,59 @@ func TestArchiveUploadsNewVideo(t *testing.T) {
 	}
 }
 
+type workDirBarrierDownloader struct {
+	dirs    chan string
+	release chan struct{}
+}
+
+func (d workDirBarrierDownloader) Download(ctx context.Context, _ string, dir string, _ domain.FetchOptions) (ports.Download, error) {
+	d.dirs <- dir
+	select {
+	case <-d.release:
+		return ports.Download{}, errors.New("stop test download")
+	case <-ctx.Done():
+		return ports.Download{}, ctx.Err()
+	}
+}
+
+func TestTransferUsesIsolatedWorkDirectories(t *testing.T) {
+	base := t.TempDir()
+	legacy := filepath.Join(base, "youtube-aaaaaaaaaaa")
+	if err := os.Mkdir(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(legacy, "keep")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	downloader := workDirBarrierDownloader{dirs: make(chan string, 2), release: make(chan struct{})}
+	a := &Archiver{Downloader: downloader}
+	results := make(chan Result, 2)
+	for range 2 {
+		go func() {
+			res := Result{URL: videoURL, Identifier: "youtube-aaaaaaaaaaa"}
+			results <- a.transfer(t.Context(), &res, Options{}, base, nil)
+		}()
+	}
+	first, second := <-downloader.dirs, <-downloader.dirs
+	close(downloader.release)
+	<-results
+	<-results
+	if first == second {
+		t.Errorf("concurrent transfers shared work directory %s", first)
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Errorf("pre-existing directory was modified: %v", err)
+	}
+	for _, dir := range []string{first, second} {
+		if dir != legacy {
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("transfer directory %s was not removed: %v", dir, err)
+			}
+		}
+	}
+}
+
 func TestArchiveOptionsKeepConcurrentEventsIsolated(t *testing.T) {
 	t.Parallel()
 
@@ -980,21 +1033,19 @@ func TestArchivePlaylistIsStrictlySequential(t *testing.T) {
 	a := e.archiver(t)
 	a.Downloader = loggingDownloader{e.downloader, log}
 	a.Store = loggingArchive{e.archive, log}
-	var dirs []string
 	a.OnEvent = func(ev Event) {
 		if ev.Kind == EventDownloading {
-			entries, _ := os.ReadDir(a.WorkDir)
-			for _, d := range entries {
-				dirs = append(dirs, d.Name())
+			entries, err := os.ReadDir(a.WorkDir)
+			if err != nil {
+				t.Errorf("read work directory: %v", err)
 			}
-			log.steps = append(log.steps, "work dirs "+strings.Join(dirs, ","))
-			dirs = nil
+			log.steps = append(log.steps, fmt.Sprintf("work dirs %d", len(entries)))
 		}
 	}
 	if _, err := a.Archive(context.Background(), channelURL, Options{Collection: "c"}); err != nil {
 		t.Fatal(err)
 	}
-	want := "work dirs youtube-aaaaaaaaaaa|download a|upload a|verify a|work dirs youtube-bbbbbbbbbbb|download b|upload b|verify b"
+	want := "work dirs 1|download a|upload a|verify a|work dirs 1|download b|upload b|verify b"
 	if got := strings.Join(log.steps, "|"); got != want {
 		t.Errorf("order:\n got  %s\n want %s", got, want)
 	}
