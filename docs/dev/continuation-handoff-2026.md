@@ -31,7 +31,7 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `c8c58f4`, including M1 PR #1, M2 PR #2, #29–#34, #36–#42 and earlier fixes.
+- `origin/main` was at `abcf178`, including M1 PR #1, M2 PR #2, #29–#34, #36–#46 and earlier fixes.
   Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
@@ -112,6 +112,13 @@ create another clone, worktree or directory**. Before editing:
   before restarting. Live recording still bypasses this cap, and estimated usage is not a hard
   network limit. #42 avoids deferring a job an extra day or month when a budget check crosses a UTC
   period boundary. All three passed local checks, repeated race tests and 10/10 CI checks.
+- #44 rejects malformed, incomplete, negative or future persisted data-cap usage rather than
+  silently restoring the budget; correct the clock and reconcile the file when needed. #45 also
+  requires reconciliation when switching daily/monthly periods within a month. #46 serializes
+  usage-file writes between current-version processes using an adjacent advisory lock; do not
+  remove that lock file while running, and use a filesystem with reliable locking. Cross-process
+  transfer reservations remain uncoordinated, and estimated usage and live recording still prevent
+  a hard network cap. All three passed local and 10/10 CI checks, including Windows and macOS tests.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.
