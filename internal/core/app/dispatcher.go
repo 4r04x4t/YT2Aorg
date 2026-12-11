@@ -37,9 +37,7 @@ type ArchiveJobRunner interface {
 // job. It is called again after retries and process restarts.
 type JobRunnerFactory func(ctx context.Context, job domain.Job, onEvent func(Event)) (ArchiveJobRunner, error)
 
-// SiteCooldown is a concurrency-safe pause shared by all local dispatchers.
-// A bot check from one worker therefore stops the rest of the pool from
-// contacting the same site.
+// SiteCooldown is a concurrency-safe pause shared by local workers and observers.
 type SiteCooldown struct {
 	mu    sync.Mutex
 	until map[string]time.Time
@@ -586,7 +584,7 @@ func (d *Dispatcher) durablePausedUntil(
 	raw string,
 ) (time.Time, bool, error) {
 	until, ok := d.pausedUntil(raw)
-	if ok {
+	if ok && until.After(d.now()) {
 		return until, true, nil
 	}
 	store, ok := d.Store.(siteCooldownStore)

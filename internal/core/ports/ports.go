@@ -132,6 +132,9 @@ type ChannelStore interface {
 	UpsertObservation(ctx context.Context, observation domain.ChannelObservation) (changed bool, err error)
 	GetObservation(ctx context.Context, channelID, videoID string) (domain.ChannelObservation, error)
 	ListObservations(ctx context.Context, channelID string, page domain.ChannelPage) ([]domain.ChannelObservation, error)
+	AddPendingChannelItems(ctx context.Context, channelID string, items []ChannelFeedItem) error
+	ListPendingChannelItems(ctx context.Context, channelID string, afterSequence int64) ([]PendingChannelItem, error)
+	RemovePendingChannelItem(ctx context.Context, channelID string, item ChannelFeedItem) error
 }
 
 // ChannelFeedItem is one public feed entry.
@@ -141,6 +144,20 @@ type ChannelFeedItem struct {
 	Title       string
 	PublishedAt time.Time
 	UpdatedAt   time.Time
+}
+
+// PendingChannelItem identifies a durably queued feed item.
+type PendingChannelItem struct {
+	Sequence int64
+	Item     ChannelFeedItem
+}
+
+// Key identifies a feed item consistently across fetches.
+func (item ChannelFeedItem) Key() string {
+	if item.ID != "" {
+		return item.ID
+	}
+	return item.URL
 }
 
 // ChannelFeedResult is one conditional feed response.

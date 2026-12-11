@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -20,6 +21,21 @@ type fakeChannelFeed struct {
 
 type accessObserverResolver struct {
 	fetches []domain.FetchOptions
+}
+
+type coolingBackfillResolver struct {
+	ports.Resolver
+	store *sqlstore.Store
+	until time.Time
+	calls int
+}
+
+func (r *coolingBackfillResolver) Entries(ctx context.Context, _ string, _ domain.FetchOptions) ([]ports.Entry, error) {
+	r.calls++
+	if err := r.store.PauseSite(ctx, "youtube.com", r.until); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 func (r *accessObserverResolver) Entries(_ context.Context, _ string, fetch domain.FetchOptions) ([]ports.Entry, error) {
@@ -104,6 +120,434 @@ func (f *fakeChannelFeed) Fetch(
 	f.etag = etag
 	f.mod = modified
 	return f.feeds[channel.ID], nil
+}
+
+type conditionalChannelFeed struct {
+	result ports.ChannelFeedResult
+}
+
+type failingPendingChannelStore struct {
+	ports.ChannelStore
+	err error
+}
+
+type failingCooldownStore struct {
+	ports.JobStore
+	err error
+}
+
+func (s failingCooldownStore) PauseSite(context.Context, string, time.Time) error { return s.err }
+
+func (s failingCooldownStore) PausedUntil(context.Context, string) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+
+func (s failingPendingChannelStore) AddPendingChannelItems(
+	context.Context, string, []ports.ChannelFeedItem,
+) error {
+	return s.err
+}
+
+func (f *conditionalChannelFeed) Fetch(
+	_ context.Context, _ domain.Channel, etag, _ string,
+) (ports.ChannelFeedResult, error) {
+	if etag != "" && etag == f.result.ETag {
+		return ports.ChannelFeedResult{ETag: etag, NotModified: true}, nil
+	}
+	return f.result, nil
+}
+
+func TestObserverRetriesPendingFeedItemsAfterRestart(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store, path := openObserverStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	url := "https://example.test/temporary-error"
+	feed := &conditionalChannelFeed{result: ports.ChannelFeedResult{
+		ETag: `"v1"`, Items: []ports.ChannelFeedItem{{ID: "one", URL: url, PublishedAt: now}},
+	}}
+	resolver := observerResolver(map[string]domain.Info{
+		url: {ID: "one", Extractor: "generic", WebpageURL: url, Availability: "public"},
+	})
+	resolver.probeErr = map[string]error{url: errors.New("temporary probe failure")}
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if _, err := observer.Scan(t.Context()); err == nil {
+		t.Fatal("expected transient probe error")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	observer.Channels, observer.Jobs = reopened, reopened
+	delete(resolver.probeErr, url)
+	report := mustObserverScan(t, &observer)
+	if report.Queued != 1 || len(mustObserverJobs(t, reopened)) != 1 {
+		t.Fatalf("pending item was not queued after a 304: %+v", report)
+	}
+	pending, err := reopened.ListPendingChannelItems(t.Context(), channel.ID, 0)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending items after success = %+v, %v", pending, err)
+	}
+}
+
+func TestObserverDoesNotAdvanceFeedValidatorsWhenPendingSaveFails(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.FeedETag = `"old"`
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	pendingErr := errors.New("pending store unavailable")
+	observer := Observer{
+		Channels: failingPendingChannelStore{ChannelStore: store, err: pendingErr}, Jobs: store,
+		Feed: &conditionalChannelFeed{result: ports.ChannelFeedResult{
+			ETag: `"new"`, Items: []ports.ChannelFeedItem{{ID: "one", URL: "https://example.test/one"}},
+		}},
+		Resolver: observerResolver(nil), Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now: func() time.Time { return now },
+	}
+	if _, err := observer.Scan(t.Context()); !errors.Is(err, pendingErr) {
+		t.Fatalf("scan error = %v", err)
+	}
+	if got := mustObserverChannel(t, store, channel.ID); got.FeedETag != channel.FeedETag {
+		t.Fatalf("validators advanced after pending save failed: %+v", got)
+	}
+}
+
+func TestObserverRetainsQuotaDeferredItemsWhenFeedChanges(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store, path := openObserverStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.Options.DailyVideos = 1
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	first, second := "https://example.test/one", "https://example.test/two"
+	feed := &conditionalChannelFeed{result: ports.ChannelFeedResult{
+		ETag: `"v1"`, Items: []ports.ChannelFeedItem{
+			{ID: "one", URL: first, PublishedAt: now},
+			{ID: "two", URL: second, PublishedAt: now},
+		},
+	}}
+	resolver := observerResolver(map[string]domain.Info{
+		first:  {ID: "one", Extractor: "generic", WebpageURL: first, Availability: "public"},
+		second: {ID: "two", Extractor: "generic", WebpageURL: second, Availability: "public"},
+	})
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if report := mustObserverScan(t, &observer); report.Queued != 1 {
+		t.Fatalf("first scan = %+v", report)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(24 * time.Hour)
+	feed.result = ports.ChannelFeedResult{ETag: `"v2"`}
+	reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	observer.Channels, observer.Jobs = reopened, reopened
+	report := mustObserverScan(t, &observer)
+	jobs := mustObserverJobs(t, reopened)
+	if report.Queued != 1 || len(jobs) != 2 {
+		t.Fatalf("deferred item was lost when the feed changed: report=%+v jobs=%+v", report, jobs)
+	}
+	pending, err := reopened.ListPendingChannelItems(t.Context(), channel.ID, 0)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending items after success = %+v, %v", pending, err)
+	}
+}
+
+func TestObserverProcessesPendingItemsWhenFeedFails(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	url := "https://example.test/video"
+	if err := store.AddPendingChannelItems(t.Context(), channel.ID, []ports.ChannelFeedItem{{ID: "one", URL: url}}); err != nil {
+		t.Fatal(err)
+	}
+	feedErr := errors.New("feed unavailable")
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: failingChannelFeed{err: feedErr},
+		Resolver: observerResolver(map[string]domain.Info{
+			url: {ID: "one", Extractor: "generic", WebpageURL: url, Availability: "public"},
+		}),
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	report, err := observer.Scan(t.Context())
+	if !errors.Is(err, feedErr) || report.Queued != 1 || len(mustObserverJobs(t, store)) != 1 {
+		t.Fatalf("feed failure blocked pending work: report=%+v error=%v", report, err)
+	}
+}
+
+func TestObserverProcessesPendingItemsBeyondFirstPage(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	resolver := observerResolver(map[string]domain.Info{})
+	resolver.probeErr = make(map[string]error)
+	probeErr := errors.New("temporary failure")
+	items := make([]ports.ChannelFeedItem, 0, 201)
+	for i := 0; i < 200; i++ {
+		url := fmt.Sprintf("https://example.test/failure-%d", i)
+		items = append(items, ports.ChannelFeedItem{ID: fmt.Sprint(i), URL: url})
+		resolver.probeErr[url] = probeErr
+	}
+	last := "https://example.test/last"
+	items = append(items, ports.ChannelFeedItem{ID: "last", URL: last})
+	resolver.infos[last] = domain.Info{ID: "last", Extractor: "generic", WebpageURL: last, Availability: "public"}
+	observer := Observer{
+		Channels: store, Jobs: store,
+		Feed:     &conditionalChannelFeed{result: ports.ChannelFeedResult{ETag: `"v1"`, Items: items}},
+		Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now: func() time.Time { return now },
+	}
+	report, err := observer.Scan(t.Context())
+	if !errors.Is(err, probeErr) || report.Queued != 1 || len(mustObserverJobs(t, store)) != 1 {
+		t.Fatalf("later pending item was starved: report=%+v error=%v", report, err)
+	}
+}
+
+func TestObserverStopsProbingChannelAfterBotCheck(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	first, second := "https://example.test/one", "https://example.test/two"
+	resolver := observerResolver(map[string]domain.Info{})
+	resolver.probeErr = map[string]error{first: domain.ErrBotCheck}
+	observer := Observer{
+		Channels: store, Jobs: store,
+		Feed: &conditionalChannelFeed{result: ports.ChannelFeedResult{ETag: `"v1"`, Items: []ports.ChannelFeedItem{
+			{ID: "one", URL: first}, {ID: "two", URL: second},
+		}}},
+		Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now: func() time.Time { return now },
+	}
+	if _, err := observer.Scan(t.Context()); !errors.Is(err, domain.ErrBotCheck) {
+		t.Fatalf("scan error = %v", err)
+	}
+	if len(resolver.probed) != 1 || resolver.probed[0] != first {
+		t.Fatalf("probes after bot check = %v", resolver.probed)
+	}
+	pending, err := store.ListPendingChannelItems(t.Context(), channel.ID, 0)
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("bot-check pending items = %+v, %v", pending, err)
+	}
+}
+
+func TestObserverSharesBotCheckCooldownAcrossChannelsAndRestart(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store, path := openObserverStore(t, func() time.Time { return now })
+	first := observerChannel(now)
+	second := observerChannel(now)
+	second.ID = "UC0000000000000000000002"
+	second.URL = "https://www.youtube.com/channel/" + second.ID
+	other := observerChannel(now)
+	other.ID = "another-site"
+	other.URL = "https://example.org/channel"
+	for _, channel := range []domain.Channel{first, second, other} {
+		if err := store.UpsertChannel(t.Context(), channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstURL, secondURL := "https://www.youtube.com/watch?v=one", "https://www.youtube.com/watch?v=two"
+	feed := &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+		first.ID:  {Items: []ports.ChannelFeedItem{{ID: "one", URL: firstURL}}},
+		second.ID: {Items: []ports.ChannelFeedItem{{ID: "two", URL: secondURL}}},
+	}}
+	resolver := observerResolver(map[string]domain.Info{
+		firstURL:  {ID: "one", Extractor: "youtube", WebpageURL: firstURL, Availability: "public"},
+		secondURL: {ID: "two", Extractor: "youtube", WebpageURL: secondURL, Availability: "public"},
+	})
+	resolver.probeErr = map[string]error{firstURL: domain.ErrBotCheck, secondURL: domain.ErrBotCheck}
+	shared := &SiteCooldown{}
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: feed, Resolver: resolver, Cooldown: shared,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if report, err := observer.Scan(t.Context()); !errors.Is(err, domain.ErrBotCheck) || report.Checked != 2 {
+		t.Fatalf("scan report = %+v, error = %v", report, err)
+	}
+	if feed.calls != 1 || len(resolver.probed) != 1 {
+		t.Fatalf("same-site requests after bot check: feeds=%d probes=%v", feed.calls, resolver.probed)
+	}
+	until := assertWorkerSiteCooldown(t, store, shared, now, firstURL)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	observer.Channels, observer.Jobs, observer.Cooldown = reopened, reopened, &SiteCooldown{}
+	if _, err := observer.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if feed.calls != 1 {
+		t.Fatalf("feed was fetched during restored cooldown: %d", feed.calls)
+	}
+	now = until.Add(time.Second)
+	resolver.probeErr = nil
+	if report := mustObserverScan(t, &observer); report.Queued != 2 {
+		t.Fatalf("channels did not resume after cooldown: %+v", report)
+	}
+}
+
+func assertWorkerSiteCooldown(t *testing.T, store *sqlstore.Store, shared *SiteCooldown, now time.Time, url string) time.Time {
+	t.Helper()
+	until, ok, err := store.PausedUntil(t.Context(), "youtube.com")
+	if err != nil || !ok || !until.After(now) {
+		t.Fatalf("durable cooldown = %v, %v, %v", until, ok, err)
+	}
+	dispatcher := Dispatcher{Store: store, Cooldown: shared, Now: func() time.Time { return now }}
+	if got, paused, err := dispatcher.durablePausedUntil(t.Context(), url); err != nil || !paused || !got.Equal(until) {
+		t.Fatalf("worker cooldown = %v, %v, %v", got, paused, err)
+	}
+	return until
+}
+
+func TestObserverStopsScanWhenCooldownCannotBePersisted(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	first := observerChannel(now)
+	second := observerChannel(now)
+	second.ID = "UC0000000000000000000002"
+	second.URL = "https://www.youtube.com/channel/" + second.ID
+	for _, channel := range []domain.Channel{first, second} {
+		if err := store.UpsertChannel(t.Context(), channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url := "https://www.youtube.com/watch?v=one"
+	feed := &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+		first.ID:  {Items: []ports.ChannelFeedItem{{ID: "one", URL: url}}},
+		second.ID: {Items: []ports.ChannelFeedItem{{ID: "one", URL: url}}},
+	}}
+	resolver := observerResolver(nil)
+	resolver.probeErr = map[string]error{url: domain.ErrBotCheck}
+	writeErr := errors.New("cooldown database failure")
+	observer := Observer{
+		Channels: store, Jobs: failingCooldownStore{JobStore: store, err: writeErr},
+		Feed: feed, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	_, err := observer.Scan(t.Context())
+	if !errors.Is(err, domain.ErrBotCheck) || !errors.Is(err, writeErr) || feed.calls != 1 {
+		t.Fatalf("failed cooldown did not stop scan: error=%v feeds=%d", err, feed.calls)
+	}
+}
+
+func TestObserverPausesSiteWhenBackfillHitsBotCheck(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	resolver := observerResolver(nil)
+	resolver.entriesErr = domain.ErrBotCheck
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if _, err := observer.Scan(t.Context()); !errors.Is(err, domain.ErrBotCheck) {
+		t.Fatalf("backfill error = %v", err)
+	}
+	if until, ok, err := store.PausedUntil(t.Context(), "youtube.com"); err != nil || !ok || !until.After(now) {
+		t.Fatalf("backfill cooldown = %v, %v, %v", until, ok, err)
+	}
+}
+
+func TestObserverStopsBackfillWhenAnotherWorkerPausesSite(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &coolingBackfillResolver{
+		Resolver: observerResolver(nil), store: store, until: now.Add(time.Hour),
+	}
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if _, err := observer.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if resolver.calls != 1 {
+		t.Fatalf("backfill requests after site pause = %d", resolver.calls)
+	}
+}
+
+func TestDispatcherRefreshesExpiredCachedSiteCooldown(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	until := now.Add(time.Hour)
+	if err := store.PauseSite(t.Context(), "youtube.com", until); err != nil {
+		t.Fatal(err)
+	}
+	cache := &SiteCooldown{}
+	cache.pause("youtube.com", now.Add(-time.Minute))
+	dispatcher := Dispatcher{Store: store, Cooldown: cache, Now: func() time.Time { return now }}
+	got, paused, err := dispatcher.durablePausedUntil(t.Context(), "https://www.youtube.com/watch?v=one")
+	if err != nil || !paused || !got.Equal(until) {
+		t.Fatalf("refreshed cooldown = %v, %v, %v", got, paused, err)
+	}
 }
 
 func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {

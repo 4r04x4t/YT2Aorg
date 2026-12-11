@@ -234,6 +234,7 @@ func (w *wiring) buildDefaultServer(
 	observer := &app.Observer{
 		Channels:        store,
 		Jobs:            store,
+		Cooldown:        cooldown,
 		Feed:            rss.New("https://www.youtube.com"),
 		Resolver:        shared,
 		Archive:         shared,

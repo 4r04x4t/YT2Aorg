@@ -46,8 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Videos and streams marked private or unavailable are skipped rather than published; Telegram
   reports restricted-content skips distinctly from already-archived items.
 - Live recording supplies the required yt-dlp wait interval instead of an invalid argument sequence.
+- An opt-in integration test exercises the live argument list against the installed yt-dlp parser.
 - Document that live access is checked before recording, not when a waiting stream starts or during capture.
 - Document that resumed live recordings can duplicate footage.
+- Document that live sources with separate audio and video formats may produce incomplete recordings.
+- Persist discovered channel items before advancing feed validators, so transient errors and
+  daily limits do not silently discard items when feeds return 304 or change.
+- Share durable bot-check cooldowns between channel observers and download workers, retaining
+  pending items for retry.
 - The Telegram session list shows expiry and active cooldown times without exposing cookies.
 - Uploaded metadata retains only common non-authentication HTTP headers, dropping credentials,
   signed referrers and malformed header structures.

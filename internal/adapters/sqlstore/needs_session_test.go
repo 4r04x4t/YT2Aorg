@@ -16,6 +16,7 @@ func TestMigrationFromVersionFivePreservesJobsAndIndexesNeedsSession(t *testing.
 	}
 	job := mustEnqueue(t, store, domain.Job{URL: "https://example.test/first"})
 	_, err = store.db.ExecContext(t.Context(), `
+		DROP TABLE channel_pending_items;
 		ALTER TABLE cookie_sessions DROP COLUMN cooldown_until;
 		DROP INDEX jobs_unfinished_url;
 		CREATE UNIQUE INDEX jobs_unfinished_url ON jobs(url)

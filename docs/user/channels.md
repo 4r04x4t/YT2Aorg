@@ -42,13 +42,20 @@ yt2aorg channels remove <channel-id>
 yt2aorg channels set <channel-id> --interval 1h --delay 12h
 ```
 
-All normal job caps, request rate limits and bot-check handling still apply. A feed or backfill hit
-is checked against the local observation ledger and archive.org before a download job is made.
+Normal job caps apply to queued downloads. A feed or backfill hit is checked against the local
+observation ledger and archive.org before a download job is made.
 Public-to-members-only or deleted availability changes are persisted for inspection.
+Discovered items are retained for retry after transient errors or daily-limit deferrals, even if
+they later disappear from the feed. A bot check pauses new observer scans and defers queued jobs
+for the affected site; in-flight requests may finish. The cooldown survives a restart.
 
 Running streams are queued as live jobs. The recorder requests the platform's available beginning,
 stream-copies 45-minute segments, appends each verified segment to one item and deletes it before
-exposing the next checkpoint. A restart resumes with the first segment that has no upload marker.
+exposing the next checkpoint. A restart uses the first segment number without an upload marker,
+but can record the beginning again and duplicate footage. Access is checked before recording, not
+throughout capture; a stream that becomes restricted afterwards could be published.
+When the source offers separate video and audio formats, the downloader may stream them
+consecutively rather than multiplexing them; recordings can therefore lack audio or be incomplete.
 
 With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
 self-contained `<id>.live_chat.html`. `--chat messages+avatars` additionally saves one bounded image
