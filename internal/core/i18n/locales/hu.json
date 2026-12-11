@@ -191,5 +191,6 @@
   "bot.reason_data_cap": "a beállított adatkeret elfogyott",
   "bot.reason_generic": "kézi ellenőrzés szükséges",
   "bot.reason_dry_run_plan": "a próba befejeződött; a sorban álló tervek nem kerülnek mentésre",
+  "bot.reason_item_ownership_unverified": "a meglévő elem tulajdonjoga nem igazolt; újrapróbálás előtt ellenőrizd",
   "cli.hint.incomplete": "az elem létezik az archive.org-on, de nincs benne videófájl (megszakadt feltöltés?); ha az Ön eleme, futtassa újra a --fill-incomplete kapcsolóval"
 }

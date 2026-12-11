@@ -90,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Refresh the continuation handoff with the latest live-safety fixes, open PRs and known limitations.
+- Block queued video retries from modifying matching existing items based solely on a stored
+  identifier; automatic interrupted-upload recovery requires ownership verification.
 - Treat percent signs and underscores literally in channel searches, consistent with job searches.
 - Refuse live recorder input missing video or audio rather than silently publishing a single-stream
   segment. This also blocks genuinely single-stream broadcasts; full live media handling remains open.

@@ -88,15 +88,15 @@ create another clone, worktree or directory**. Before editing:
 - #36 (`fix/literal-channel-search`, `2bbcc33d69f0efb57b6facb75b0481f459ca3373`) was open
   with CI pending. It fixes wildcard interpretation in channel search, sharing the existing
   literal job-search escaping. It includes #34's history.
-- Upload recovery has an additional **ownership risk**: `recordProgress` persists `Identifier`
-  on downloading events, but the dispatcher supplies any persisted identifier with no item URL as
-  `ResumeIdentifier` on the next attempt. `existingItemDecision` then treats a matching existing
-  item as this job's own, even if the earlier attempt failed before uploading. A matching identifier
-  or upload intent alone is not proof of ownership, especially if another actor creates the item
-  between checking and uploading. Design and test a durable, authoritative ownership/fencing scheme
-  before trusting this recovery path; preserve other owners' items. M3 already uses schema
-  migration versions 5–12 in its active branch, so coordinate migration numbering and upgrades
-  with that branch's owner rather than creating a conflicting migration.
+- #37 (`fix/unverified-upload-retry`, `6fdc6e65fa77424f295ee842226ec31136edde23`) was open
+  with CI pending and includes #36's history. Previously, a persisted `Identifier` was treated as
+  proof of ownership even when an attempt failed during download. The fix blocks queued video
+  retries against matching existing items instead; automatic interrupted-upload recovery now
+  requires manual intervention. This does not resolve an item being created between an initial
+  existence check and upload, or verify ownership in the separate live checkpoint path.
+  Design and test durable, authoritative ownership and fencing before restoring automatic
+  recovery. M3 already uses schema migration versions 5–12 in its active branch, so coordinate
+  migration numbering and upgrades with that branch's owner rather than creating a conflict.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.

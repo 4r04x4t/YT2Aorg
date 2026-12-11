@@ -152,6 +152,61 @@ func TestArchiveSkipsExistingWithoutProbeOrDownload(t *testing.T) {
 	}
 }
 
+func TestArchiveBlocksUnverifiedRetryAgainstExistingItem(t *testing.T) {
+	for _, lateMatch := range []bool{false, true} {
+		for _, hasMedia := range []bool{false, true} {
+			t.Run(fmt.Sprintf("late=%t/media=%t", lateMatch, hasMedia), func(t *testing.T) {
+				e := newEnv()
+				const identifier = "youtube-aaaaaaaaaaa"
+				e.archive.existing[identifier] = domain.ExistingItem{
+					Identifier: identifier, HasMedia: hasMedia,
+				}
+				if lateMatch {
+					e.resolver.entries[videoURL][0].Extractor = "other"
+				}
+				report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{
+					FillIncomplete: true, ResumeIdentifier: identifier, UnverifiedItemIdentifier: identifier,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := report.Results[0]
+				if result.Status != StatusBlocked || !errors.Is(result.Err, domain.ErrItemOwnershipUnverified) {
+					t.Fatalf("result = %+v", result)
+				}
+				if len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+					t.Fatal("unverified existing item reached download or upload")
+				}
+			})
+		}
+	}
+}
+
+func TestArchiveRetriesWhenUnverifiedItemDoesNotExist(t *testing.T) {
+	e := newEnv()
+	report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{
+		UnverifiedItemIdentifier: "youtube-aaaaaaaaaaa",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Results[0].Status != StatusDone || len(e.archive.uploaded) != 1 {
+		t.Fatalf("result = %+v, uploads = %d", report.Results[0], len(e.archive.uploaded))
+	}
+}
+
+func TestArchiveDoesNotResumeAnEmptyIdentifier(t *testing.T) {
+	e := newEnv()
+	e.archive.existing["youtube-aaaaaaaaaaa"] = domain.ExistingItem{HasMedia: true}
+	report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Results[0].Status != StatusSkipped || len(e.archive.uploaded) != 0 {
+		t.Fatalf("result = %+v, uploads = %d", report.Results[0], len(e.archive.uploaded))
+	}
+}
+
 func TestArchiveResumesAnInterruptedUploadOneFileAtATime(t *testing.T) {
 	t.Parallel()
 
