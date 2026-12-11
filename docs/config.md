@@ -98,10 +98,13 @@ archiver refuses further ordinary-video downloads and uploads for the rest of th
 downloads already in progress may continue.
 Repair the usage file and reconcile any unrecorded traffic before restarting. This protection is
 not durable across restarts or shared across processes. Uploads are charged in full before they
-start, even if an upload subsequently fails or is cancelled. If a download leaves insufficient
-budget for its upload, the upload is deferred and the downloaded files are removed; retrying
-downloads them again. Estimates and unmeasured traffic still mean the cap is not a hard network
-limit. Live recording does not yet enforce this data cap.
+start, even if an upload subsequently fails or is cancelled. Each retried ordinary-video upload
+request is also charged in full before it is sent; a retry is stopped if it does not fit.
+If a download leaves insufficient budget for its upload, the upload is deferred and the downloaded
+files are removed; retrying downloads them again. If a retry was stopped after an item was created,
+the next queued attempt can require manual ownership inspection rather than automatically resuming.
+Estimates and unmeasured traffic still mean the cap is not a hard network limit. Live recording does
+not yet enforce this data cap.
 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.

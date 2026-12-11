@@ -354,7 +354,7 @@ func (a *Archiver) transfer(
 	}
 	a.emit(opts, EventUploading, res)
 	if len(uploadItem.Files) > 0 {
-		err = a.Store.Upload(ctx, uploadItem)
+		err = a.upload(ctx, uploadItem)
 	} else {
 		err = nil
 	}
@@ -370,6 +370,22 @@ func (a *Archiver) transfer(
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(opts, EventDone, res)
 	return *res
+}
+
+func (a *Archiver) upload(ctx context.Context, item domain.Item) error {
+	if a.Budget == nil {
+		return a.Store.Upload(ctx, item)
+	}
+	store, ok := a.Store.(ports.RetryAccountingArchive)
+	if !ok {
+		return errors.New("archive store does not support upload retry accounting")
+	}
+	return store.UploadWithRetryCharge(ctx, item, func(ctx context.Context, n int64) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return a.charge(ctx, n, false, nil)
+	})
 }
 
 func createTransferDir(base string) (string, error) {

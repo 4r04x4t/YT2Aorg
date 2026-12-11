@@ -116,6 +116,10 @@ func (f *fakeArchive) Upload(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+func (f *fakeArchive) UploadWithRetryCharge(ctx context.Context, item domain.Item, _ func(context.Context, int64) error) error {
+	return f.Upload(ctx, item)
+}
+
 func (f *fakeArchive) Append(_ context.Context, item domain.Item) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
