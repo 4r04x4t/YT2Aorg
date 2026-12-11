@@ -91,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Check a live stream's initially reported access restrictions before recording and pass runtime
   cookie and proxy settings to its probe and recorder. Access changes after probing remain unverified.
+- Coordinate per-site pauses across download workers in one server process and recheck cooldowns
+  after a worker waits.
 - Block live jobs from appending to an existing item without media unless filling it was requested;
   retries of the job's own checkpointed segments remain allowed.
 - Omit unverified live coverage metadata instead of claiming the stream started at the beginning or
