@@ -475,6 +475,35 @@ func TestFindErrors(t *testing.T) {
 	})
 }
 
+func TestFindRejectsInvalidMetadataDocuments(t *testing.T) {
+	for name, body := range map[string]string{
+		"null":          `null`,
+		"error":         `{"error":"unavailable"}`,
+		"unknown":       `{"unexpected":true}`,
+		"null files":    `{"files":null}`,
+		"bad metadata":  `{"metadata":"invalid"}`,
+		"null metadata": `{"metadata":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.setItem("youtube-jNQXAC9IVRw", body)
+			c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+			if _, found, err := c.Find(t.Context(), meInfo); found || err == nil {
+				t.Fatalf("found=%v err=%v, want invalid metadata error", found, err)
+			}
+		})
+	}
+}
+
+func TestFindWhitespaceEmptyMetadataMeansAbsent(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.setItem("youtube-jNQXAC9IVRw", `{ }`)
+	c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+	if _, found, err := c.Find(t.Context(), meInfo); found || err != nil {
+		t.Fatalf("found=%v err=%v, want absence", found, err)
+	}
+}
+
 func TestFindJSONSizeLimit(t *testing.T) {
 	if c, _ := New(Credentials{}); c.maxJSON != defaultMaxJSON {
 		t.Errorf("maxJSON = %d", c.maxJSON)

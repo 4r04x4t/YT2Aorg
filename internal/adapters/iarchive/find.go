@@ -146,8 +146,29 @@ func (c *Client) metadata(ctx context.Context, id string) (itemMetadata, bool, e
 		return itemMetadata{}, false, err
 	}
 	var md itemMetadata
-	if bytes.Equal(bytes.TrimSpace(body), []byte("{}")) {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(body, &object); err != nil {
+		return md, false, fmt.Errorf("metadata of %s: %w", id, err)
+	}
+	if object == nil {
+		return md, false, fmt.Errorf("metadata of %s: expected an object", id)
+	}
+	if len(object) == 0 {
 		return md, false, nil
+	}
+	if _, ok := object["error"]; ok {
+		return md, false, fmt.Errorf("metadata of %s: server returned an error", id)
+	}
+	rawMetadata, hasMetadata := object["metadata"]
+	if hasMetadata {
+		var metadata map[string]json.RawMessage
+		if err := json.Unmarshal(rawMetadata, &metadata); err != nil || metadata == nil {
+			return md, false, fmt.Errorf("metadata of %s: invalid metadata object", id)
+		}
+	}
+	rawFiles, hasFiles := object["files"]
+	if !hasMetadata && (!hasFiles || bytes.Equal(bytes.TrimSpace(rawFiles), []byte("null"))) {
+		return md, false, fmt.Errorf("metadata of %s: no item metadata or file list", id)
 	}
 	if err := json.Unmarshal(body, &md); err != nil {
 		return itemMetadata{}, false, fmt.Errorf("metadata of %s: %w", id, err)
