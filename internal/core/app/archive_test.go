@@ -351,6 +351,18 @@ func TestArchiveBlocksUnverifiedPrivateAccess(t *testing.T) {
 	}
 }
 
+func TestDirectArchiveStillAllowsUnlistedVideo(t *testing.T) {
+	e := newEnv()
+	setInfo(e, func(info *domain.Info) { info.Availability = "unlisted" })
+	report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Results[0].Status != StatusDone || len(e.archive.uploaded) != 1 {
+		t.Fatalf("result = %+v, uploads = %d", report.Results[0], len(e.archive.uploaded))
+	}
+}
+
 func setInfo(e *env, f func(*domain.Info)) {
 	info := e.resolver.infos[videoURL]
 	f(&info)

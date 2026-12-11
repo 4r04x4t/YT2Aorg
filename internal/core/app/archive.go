@@ -101,6 +101,8 @@ type Options struct {
 	// IncludeMembersOnly archives members-only videos instead of skipping
 	// them. Only for content the user may publish.
 	IncludeMembersOnly bool
+	// RequirePublicAvailability blocks content not explicitly reported public.
+	RequirePublicAvailability bool
 	// OnEvent, when set, receives progress for this run. It overrides
 	// Archiver.OnEvent so a shared Archiver can serve concurrent jobs.
 	OnEvent func(Event)
@@ -278,8 +280,13 @@ func checkAccessPolicy(info domain.Info, opts Options) error {
 	case "private", "needs_auth":
 		return domain.ErrAccessUnverified
 	case "subscriber_only", "premium_only":
-		if !opts.IncludeMembersOnly {
+		if opts.RequirePublicAvailability || !opts.IncludeMembersOnly {
 			return fmt.Errorf("%w (%s)", domain.ErrMembersOnly, info.Availability)
+		}
+	case "public":
+	default:
+		if opts.RequirePublicAvailability {
+			return domain.ErrAccessUnverified
 		}
 	}
 	if info.AgeLimit >= 18 && opts.Fetch.CookiesFile == "" {
@@ -308,6 +315,9 @@ func (a *Archiver) transfer(
 	a.charge(ctx, dirSize(dir))
 	if err != nil {
 		return res.fail(fmt.Errorf("download: %w", err))
+	}
+	if err := a.checkDownloadedPolicy(dl.Info, res.Identifier, opts); err != nil {
+		return res.fail(fmt.Errorf("check downloaded metadata: %w", err))
 	}
 	if err := a.scrubInfoFiles(dir, dl.Files); err != nil {
 		return res.fail(err)
@@ -353,6 +363,16 @@ func (a *Archiver) transfer(
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(opts, EventDone, res)
 	return *res
+}
+
+func (a *Archiver) checkDownloadedPolicy(info domain.Info, identifier string, opts Options) error {
+	if !opts.RequirePublicAvailability {
+		return nil
+	}
+	if a.Items.Identifier(info) != identifier {
+		return fmt.Errorf("%w: downloaded metadata identity changed", domain.ErrAccessUnverified)
+	}
+	return checkAccessPolicy(info, opts)
 }
 
 // acquireUpload waits for an upload slot (threads.uploads) and returns the

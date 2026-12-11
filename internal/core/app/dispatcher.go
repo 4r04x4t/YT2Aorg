@@ -241,6 +241,7 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bo
 		options.Fetch.Proxy = d.RuntimeFetch.Proxy
 		options.Fetch.CookiesFile = d.RuntimeFetch.CookiesFile
 		options.IncludeMembersOnly = false
+		options.RequirePublicAvailability = true
 		options.UnverifiedItemIdentifier = job.Identifier
 		options.OnEvent = onEvent
 		report, runErr = runner.ArchiveMany(runCtx, []string{job.URL}, options)
