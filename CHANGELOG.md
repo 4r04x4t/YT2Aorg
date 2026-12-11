@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Apply the inter-video delay before starting the next same-site job and renew its lease while waiting.
 - Prevent persistent data-cap usage from wrapping around and restoring spent budget.
 - Reject metadata size estimates that overflow rather than treating wrapped values as small or unknown.
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
