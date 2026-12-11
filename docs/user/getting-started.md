@@ -57,8 +57,9 @@ Queued jobs skip members-only or authentication-required content, even when
 Live jobs check access before recording, but do not recheck when a waiting stream starts or while
 recording. If a stream's access changes after that check, restricted segments could be published.
 Do not enable live recording when that risk is unacceptable.
-After a recording restart, the downloader starts from the beginning again while segment numbering
-continues, so the resulting archive can contain duplicate footage.
+On restart, saved pending segments are uploaded before recording resumes from the live edge.
+Untracked segment files stop the retry for manual recovery instead of being overwritten; the
+recording may have gaps around an interruption.
 Live recording requires a single format containing both video and audio. Sources offering only
 separate streams cannot currently be recorded.
 Content marked private or unavailable at the applicable checks is skipped rather than published.

@@ -3,6 +3,7 @@
 package ytdlp
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,33 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
+
+func TestLiveFFmpegProducesSegmentFromSyntheticInput(t *testing.T) {
+	binary, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	source, err := exec.CommandContext(t.Context(), binary, "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=size=64x64:rate=5", "-t", "1",
+		"-c:v", "mpeg2video", "-f", "mpegts", "pipe:1").Output()
+	if err != nil {
+		t.Fatalf("generate live test input: %v", err)
+	}
+	request := ports.LiveRecordRequest{
+		JobID: "job", ID: "video", Dir: t.TempDir(), ResumeSequence: 1, SegmentDuration: time.Minute,
+	}
+	path := filepath.Join(request.Dir, "video-000001.mkv")
+	cmd := exec.CommandContext(t.Context(), binary, liveFFmpegArgs(request)...)
+	cmd.Stdin = bytes.NewReader(source)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("segment synthetic input: %v, %s", err, output)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("segment not created: %v", err)
+	}
+}
 
 func TestLiveYtDlpArgumentsParse(t *testing.T) {
 	binary, err := exec.LookPath("yt-dlp")

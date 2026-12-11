@@ -81,11 +81,14 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
+	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
+	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found); err != nil {
+		return Report{Results: []Result{result.fail(err)}}, nil
+	}
 	resume, err := a.Segments.NextLiveSegmentSequence(ctx, a.Job.ID)
 	if err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
-	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
 	a.emit(EventDownloading, result)
 	recorded, err := a.Recorder.Record(ctx, ports.LiveRecordRequest{
 		JobID: a.Job.ID, ID: info.ID, URL: url, Info: info, Dir: dir,
@@ -111,6 +114,24 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	}
 	a.emitLiveDone(result, recorded)
 	return Report{Results: []Result{result}}, nil
+}
+
+func (a *LiveArchiver) recoverLiveSegments(
+	ctx context.Context,
+	result *Result,
+	info domain.Info,
+	metadata domain.Metadata,
+	segments []domain.LiveSegment,
+	found bool,
+) error {
+	for _, segment := range segments {
+		if segment.UploadedAt.IsZero() {
+			if err := a.uploadSegment(ctx, result, info, metadata, segment, found); err != nil {
+				return fmt.Errorf("recover live segment: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func (a *LiveArchiver) uploadSegment(

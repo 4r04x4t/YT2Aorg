@@ -113,14 +113,11 @@ func (s *Store) MarkLiveSegmentUploaded(
 	return err
 }
 
-// NextLiveSegmentSequence returns the next resume-safe stream sequence.
+// NextLiveSegmentSequence returns a number after all durable segment checkpoints.
 func (s *Store) NextLiveSegmentSequence(ctx context.Context, jobID string) (int, error) {
 	var next int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(
-		(SELECT MIN(sequence) FROM live_segments WHERE job_id = ? AND uploaded_at = ''),
-		(SELECT COALESCE(MAX(sequence), 0) + 1 FROM live_segments WHERE job_id = ?),
-		1
-	)`, jobID, jobID).Scan(&next); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(sequence), 0) + 1
+		FROM live_segments WHERE job_id = ?`, jobID).Scan(&next); err != nil {
 		return 0, fmt.Errorf("next live segment: %w", err)
 	}
 	return next, nil

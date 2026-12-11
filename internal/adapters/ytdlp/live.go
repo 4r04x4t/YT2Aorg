@@ -52,6 +52,14 @@ func (r *Runner) record(
 	if err := os.MkdirAll(request.Dir, 0o700); err != nil {
 		return ports.LiveRecordResult{}, fmt.Errorf("create live work directory: %w", err)
 	}
+	// FFmpeg's segment muxer can overwrite numbered files even with -n.
+	leftovers, err := closedLiveSegments(request.Dir, request.ID)
+	if err != nil {
+		return ports.LiveRecordResult{}, err
+	}
+	if len(leftovers) != 0 {
+		return ports.LiveRecordResult{}, fmt.Errorf("live recording has unrecovered segment files in %s", request.Dir)
+	}
 	ytArgs, cleanup, err := r.finishArgs(
 		liveYtDlpArgs(request),
 		request.URL,
@@ -244,13 +252,16 @@ func validateLiveRequest(request ports.LiveRecordRequest) error {
 
 func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
 	args := append(commonArgs(),
-		"--wait-for-video", "60", "--live-from-start",
+		"--wait-for-video", "60",
 		"--no-playlist", "--no-overwrites",
 		"-f", "b",
 		"-o", "-",
 		"--no-part",
 		"--retries", "20", "--fragment-retries", "20",
 	)
+	if request.ResumeSequence == 1 {
+		args = append(args, "--live-from-start")
+	}
 	if request.Chat != "" && request.Chat != domain.ChatOff {
 		args = append(args,
 			"--write-subs", "--sub-langs", "live_chat",
@@ -267,7 +278,7 @@ func liveFFmpegArgs(request ports.LiveRecordRequest) []string {
 		"-f", "segment", "-segment_format", "matroska",
 		"-segment_time", strconv.FormatFloat(request.SegmentDuration.Seconds(), 'f', -1, 64),
 		"-segment_start_number", strconv.Itoa(request.ResumeSequence),
-		"-reset_timestamps", "1", "-y", pattern,
+		"-reset_timestamps", "1", "-n", pattern,
 	}
 }
 

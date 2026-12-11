@@ -44,6 +44,26 @@ func TestRecordPipesYtDlpIntoSegmentingFFmpeg(t *testing.T) {
 	}
 }
 
+func TestRecordPreservesUnrecoveredSegment(t *testing.T) {
+	request := liveTestRequest(t)
+	path := filepath.Join(request.Dir, request.ID+"-000001.mkv")
+	if err := os.WriteFile(path, []byte("unrecovered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := fakeLiveRunner(t, fakeFFmpegConfig{Segments: 1})
+	_, err := runner.Record(t.Context(), request, func(context.Context, domain.LiveSegment) error {
+		t.Fatal("unrecovered segment was reported as newly recorded")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "unrecovered segment") {
+		t.Fatalf("record with leftover file = %v", err)
+	}
+	content, err := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir
+	if err != nil || string(content) != "unrecovered" {
+		t.Fatalf("leftover segment was changed: %q, %v", content, err)
+	}
+}
+
 func TestRecordPropagatesFFmpegAndCallbackFailures(t *testing.T) {
 	t.Parallel()
 
