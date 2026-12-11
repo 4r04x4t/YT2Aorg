@@ -257,7 +257,7 @@ func reservedLiveName(id string) bool {
 
 func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
 	args := append(commonArgs(),
-		"--wait-for-video", "--live-from-start",
+		"--wait-for-video", "60", "--live-from-start",
 		"--no-playlist", "--no-overwrites",
 		"-f", "bv*+ba/b", "--merge-output-format", "mkv",
 		"-o", "-",
