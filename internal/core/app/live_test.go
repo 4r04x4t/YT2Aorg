@@ -172,10 +172,12 @@ func TestLiveArchiverChecksAccessAndUsesRuntimeFetch(t *testing.T) {
 		age          int
 		cookies      string
 		include      bool
+		dryRun       bool
 		status       Status
 		wantErr      error
 	}{
 		{name: "subscriber", availability: "subscriber_only", include: true, status: StatusBlocked, wantErr: domain.ErrMembersOnly},
+		{name: "subscriber dry run", availability: "subscriber_only", include: true, dryRun: true, status: StatusBlocked, wantErr: domain.ErrMembersOnly},
 		{name: "premium", availability: "premium_only", status: StatusBlocked, wantErr: domain.ErrMembersOnly},
 		{name: "needs auth", availability: "needs_auth", cookies: "/cookies", status: StatusBlocked, wantErr: domain.ErrAccessUnverified},
 		{name: "age without cookies", age: 18, status: StatusBlocked, wantErr: domain.ErrAgeRestricted},
@@ -202,7 +204,7 @@ func TestLiveArchiverChecksAccessAndUsesRuntimeFetch(t *testing.T) {
 			}
 			fetch := domain.FetchOptions{CookiesFile: tc.cookies, Proxy: "http://example.test:8080"}
 			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{
-				Fetch: fetch, IncludeMembersOnly: tc.include,
+				Fetch: fetch, IncludeMembersOnly: tc.include, DryRun: tc.dryRun,
 			})
 			if err != nil {
 				t.Fatal(err)
