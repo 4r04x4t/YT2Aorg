@@ -108,8 +108,7 @@ func (f *File) Record(ctx context.Context, n int64) error {
 }
 
 // key names the current period, e.g. "2026-12" or "2026-12-10" (UTC).
-func (f *File) key() string {
-	t := f.now().UTC()
+func (f *File) key(t time.Time) string {
 	if f.period == Day {
 		return t.Format("2006-01-02")
 	}
@@ -119,7 +118,8 @@ func (f *File) key() string {
 // load reads the usage of the current period; a missing file or an older
 // period counts as zero.
 func (f *File) load() (usage, error) {
-	cur := usage{Period: f.key()}
+	now := f.now().UTC()
+	cur := usage{Period: f.key(now)}
 	data, err := os.ReadFile(f.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return cur, nil
@@ -127,15 +127,33 @@ func (f *File) load() (usage, error) {
 	if err != nil {
 		return usage{}, fmt.Errorf("read data cap usage: %w", err)
 	}
-	var u usage
-	if err := json.Unmarshal(data, &u); err != nil {
+	var decoded struct {
+		Period *string `json:"period"`
+		Bytes  *int64  `json:"bytes"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
 		return usage{}, fmt.Errorf("read data cap usage %s: %w", f.path, err)
+	}
+	if decoded.Period == nil || decoded.Bytes == nil {
+		return usage{}, fmt.Errorf("read data cap usage %s: missing period or byte count", f.path)
+	}
+	u := usage{Period: *decoded.Period, Bytes: *decoded.Bytes}
+	if u.Bytes < 0 {
+		return usage{}, fmt.Errorf("read data cap usage %s: negative byte count", f.path)
+	}
+	layout := "2006-01"
+	if len(u.Period) == len("2006-01-02") {
+		layout = "2006-01-02"
+	}
+	period, err := time.Parse(layout, u.Period)
+	if err != nil {
+		return usage{}, fmt.Errorf("read data cap usage %s: invalid period: %w", f.path, err)
+	}
+	if period.After(now) {
+		return usage{}, fmt.Errorf("read data cap usage %s: period is in the future", f.path)
 	}
 	if u.Period != cur.Period {
 		return cur, nil
-	}
-	if u.Bytes < 0 {
-		return usage{}, fmt.Errorf("read data cap usage %s: negative byte count", f.path)
 	}
 	return u, nil
 }

@@ -77,10 +77,11 @@ across separate server processes.
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
 (powers of 1024), case-insensitive. Durations use Go syntax: `750ms`, `5s`, `2m`.
 
-The data-cap usage file persists across restarts. A negative stored byte count is reported as an
-error rather than treated as available budget. Transfer estimates too large to represent safely are
-rejected rather than bypassing space or data-cap checks. This includes overflow while summing
-selected formats or estimating from bitrate.
+The data-cap usage file persists across restarts. Missing fields, invalid or future periods, and
+negative byte counts are reported as errors rather than treated as available budget. Correct clock
+problems and reconcile the usage file rather than deleting it to clear an error. Transfer estimates
+too large to represent safely are rejected rather than bypassing space or data-cap checks. This
+includes overflow while summing selected formats or estimating from bitrate.
 
 If measuring or recording usage fails, the current ordinary-video transfer fails and the shared
 archiver refuses further ordinary-video downloads and uploads for the rest of that process;
