@@ -186,7 +186,7 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 	d.logJobState(job, domain.JobLeased)
 	until, paused, err := d.durablePausedUntil(ctx, job.URL)
 	if err != nil {
-		return true, fmt.Errorf("read site cooldown: %w", err)
+		return true, d.handleCooldownReadError(ctx, job, err)
 	}
 	if paused && until.After(d.now()) {
 		job.ErrorKind = "bot_check"
@@ -205,6 +205,29 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 		d.logJobFailure(job, err)
 	}
 	return true, err
+}
+
+func (d *Dispatcher) handleCooldownReadError(ctx context.Context, job domain.Job, err error) error {
+	readErr := fmt.Errorf("read site cooldown: %w", err)
+	if d.Logger != nil {
+		d.Logger.Warn("site cooldown lookup failed", "job_id", job.ID, "error_type", fmt.Sprintf("%T", err))
+	}
+	var releaseErr error
+	if ctx.Err() != nil {
+		releaseErr = d.releaseCancelled(ctx, job)
+	} else {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownPersistTimeout)
+		releaseErr = d.deferJob(releaseCtx, job, d.now().Add(d.pollInterval()))
+		cancel()
+	}
+	if releaseErr != nil && !errors.Is(releaseErr, domain.ErrJobLeaseLost) {
+		if d.Logger != nil {
+			d.Logger.Warn("job release failed after cooldown lookup", "job_id", job.ID,
+				"error_type", fmt.Sprintf("%T", releaseErr))
+		}
+		return errors.Join(readErr, fmt.Errorf("defer job after cooldown read: %w", releaseErr))
+	}
+	return readErr
 }
 
 func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bool) error {
@@ -595,7 +618,8 @@ func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error
 	job.ErrorKind = "cancelled"
 	job.ErrorMessage = context.Canceled.Error()
 	job.State = domain.JobQueued
-	releaseCtx := context.WithoutCancel(ctx)
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownPersistTimeout)
+	defer cancel()
 	if err := d.Store.Defer(releaseCtx, job, now); err != nil {
 		if errors.Is(err, domain.ErrJobLeaseLost) {
 			return nil
