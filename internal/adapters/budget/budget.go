@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -98,7 +99,11 @@ func (f *File) Record(ctx context.Context, n int64) error {
 	if err != nil {
 		return err
 	}
-	u.Bytes += n
+	if n > math.MaxInt64-u.Bytes {
+		u.Bytes = math.MaxInt64
+	} else {
+		u.Bytes += n
+	}
 	return f.save(u)
 }
 
@@ -128,6 +133,9 @@ func (f *File) load() (usage, error) {
 	}
 	if u.Period != cur.Period {
 		return cur, nil
+	}
+	if u.Bytes < 0 {
+		return usage{}, fmt.Errorf("read data cap usage %s: negative byte count", f.path)
 	}
 	return u, nil
 }

@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 )
 
 // Info is the subset of yt-dlp's info.json that YT2Aorg relies on. Field names
@@ -76,26 +77,38 @@ type Format struct {
 
 // size returns the format's size in bytes: exact, approximate, or bitrate
 // times duration; 0 when unknown.
-func (f Format) size(duration float64) int64 {
+func (f Format) size(duration float64) (int64, error) {
 	return sizeOf(f.Filesize, f.FilesizeApprox, f.Tbr, duration)
 }
 
 // EstimatedSize returns the expected download size in bytes: the sum of the
 // selected formats (each from its exact size, approximate size, or bitrate
-// times duration), or 0 when any part is unknown.
-func (i Info) EstimatedSize() int64 {
+// times duration), or 0 when any part is unknown. Unrepresentable estimates
+// return ErrInvalidInfo rather than wrapping.
+func (i Info) EstimatedSize() (int64, error) {
 	if len(i.RequestedFormats) == 0 {
 		return sizeOf(i.Filesize, i.FilesizeApprox, i.Tbr, i.Duration)
 	}
 	var total int64
+	var unknown bool
 	for _, f := range i.RequestedFormats {
-		n := f.size(i.Duration)
+		n, err := f.size(i.Duration)
+		if err != nil {
+			return 0, err
+		}
 		if n <= 0 {
-			return 0
+			unknown = true
+			continue
+		}
+		if n > math.MaxInt64-total {
+			return 0, fmt.Errorf("%w: selected format sizes exceed supported range", ErrInvalidInfo)
 		}
 		total += n
 	}
-	return total
+	if unknown {
+		return 0, nil
+	}
+	return total, nil
 }
 
 // Streams reports how many media streams the download consists of.
@@ -104,14 +117,18 @@ func (i Info) Streams() int {
 }
 
 // sizeOf picks the best available size; kbit/s × seconds ÷ 8 × 1000 bytes.
-func sizeOf(exact, approx int64, tbr, duration float64) int64 {
+func sizeOf(exact, approx int64, tbr, duration float64) (int64, error) {
 	switch {
 	case exact > 0:
-		return exact
+		return exact, nil
 	case approx > 0:
-		return approx
+		return approx, nil
 	case tbr > 0 && duration > 0:
-		return int64(tbr * duration * 1000 / 8)
+		bytes := tbr * duration * 1000 / 8
+		if bytes >= float64(math.MaxInt64) {
+			return 0, fmt.Errorf("%w: bitrate estimate exceeds supported range", ErrInvalidInfo)
+		}
+		return int64(bytes), nil
 	}
-	return 0
+	return 0, nil
 }
