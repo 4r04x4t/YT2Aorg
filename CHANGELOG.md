@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `docs/dev/continue-to-completion-prompt.md` and indexed it in `docs/dev/README.md` for a
+  project-wide coding-agent handoff. Next: verify current milestone status and unresolved review
+  findings before continuing the roadmap.
 - `yt2aorg archive <url>...` archives videos, playlists and channels from any site yt-dlp supports
   to the Internet Archive in tubeup's item format. Each video is downloaded at the best quality
   without transcoding, uploaded right away, verified and deleted before the next one starts.
