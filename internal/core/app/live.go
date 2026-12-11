@@ -76,11 +76,18 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
+	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
+	for _, segment := range segments {
+		if segment.UploadedAt.IsZero() {
+			if err := a.uploadSegment(ctx, &result, info, metadata, segment, found); err != nil {
+				return Report{Results: []Result{result.fail(fmt.Errorf("recover live segment: %w", err))}}, nil
+			}
+		}
+	}
 	resume, err := a.Segments.NextLiveSegmentSequence(ctx, a.Job.ID)
 	if err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
-	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
 	a.emit(EventDownloading, result)
 	recorded, err := a.Recorder.Record(ctx, ports.LiveRecordRequest{
 		JobID: a.Job.ID, ID: info.ID, URL: url, Info: info, Dir: dir,
