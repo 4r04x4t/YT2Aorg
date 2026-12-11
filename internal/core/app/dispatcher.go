@@ -863,6 +863,8 @@ func jobErrorKind(err error) string {
 		return "bot_check"
 	case errors.Is(err, domain.ErrAgeRestricted):
 		return "age_restricted"
+	case errors.Is(err, domain.ErrAccessUnverified):
+		return "access_unverified"
 	case errors.Is(err, domain.ErrMembersOnly):
 		return "members_only"
 	case errors.Is(err, domain.ErrUnavailable):

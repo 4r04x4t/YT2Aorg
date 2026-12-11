@@ -255,6 +255,10 @@ func checkPolicy(info domain.Info, opts Options) error {
 	case "is_live", "is_upcoming", "post_live":
 		return fmt.Errorf("%w (%s)", ErrLiveNotFinished, info.LiveStatus)
 	}
+	return checkAccessPolicy(info, opts)
+}
+
+func checkAccessPolicy(info domain.Info, opts Options) error {
 	switch info.Availability {
 	case "subscriber_only", "premium_only":
 		if !opts.IncludeMembersOnly {
