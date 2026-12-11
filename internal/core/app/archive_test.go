@@ -678,22 +678,33 @@ func TestArchiveChargesFailedTransfers(t *testing.T) {
 
 func TestNeedFor(t *testing.T) {
 	a := &Archiver{}
+	getNeed := func(a *Archiver, info domain.Info, mode domain.StreamMode) need {
+		t.Helper()
+		n, err := a.needFor(info, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	two := domain.Info{RequestedFormats: []domain.Format{{Filesize: 100}, {Filesize: 50}}}
-	if n := a.needFor(two, domain.StreamsMux); n.disk != 300 || n.data != 300 || !n.known {
+	if n := getNeed(a, two, domain.StreamsMux); n.disk != 300 || n.data != 300 || !n.known {
 		t.Errorf("mux of two streams: %+v", n)
 	}
-	if n := a.needFor(two, domain.StreamsSeparate); n.disk != 150 {
+	if n := getNeed(a, two, domain.StreamsSeparate); n.disk != 150 {
 		t.Errorf("separate: %+v", n)
 	}
-	if n := a.needFor(domain.Info{}, domain.StreamsMux); n.known || n.disk != uint64(DefaultUnknownSize) || n.maxFilesize != DefaultUnknownSize {
+	if n := getNeed(a, domain.Info{}, domain.StreamsMux); n.known || n.disk != uint64(DefaultUnknownSize) || n.maxFilesize != DefaultUnknownSize {
 		t.Errorf("unknown: %+v", n)
 	}
 	capped := &Archiver{MaxWorkBytes: 1000}
-	if n := capped.needFor(domain.Info{RequestedFormats: []domain.Format{{}, {}}}, domain.StreamsMux); n.disk != 1000 || n.maxFilesize != 500 {
+	if n := getNeed(capped, domain.Info{RequestedFormats: []domain.Format{{}, {}}}, domain.StreamsMux); n.disk != 1000 || n.maxFilesize != 500 {
 		t.Errorf("unknown under cap: %+v", n)
 	}
 	custom := &Archiver{UnknownSize: 10}
-	if n := custom.needFor(domain.Info{}, domain.StreamsSeparate); n.disk != 10 || n.data != 20 {
+	if n := getNeed(custom, domain.Info{}, domain.StreamsSeparate); n.disk != 10 || n.data != 20 {
 		t.Errorf("custom unknown: %+v", n)
+	}
+	if n := getNeed(a, domain.Info{Filesize: (1<<63 - 1) / 2}, domain.StreamsSeparate); n.data != 1<<63-2 {
+		t.Errorf("largest representable transfer: %+v", n)
 	}
 }
