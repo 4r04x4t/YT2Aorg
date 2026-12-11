@@ -83,6 +83,7 @@ type liveArchive struct {
 	files       map[string]bool
 	uploads     []domain.Item
 	appends     []domain.Item
+	appendData  []string
 	appendFails int
 }
 
@@ -125,6 +126,11 @@ func (a *liveArchive) Append(_ context.Context, item domain.Item) error {
 		return errors.New("append failed")
 	}
 	for _, file := range item.Files {
+		data, err := os.ReadFile(file.Path) // #nosec G304 -- test files are under t.TempDir
+		if err != nil {
+			return err
+		}
+		a.appendData = append(a.appendData, string(data))
 		a.files[file.Name] = true
 	}
 	return nil
@@ -158,7 +164,7 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	info.LiveStatus = "is_live"
 	resolver := &fakeResolver{infos: map[string]domain.Info{job.URL: info}}
 	recorder := &fakeLiveRecorder{
-		batches:   [][]int{{1, 2}, {2}},
+		batches:   [][]int{{1, 2}, {3}},
 		liveStart: true,
 	}
 	archive := &liveArchive{
@@ -182,6 +188,24 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireLiveCheckpoints(t, segments, true, false)
+	if err := os.WriteFile(segments[1].Path, []byte("original segment"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	archive.mu.Lock()
+	archive.appendFails = 1
+	archive.mu.Unlock()
+	report, err = runner.ArchiveMany(t.Context(), []string{job.URL}, jobOptions(job.Options))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusFailed)
+	recorder.mu.Lock()
+	requests := len(recorder.requests)
+	recorder.mu.Unlock()
+	if requests != 1 {
+		t.Fatalf("recordings started despite failed recovery: %d", requests)
+	}
 
 	report, err = runner.ArchiveMany(t.Context(), []string{job.URL}, jobOptions(job.Options))
 	if err != nil {
@@ -192,18 +216,19 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireLiveCheckpoints(t, segments, true, true)
+	requireLiveCheckpoints(t, segments, true, true, true)
 	archive.mu.Lock()
 	uploads, appends := len(archive.uploads), len(archive.appends)
+	data := append([]string(nil), archive.appendData...)
 	archive.mu.Unlock()
-	if uploads != 1 || appends != 2 {
-		t.Fatalf("uploads=%d appends(attempts)=%d", uploads, appends)
+	if uploads != 1 || appends != 4 || len(data) != 2 || data[0] != "original segment" {
+		t.Fatalf("uploads=%d appends(attempts)=%d data=%q", uploads, appends, data)
 	}
 	recorder.mu.Lock()
 	resume := recorder.requests[1].ResumeSequence
 	recorder.mu.Unlock()
-	if resume != 2 {
-		t.Fatalf("resume sequence = %d, want 2", resume)
+	if resume != 3 {
+		t.Fatalf("resume sequence = %d, want 3", resume)
 	}
 }
 
