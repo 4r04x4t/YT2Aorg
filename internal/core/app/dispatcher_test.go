@@ -997,6 +997,153 @@ func TestDispatcherPausesBetweenSameSiteJobs(t *testing.T) {
 	}
 }
 
+func TestDispatcherWorkersPauseBetweenSameSiteJobs(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	ctx, cancel := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	started := make(chan string, 2)
+	paused := make(chan struct{}, 1)
+	release := make(chan struct{})
+	done := make(chan error, 2)
+	factory := func(_ context.Context, _ domain.Job, _ func(Event)) (ArchiveJobRunner, error) {
+		return dispatchRunnerFunc(func(ctx context.Context, urls []string, _ Options) (Report, error) {
+			started <- urls[0]
+			<-ctx.Done()
+			return Report{}, ctx.Err()
+		}), nil
+	}
+	pause := func(ctx context.Context) error {
+		paused <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	pacer := &SitePacer{}
+	first := &Dispatcher{Store: store, Owner: "first", RunnerFactory: factory, Pause: pause, Pacer: pacer}
+	second := &Dispatcher{Store: store, Owner: "second", RunnerFactory: factory, Pause: pause, Pacer: pacer}
+	mustDispatchEnqueue(t, store, domain.Job{URL: "https://youtube.com/watch?v=one"})
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		_, err := first.DispatchNext(ctx)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first worker did not start")
+	}
+	mustDispatchEnqueue(t, store, domain.Job{URL: "https://m.youtube.com/watch?v=two"})
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		_, err := second.DispatchNext(ctx)
+		done <- err
+	}()
+	select {
+	case <-paused:
+	case url := <-started:
+		t.Fatalf("second worker started %s without the shared pause", url)
+	case <-time.After(5 * time.Second):
+		t.Fatal("second worker did not reach the shared pause")
+	}
+	close(release)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second worker did not start after the pause")
+	}
+	cancel()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatalf("dispatch: %v", err)
+		}
+	}
+}
+
+func TestSitePacerAllowsOtherSitesAndCancelsWaiters(t *testing.T) {
+	pacer := &SitePacer{}
+	testCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	unexpectedPause := func(context.Context) error { return errors.New("unexpected pause") }
+	if err := pacer.wait(testCtx, "youtube.com", unexpectedPause); err != nil {
+		t.Fatal(err)
+	}
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- pacer.wait(testCtx, "youtube.com", func(ctx context.Context) error {
+			close(paused)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	select {
+	case <-paused:
+	case <-testCtx.Done():
+		t.Fatal("same-site pause did not start")
+	}
+	if err := pacer.wait(testCtx, "vimeo.com", unexpectedPause); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(testCtx)
+	cancel()
+	if err := pacer.wait(ctx, "youtube.com", unexpectedPause); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled wait = %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDispatcherRechecksCooldownAfterSharedPause(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://youtube.com/watch?v=two"})
+	pacer := &SitePacer{}
+	if err := pacer.wait(t.Context(), "youtube.com", func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	until := now.Add(time.Hour)
+	ran := false
+	d := Dispatcher{
+		Store: store, Owner: "worker", Pacer: pacer, Cooldown: &SiteCooldown{},
+		Now: func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			ran = true
+			return nil, errors.New("unexpected runner")
+		},
+	}
+	d.Pause = func(ctx context.Context) error {
+		d.pauseSite(ctx, job.URL, until)
+		return nil
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled || ran {
+		t.Fatalf("dispatch: handled=%t ran=%t err=%v", handled, ran, err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued || stored.Attempts != 0 || !stored.NotBefore.Equal(until) {
+		t.Fatalf("cooldown deferral = %+v", stored)
+	}
+}
+
 func TestDispatcherRenewsLeaseDuringPause(t *testing.T) {
 	store := openDispatchStore(t, time.Now)
 	mustDispatchEnqueue(t, store, domain.Job{URL: "https://www.youtube.com/watch?v=two"})

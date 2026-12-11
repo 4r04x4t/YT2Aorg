@@ -91,6 +91,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Prevent live dry runs from recording, uploading or recovering segments, and stop queued dry-run
   plans from being retried as failures.
+- Coordinate per-site pauses across download workers in one server process and recheck cooldowns
+  after a worker waits.
+- Block live jobs from appending to an existing item without media unless filling it was requested;
+  retries of the job's own checkpointed segments remain allowed.
 - Omit unverified live coverage metadata instead of claiming the stream started at the beginning or
   using the recording end time as its first captured timestamp.
 - Retry checkpointed live segments before starting a new recording, and refuse to overwrite
@@ -103,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
 - Prevent overflow when accumulating channel daily byte estimates or checking the daily limit.
 - Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
+- Defer channel items with unknown sizes when a daily byte estimate limit is configured.
 - Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.

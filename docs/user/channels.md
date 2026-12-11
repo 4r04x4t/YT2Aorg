@@ -36,8 +36,9 @@ Quiet hours include the start time and end just before the configured end time; 
 window such as `22:00-06:00` permits scans during the day. Quiet hours follow the local wall
 clock across daylight-saving transitions, including skipped or repeated hours.
 
-Daily byte counts are estimates, not measured network usage; unknown-size items currently count
-as zero, so this setting alone is not a hard data cap.
+Daily byte counts are estimates, not measured network usage, so this setting alone is not a hard
+data cap. When a byte limit is configured, items without a size estimate are deferred with an
+error and retried on later scans while they remain in the feed. This can include live streams.
 
 ## Manage
 
@@ -82,6 +83,8 @@ cannot yet store a dry-run plan, so a queued dry run finishes as blocked with th
 On retry, saved but unuploaded segment files are verified and uploaded before recording resumes.
 If other numbered segment files remain, recording stops without overwriting them; retain them for
 manual inspection. This does not yet prevent repeated footage or prove gap-free resume.
+Like ordinary archives, new live jobs block on an existing item without media unless
+`--fill-incomplete` was requested; a job may still resume its own checkpointed segments.
 The current recorder cannot verify whether capture started at the beginning or determine the first
 captured timestamp. It omits those item metadata fields rather than guessing; existing job records
 with `live_from_start: false` do not establish that the beginning was missed.
