@@ -281,7 +281,14 @@ func matchSearchPage(docs []searchDocument, info domain.Info, seen map[string]bo
 		if err != nil {
 			return "", false, fmt.Errorf("%w: invalid originalurl: %w", ErrSearch, err)
 		}
+		if len(urls) == 0 {
+			ambiguous = true
+		}
 		for _, u := range urls {
+			if strings.TrimSpace(u) == "" {
+				ambiguous = true
+				continue
+			}
 			match, uncertain := matchesVideo(u, info)
 			if match {
 				return d.Identifier, false, nil

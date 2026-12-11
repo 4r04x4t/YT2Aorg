@@ -76,11 +76,11 @@ Every video ends with one status:
 - Already archived videos are found before anything is downloaded.
 - Archive.org searches inspect up to 1,000 results in identifier order. Incomplete pages, changing
   counts, duplicate identifiers or a larger unmatched result set cause an error rather than assuming
-  the video is absent. Ambiguous same-site ID substrings also cause an error unless an exact URL
-  (including its fragment), a supported Vimeo host variant, or a supported YouTube video URL
-  establishes a match. A matching search hit must still have item metadata. ID-only YouTube
-  matching requires the YouTube extractor. Search indexing and updates are not an atomic
-  ownership guarantee.
+  the video is absent. Missing source URLs and ambiguous same-site ID substrings also cause an
+  error unless an exact URL (including its fragment), a supported Vimeo host variant, or a
+  supported YouTube video URL establishes a match. A matching search hit must still have item
+  metadata. ID-only YouTube matching requires the YouTube extractor. Search indexing and updates
+  are not an atomic ownership guarantee.
 - The claim reserves the estimated size on disk (and against the storage and data caps) before the
   download. Each ordinary-video attempt uses a separate temporary work directory, removed when
   the attempt returns, whether it succeeded or not. A crash or forced termination can leave it
