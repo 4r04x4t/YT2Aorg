@@ -50,6 +50,11 @@ func TestVerify(t *testing.T) {
 		[3]string{"a.webm", "100", md5hex(video)},
 		[3]string{"a.info.json", fmt.Sprint(len(info)), md5hex(info)},
 	)
+	duplicate := filesDoc(
+		[3]string{"a.webm", "100", md5hex("other")},
+		[3]string{"a.webm", "100", md5hex(video)},
+		[3]string{"a.info.json", fmt.Sprint(len(info)), md5hex(info)},
+	)
 	tests := []struct {
 		name      string
 		docs      []string // returned by successive polls; the last repeats
@@ -59,6 +64,8 @@ func TestVerify(t *testing.T) {
 	}{
 		{name: "complete at once", docs: []string{complete}},
 		{name: "item appears after two polls", docs: []string{"{}", filesDoc([3]string{"a.webm", "100", md5hex(video)}), complete}, wantSleep: 2},
+		{name: "duplicate entries resolve", docs: []string{duplicate, complete}, wantSleep: 1},
+		{name: "duplicate entries remain", docs: []string{duplicate}, wantErr: true, wantSleep: 3, wantInErr: "listed more than once"},
 		{name: "md5 not yet computed is accepted", docs: []string{filesDoc(
 			[3]string{"a.webm", "100", ""},
 			[3]string{"a.info.json", fmt.Sprint(len(info)), ""},
