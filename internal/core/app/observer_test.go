@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -139,6 +140,52 @@ func TestObserverHonorsScheduleDelayAndDailyLimits(t *testing.T) {
 	updated := mustObserverChannel(t, store, channel.ID)
 	if updated.DailyVideoCount != 1 || updated.DailyDate != now.Format(time.DateOnly) {
 		t.Fatalf("daily counter = %+v", updated)
+	}
+}
+
+func TestObserverDailyByteAccountingDoesNotOverflow(t *testing.T) {
+	tests := []struct {
+		name               string
+		count, limit, size int64
+		wantCount          int64
+		wantQueued         int
+		wantErr            bool
+	}{
+		{"limited overflow", 1, math.MaxInt64, 1 << 62, 1, 0, false},
+		{"unlimited overflow", math.MaxInt64 - 1, 0, 2, math.MaxInt64, 1, false},
+		{"exact limit", 60, 100, 20, 100, 1, false},
+		{"negative stored count", -1, 100, 1, -1, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			channel := observerChannel(now)
+			channel.Options.DailyBytes = tt.limit
+			channel.DailyDate, channel.DailyByteCount = now.Format(time.DateOnly), tt.count
+			if err := store.UpsertChannel(t.Context(), channel); err != nil {
+				t.Fatal(err)
+			}
+			const videoURL = "https://example.test/one"
+			observer := Observer{
+				Channels: store, Jobs: store,
+				Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+					channel.ID: {Items: []ports.ChannelFeedItem{{ID: "one", URL: videoURL}}},
+				}},
+				Resolver: observerResolver(map[string]domain.Info{
+					videoURL: {ID: "one", Extractor: "generic", WebpageURL: videoURL, Filesize: tt.size},
+				}),
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+				Now:     func() time.Time { return now },
+			}
+			report, err := observer.Scan(t.Context())
+			if (err != nil) != tt.wantErr || report.Queued != tt.wantQueued {
+				t.Fatalf("report=%+v err=%v, want queued=%d error=%t", report, err, tt.wantQueued, tt.wantErr)
+			}
+			if got := mustObserverChannel(t, store, channel.ID).DailyByteCount; got != tt.wantCount {
+				t.Errorf("daily bytes = %d, want %d", got, tt.wantCount)
+			}
+		})
 	}
 }
 
