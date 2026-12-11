@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse to treat incomplete or malformed Archive.org search results as proof that a video is
+  absent. Searches remain limited to 50 results; investigate truncated results manually. Next:
+  reconcile M3 and design bounded exhaustive deduplication.
 - Stop upload and verification checksum work on cancellation. Next: reconcile M3 and complete the
   remaining live and ownership work.
 - Fail verification when a local file is missing, unreadable, non-regular or truncated while

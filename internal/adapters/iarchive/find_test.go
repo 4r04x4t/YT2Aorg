@@ -2,6 +2,7 @@ package iarchive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,6 +29,48 @@ var meInfo = domain.Info{
 	ID:         "jNQXAC9IVRw",
 	Extractor:  "youtube",
 	WebpageURL: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+}
+
+func TestSearchRejectsIncompleteOrMalformedResults(t *testing.T) {
+	docs := make([]map[string]any, searchRows)
+	for i := range docs {
+		docs[i] = map[string]any{"identifier": fmt.Sprintf("other-%d", i), "originalurl": "https://example.test/unrelated"}
+	}
+	truncated, err := json.Marshal(map[string]any{"response": map[string]any{"numFound": searchRows + 1, "docs": docs}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"truncated results":   string(truncated),
+		"missing count":       `{"response":{"docs":[]}}`,
+		"missing docs":        `{"response":{"numFound":0}}`,
+		"null docs":           `{"response":{"numFound":0,"docs":null}}`,
+		"negative count":      `{"response":{"numFound":-1,"docs":[]}}`,
+		"contradictory count": `{"response":{"numFound":0,"docs":[{"identifier":"other"}]}}`,
+		"matching id missing": `{"response":{"numFound":1,"docs":[{"originalurl":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}]}}`,
+		"invalid url field":   `{"response":{"numFound":1,"docs":[{"identifier":"x","originalurl":42}]}}`,
+		"invalid url list":    `{"response":{"numFound":1,"docs":[{"identifier":"x","originalurl":["https://example.test",null]}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.searchBody = body
+			c, _ := newTestClient(t, fake, WithIdentifier(tubeupID))
+			_, found, err := c.Find(t.Context(), meInfo)
+			if found || !errors.Is(err, ErrSearch) {
+				t.Fatalf("found=%t err=%v, want search error", found, err)
+			}
+		})
+	}
+}
+
+func TestSearchAcceptsMatchInTruncatedResults(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.searchBody = `{"response":{"numFound":51,"docs":[{"identifier":"existing","originalurl":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}]}}`
+	c, _ := newTestClient(t, fake)
+	id, err := c.search(t.Context(), meInfo)
+	if err != nil || id != "existing" {
+		t.Fatalf("identifier=%q err=%v, want existing match", id, err)
+	}
 }
 
 func TestFind(t *testing.T) {

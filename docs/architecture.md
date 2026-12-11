@@ -74,6 +74,9 @@ Every video ends with one status:
 | `failed` | any other error |
 
 - Already archived videos are found before anything is downloaded.
+- Archive.org searches inspect at most 50 results. If there are more results and none of the
+  inspected entries matches, the search fails rather than assuming the video is absent; the
+  operator must investigate before proceeding.
 - The claim reserves the estimated size on disk (and against the storage and data caps) before the
   download. Each ordinary-video attempt uses a separate temporary work directory, removed when
   the attempt returns, whether it succeeded or not. A crash or forced termination can leave it

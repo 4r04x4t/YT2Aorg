@@ -172,13 +172,18 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return c.parseSearch(body, info)
+}
+
+func (c *Client) parseSearch(body []byte, info domain.Info) (string, error) {
 	// archive.org reports search failures (Elasticsearch outages, query
 	// syntax errors) with HTTP 200 and {"error": "..."} instead of a
 	// response; treating that as "no hits" would hide the failure.
 	var res struct {
 		Error    string `json:"error"`
 		Response *struct {
-			Docs []struct {
+			NumFound *int `json:"numFound"`
+			Docs     *[]struct {
 				Identifier  string          `json:"identifier"`
 				OriginalURL json.RawMessage `json:"originalurl"`
 			} `json:"docs"`
@@ -193,12 +198,27 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	if res.Response == nil {
 		return "", fmt.Errorf("%w: answer has no response", ErrSearch)
 	}
-	for _, d := range res.Response.Docs {
-		for _, u := range stringOrList(d.OriginalURL) {
+	if res.Response.NumFound == nil || res.Response.Docs == nil ||
+		*res.Response.NumFound < len(*res.Response.Docs) {
+		return "", fmt.Errorf("%w: inconsistent result count or missing documents", ErrSearch)
+	}
+	for _, d := range *res.Response.Docs {
+		urls, err := stringOrList(d.OriginalURL)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid originalurl: %w", ErrSearch, err)
+		}
+		for _, u := range urls {
 			if matchesVideo(u, info) {
+				if strings.TrimSpace(d.Identifier) == "" {
+					return "", fmt.Errorf("%w: matching item has no identifier", ErrSearch)
+				}
 				return d.Identifier, nil
 			}
 		}
+	}
+	if *res.Response.NumFound > len(*res.Response.Docs) {
+		return "", fmt.Errorf("%w: search results truncated (%d of %d)", ErrSearch,
+			len(*res.Response.Docs), *res.Response.NumFound)
 	}
 	return "", nil
 }
@@ -247,15 +267,35 @@ func escapePhrase(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
 }
 
-// stringOrList decodes a JSON string or array of strings.
-func stringOrList(raw json.RawMessage) []string {
-	var one string
-	if json.Unmarshal(raw, &one) == nil {
-		return []string{one}
+// stringOrList decodes an optional JSON string or array of strings.
+func stringOrList(raw json.RawMessage) ([]string, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
 	}
-	var many []string
-	_ = json.Unmarshal(raw, &many)
-	return many
+	var one string
+	if raw[0] == '"' {
+		if err := json.Unmarshal(raw, &one); err != nil {
+			return nil, err
+		}
+		return []string{one}, nil
+	}
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, err
+	}
+	many := make([]string, 0, len(values))
+	for _, value := range values {
+		value = bytes.TrimSpace(value)
+		if len(value) == 0 || value[0] != '"' {
+			return nil, errors.New("originalurl array contains a non-string value")
+		}
+		if err := json.Unmarshal(value, &one); err != nil {
+			return nil, err
+		}
+		many = append(many, one)
+	}
+	return many, nil
 }
 
 // sameSite reports whether two URLs point to the same site, treating www.,
