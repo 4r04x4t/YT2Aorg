@@ -487,6 +487,38 @@ func TestSystemAndCredentialReadinessBranches(t *testing.T) {
 	}
 }
 
+func TestDataCapWarningThreshold(t *testing.T) {
+	const largeLimit = int64(1 << 62)
+	tests := []struct {
+		name    string
+		limit   int64
+		used    int64
+		warning bool
+	}{
+		{"large empty", largeLimit, 0, false},
+		{"large below threshold", largeLimit, largeLimit - largeLimit/5 - 1, false},
+		{"large at threshold", largeLimit, largeLimit - largeLimit/5, true},
+		{"fractional below threshold", 101, 80, false},
+		{"fractional at threshold", 101, 81, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			paths := config.Paths{Data: t.TempDir()}
+			cfg := config.Default()
+			cfg.DataCap.Limit = config.ByteSize(tt.limit) // #nosec G115 -- test limits are positive
+			usage := budget.New(filepath.Join(paths.Data, "usage.json"), tt.limit, budget.Month)
+			if err := usage.Record(t.Context(), tt.used); err != nil {
+				t.Fatal(err)
+			}
+			item := dataCapItem(t.Context(), cfg, paths)
+			if item.OK == tt.warning || item.Optional != tt.warning ||
+				strings.Contains(item.Detail, "80% reached") != tt.warning {
+				t.Fatalf("data cap status = %+v, want warning %t", item, tt.warning)
+			}
+		})
+	}
+}
+
 //nolint:gocyclo // Exercises the readiness-item matrix in one isolated environment.
 func TestReadinessItemBranches(t *testing.T) {
 	sys, home := testSystem(t)

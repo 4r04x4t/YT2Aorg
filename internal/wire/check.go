@@ -59,7 +59,7 @@ func dataCapItem(ctx context.Context, cfg config.Config, paths config.Paths) cli
 	switch {
 	case remaining <= 0:
 		it.Hint = "the cap is used up; archiving resumes in the next period"
-	case used*5 >= limit*4:
+	case used >= limit-limit/5:
 		it.OK, it.Optional = false, true
 		it.Detail += " (80% reached)"
 	default:
