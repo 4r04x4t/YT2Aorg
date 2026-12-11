@@ -212,6 +212,13 @@ func (a *Archiver) checkBudget(ctx context.Context, need, pending int64) error {
 	if a.claims.budgetErr != nil {
 		return a.claims.budgetErr
 	}
+	// Capture the boundary before reading usage so a rollover cannot defer
+	// an exhausted old period until the end of the new one.
+	var retryAt time.Time
+	budget, canRetry := a.Budget.(interface{ ResetAt() time.Time })
+	if canRetry {
+		retryAt = budget.ResetAt()
+	}
 	remaining, limited, err := a.Budget.Remaining(ctx)
 	if err != nil {
 		return fmt.Errorf("check data cap: %w", err)
@@ -223,8 +230,8 @@ func (a *Archiver) checkBudget(ctx context.Context, need, pending int64) error {
 		return errWait
 	}
 	message := fmt.Sprintf("%s: need %d bytes, %d left", domain.ErrDataCap, need, remaining)
-	if budget, ok := a.Budget.(interface{ ResetAt() time.Time }); ok {
-		return &dataCapRetryError{retryAt: budget.ResetAt(), message: message}
+	if canRetry {
+		return &dataCapRetryError{retryAt: retryAt, message: message}
 	}
 	return fmt.Errorf("%w: need %d bytes, %d left", domain.ErrDataCap, need, remaining)
 }

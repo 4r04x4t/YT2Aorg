@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -512,6 +513,41 @@ func TestArchiveDataAndStorageCaps(t *testing.T) {
 			}
 			if tt.wantRecord != 0 && tt.budget.recorded != tt.wantRecord {
 				t.Errorf("recorded = %d, want %d", tt.budget.recorded, tt.wantRecord)
+			}
+		})
+	}
+}
+
+func TestDataCapRolloverDoesNotSkipNewPeriod(t *testing.T) {
+	for _, tt := range []struct {
+		period budget.Period
+		before time.Time
+	}{
+		{budget.Day, time.Date(2026, time.December, 10, 23, 59, 59, 0, time.UTC)},
+		{budget.Month, time.Date(2026, time.December, 31, 23, 59, 59, 0, time.UTC)},
+	} {
+		t.Run(string(tt.period), func(t *testing.T) {
+			boundary := tt.before.Add(time.Second)
+			path := filepath.Join(t.TempDir(), "usage.json")
+			seed := budget.New(path, 100, tt.period, budget.WithClock(func() time.Time { return tt.before }))
+			if err := seed.Record(t.Context(), 100); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			cap := budget.New(path, 100, tt.period, budget.WithClock(func() time.Time {
+				calls++
+				if calls == 1 {
+					return tt.before
+				}
+				return boundary
+			}))
+			a := &Archiver{Budget: cap}
+			err := a.checkBudget(t.Context(), 1, 0)
+			if err != nil {
+				var retry *dataCapRetryError
+				if !errors.As(err, &retry) || retry.retryAt.After(boundary) {
+					t.Fatalf("rollover must not delay retry past %s: %v", boundary, err)
+				}
 			}
 		})
 	}
