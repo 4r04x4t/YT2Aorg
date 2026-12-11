@@ -173,6 +173,7 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	}
 	seen := make(map[string]bool)
 	total := -1
+	ambiguous := false
 	for page := 0; page < searchMaxPages; page++ {
 		q.Set("page", strconv.Itoa(page+1))
 		body, err := c.getJSON(ctx, c.archiveURL+"/advancedsearch.php?"+q.Encode())
@@ -184,11 +185,15 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 			return "", err
 		}
 		total = result.total
-		id, err := matchSearchPage(result.docs, info, seen)
+		id, pageAmbiguous, err := matchSearchPage(result.docs, info, seen)
 		if err != nil || id != "" {
 			return id, err
 		}
+		ambiguous = ambiguous || pageAmbiguous
 		if page*searchRows+len(result.docs) == total {
+			if ambiguous {
+				return "", fmt.Errorf("%w: ambiguous originalurl; cannot confirm video identity or absence", ErrSearch)
+			}
 			return "", nil
 		}
 	}
@@ -239,38 +244,94 @@ func (c *Client) parseSearch(body []byte, start, previousTotal int) (searchPage,
 	return searchPage{total: *r.NumFound, docs: *r.Docs}, nil
 }
 
-func matchSearchPage(docs []searchDocument, info domain.Info, seen map[string]bool) (string, error) {
+func matchSearchPage(docs []searchDocument, info domain.Info, seen map[string]bool) (string, bool, error) {
+	ambiguous := false
 	for _, d := range docs {
 		if strings.TrimSpace(d.Identifier) == "" || seen[d.Identifier] {
-			return "", fmt.Errorf("%w: missing or duplicate item identifier", ErrSearch)
+			return "", false, fmt.Errorf("%w: missing or duplicate item identifier", ErrSearch)
 		}
 		seen[d.Identifier] = true
 		urls, err := stringOrList(d.OriginalURL)
 		if err != nil {
-			return "", fmt.Errorf("%w: invalid originalurl: %w", ErrSearch, err)
+			return "", false, fmt.Errorf("%w: invalid originalurl: %w", ErrSearch, err)
 		}
 		for _, u := range urls {
-			if matchesVideo(u, info) {
-				return d.Identifier, nil
+			match, uncertain := matchesVideo(u, info)
+			if match {
+				return d.Identifier, false, nil
 			}
+			ambiguous = ambiguous || uncertain
 		}
 	}
-	return "", nil
+	return "", ambiguous, nil
 }
 
-// matchesVideo reports whether an originalurl search hit is info's video:
-// the page URL itself, or a URL containing the video ID. The phrase query
-// also matches short IDs inside unrelated URLs, so when the page URL is
-// known the hit must be on the same site; without a page URL any hit on the
-// ID counts.
-func matchesVideo(u string, info domain.Info) bool {
+// matchesVideo distinguishes a proven match from an ambiguous ID substring.
+func matchesVideo(u string, info domain.Info) (bool, bool) {
 	if info.WebpageURL != "" && u == info.WebpageURL {
-		return true
+		return true, false
 	}
 	if info.ID == "" || !strings.Contains(u, info.ID) {
-		return false
+		return false, false
 	}
-	return info.WebpageURL == "" || sameSite(u, info.WebpageURL)
+	if info.WebpageURL != "" && !sameSite(u, info.WebpageURL) {
+		return false, false
+	}
+	hit := parseOriginalURL(u)
+	page := parseOriginalURL(info.WebpageURL)
+	if hit == nil {
+		return false, true
+	}
+	if page != nil && siteOf(u) != "youtube.com" &&
+		hit.EscapedPath() == page.EscapedPath() && hit.RawQuery == page.RawQuery {
+		return true, false
+	}
+	if youtubeIdentityMatch(u, hit, page, info) {
+		return true, false
+	}
+	return false, true
+}
+
+func youtubeIdentityMatch(raw string, hit, page *url.URL, info domain.Info) bool {
+	youtubeContext := (page != nil && siteOf(info.WebpageURL) == "youtube.com") ||
+		(info.WebpageURL == "" && strings.EqualFold(info.Extractor, "youtube"))
+	return youtubeContext && siteOf(raw) == "youtube.com" && youtubeVideoID(hit) == info.ID
+}
+
+func parseOriginalURL(raw string) *url.URL {
+	if raw == "" {
+		return nil
+	}
+	if !strings.Contains(raw, "://") && !strings.HasPrefix(raw, "//") {
+		raw = "//" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Port() != "" ||
+		(u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https") {
+		return nil
+	}
+	return u
+}
+
+func youtubeVideoID(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	if host == "youtu.be" {
+		if len(parts) == 1 {
+			return parts[0]
+		}
+		return ""
+	}
+	if len(parts) == 2 && (parts[0] == "embed" || parts[0] == "shorts" || parts[0] == "live") {
+		return parts[1]
+	}
+	if u.Path == "/watch" {
+		q, err := url.ParseQuery(u.RawQuery)
+		if err == nil && len(q["v"]) == 1 {
+			return q["v"][0]
+		}
+	}
+	return ""
 }
 
 // getJSON GETs u and returns the body of a 200 response. Each attempt,
