@@ -83,6 +83,121 @@ func (n *recordingNotifier) counts() ([]domain.JobState, []domain.JobState) {
 	return append([]domain.JobState(nil), n.progress...), append([]domain.JobState(nil), n.terminal...)
 }
 
+type checkingCompletionNotifier struct {
+	onComplete func(context.Context, *domain.Job) error
+}
+
+func (n checkingCompletionNotifier) Progress(context.Context, *domain.Job) error { return nil }
+
+func (n checkingCompletionNotifier) Complete(ctx context.Context, job *domain.Job) error {
+	return n.onComplete(ctx, job)
+}
+
+func TestDispatcherNotifiesOnlyAfterPersistingCompletion(t *testing.T) {
+	t.Parallel()
+
+	store := openDispatchStore(t, time.Now)
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/ordered"})
+	called := 0
+	d := Dispatcher{
+		Store: store,
+		Owner: "worker",
+		Notifier: checkingCompletionNotifier{onComplete: func(ctx context.Context, job *domain.Job) error {
+			called++
+			stored, err := store.Get(ctx, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.JobDone || stored.ItemURL != "https://archive.org/details/example" {
+				t.Fatalf("notification before durable completion: state=%q item=%q", stored.State, stored.ItemURL)
+			}
+			return nil
+		}},
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				return Report{Results: []Result{{
+					URL: queued.URL, Status: StatusDone, ItemURL: "https://archive.org/details/example",
+				}}}, nil
+			}), nil
+		},
+	}
+	if handled, err := d.DispatchNext(t.Context()); !handled || err != nil {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	if called != 1 {
+		t.Fatalf("completion notifications = %d, want 1", called)
+	}
+}
+
+func TestDispatcherDoesNotNotifyWhenCompletionLosesLease(t *testing.T) {
+	t.Parallel()
+
+	store := openDispatchStore(t, time.Now)
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/cancel-before-complete"})
+	notifier := &recordingNotifier{}
+	d := Dispatcher{
+		Store:    store,
+		Owner:    "worker",
+		Notifier: notifier,
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(ctx context.Context, _ []string, _ Options) (Report, error) {
+				if err := store.Cancel(ctx, queued.ID); err != nil {
+					t.Fatal(err)
+				}
+				return Report{Results: []Result{{URL: queued.URL, Status: StatusDone}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if !handled || !errors.Is(err, domain.ErrJobLeaseLost) {
+		t.Fatalf("dispatch: handled=%t err=%v, want lease lost", handled, err)
+	}
+	_, terminal := notifier.counts()
+	if len(terminal) != 0 {
+		t.Fatalf("completion notifications for cancelled job = %v", terminal)
+	}
+	stored, err := store.Get(t.Context(), queued.ID)
+	if err != nil || stored.State != domain.JobCancelled {
+		t.Fatalf("cancelled job = %v, %v", stored.State, err)
+	}
+}
+
+type failingCompletionStore struct {
+	ports.JobStore
+	err error
+}
+
+func (s failingCompletionStore) Complete(context.Context, domain.Job) error {
+	return s.err
+}
+
+func TestDispatcherDoesNotNotifyWhenCompletionPersistenceFails(t *testing.T) {
+	t.Parallel()
+
+	store := openDispatchStore(t, time.Now)
+	queued := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/persist-error"})
+	persistErr := errors.New("storage unavailable")
+	notifier := &recordingNotifier{}
+	d := Dispatcher{
+		Store:    failingCompletionStore{JobStore: store, err: persistErr},
+		Owner:    "worker",
+		Notifier: notifier,
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				return Report{Results: []Result{{URL: queued.URL, Status: StatusDone}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if !handled || !errors.Is(err, persistErr) {
+		t.Fatalf("dispatch: handled=%t err=%v, want persistence error", handled, err)
+	}
+	_, terminal := notifier.counts()
+	if len(terminal) != 0 {
+		t.Fatalf("completion notifications after persistence failure = %v", terminal)
+	}
+}
+
 type recoveryResult struct {
 	options domain.JobOptions
 	changed bool

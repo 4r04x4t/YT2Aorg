@@ -194,8 +194,9 @@ type BotCheckRecovery interface {
 	Prepare(ctx context.Context, job domain.Job) (options domain.JobOptions, changed bool, err error)
 }
 
-// Notifier reports persisted job progress and final outcomes. Implementations
-// may set Job.MessageID so the dispatcher persists an editable message.
+// Notifier reports job progress and final outcomes. Progress may set
+// Job.MessageID so the dispatcher persists an editable message. Complete is
+// called after the final state is persisted; changes it makes are not saved.
 type Notifier interface {
 	Progress(ctx context.Context, job *domain.Job) error
 	Complete(ctx context.Context, job *domain.Job) error

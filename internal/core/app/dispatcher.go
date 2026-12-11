@@ -412,16 +412,15 @@ func (d *Dispatcher) deferJob(ctx context.Context, job domain.Job, notBefore tim
 }
 
 func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
+	if err := d.Store.Complete(ctx, *job); err != nil {
+		return fmt.Errorf("complete job: %w", err)
+	}
+	d.logJobState(*job, job.State)
 	if d.Notifier != nil {
 		if err := d.Notifier.Complete(ctx, job); err != nil {
 			d.logNotificationError(job.ID, err)
 		}
 	}
-
-	if err := d.Store.Complete(ctx, *job); err != nil {
-		return fmt.Errorf("complete job: %w", err)
-	}
-	d.logJobState(*job, job.State)
 	return nil
 }
 
