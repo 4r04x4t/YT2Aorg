@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent authorized Telegram channel actions from affecting a replacement channel owned by someone else.
 - Require a single audio/video format for live recordings to avoid concatenating separate streams.
 - Recover checkpointed live segments before restarting; refuse to overwrite untracked segment files.
+- Recheck live access before segment and chat publication, without assuming restrictions stay fixed.
 - The Telegram session list shows expiry and active cooldown times without exposing cookies.
 - Uploaded metadata retains only common non-authentication HTTP headers, dropping credentials,
   signed referrers and malformed header structures.

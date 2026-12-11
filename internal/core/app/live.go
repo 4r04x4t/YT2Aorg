@@ -82,7 +82,7 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
-	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found); err != nil {
+	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found, policyOptions); err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	resume, err := a.Segments.NextLiveSegmentSequence(ctx, a.Job.ID)
@@ -95,12 +95,12 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 		Fetch: options.Fetch, SegmentDuration: a.segmentDuration(),
 		ResumeSequence: resume, Chat: a.Chat,
 	}, func(callbackCtx context.Context, segment domain.LiveSegment) error {
-		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found)
+		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found, policyOptions)
 	})
 	if err != nil {
 		return Report{Results: []Result{result.fail(fmt.Errorf("record live stream: %w", err))}}, nil
 	}
-	if err := a.processLiveFiles(ctx, result, recorded.Files); err != nil {
+	if err := a.processLiveFiles(ctx, result, recorded.Files, info, policyOptions); err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	a.Job.LiveFromStart = recorded.LiveFromStart
@@ -123,10 +123,11 @@ func (a *LiveArchiver) recoverLiveSegments(
 	metadata domain.Metadata,
 	segments []domain.LiveSegment,
 	found bool,
+	options Options,
 ) error {
 	for _, segment := range segments {
 		if segment.UploadedAt.IsZero() {
-			if err := a.uploadSegment(ctx, result, info, metadata, segment, found); err != nil {
+			if err := a.uploadSegment(ctx, result, info, metadata, segment, found, options); err != nil {
 				return fmt.Errorf("recover live segment: %w", err)
 			}
 		}
@@ -141,6 +142,7 @@ func (a *LiveArchiver) uploadSegment(
 	metadata domain.Metadata,
 	segment domain.LiveSegment,
 	knownItem bool,
+	options Options,
 ) error {
 	path, err := a.privateSegmentPath(segment.Path)
 	if err != nil {
@@ -175,8 +177,9 @@ func (a *LiveArchiver) uploadSegment(
 			Name: segment.Name, Path: path, Size: segment.Size,
 		}},
 	}
-	if err := a.Archive.Verify(ctx, item); err == nil {
-		return a.finishSegment(ctx, segment, path)
+	done, err := a.verifyOrCheckLivePublication(ctx, *result, info, options, item, segment, path)
+	if done || err != nil {
+		return err
 	}
 	a.emit(EventUploading, *result)
 	_, found, err := a.Archive.Find(ctx, info)
@@ -187,7 +190,7 @@ func (a *LiveArchiver) uploadSegment(
 	switch {
 	case found:
 		err = a.Archive.Append(ctx, item)
-	case segment.Sequence == 1 && !found:
+	case segment.Sequence == 1:
 		err = a.Archive.Upload(ctx, item)
 	default:
 		err = fmt.Errorf("live item %s disappeared before segment %d", item.Identifier, segment.Sequence)
@@ -202,13 +205,47 @@ func (a *LiveArchiver) uploadSegment(
 	return a.finishSegment(ctx, segment, path)
 }
 
+func (a *LiveArchiver) verifyOrCheckLivePublication(
+	ctx context.Context,
+	result Result,
+	info domain.Info,
+	options Options,
+	item domain.Item,
+	segment domain.LiveSegment,
+	path string,
+) (bool, error) {
+	if err := a.Archive.Verify(ctx, item); err == nil {
+		return true, a.finishSegment(ctx, segment, path)
+	}
+	return false, a.checkLivePublication(ctx, result.URL, info, options)
+}
+
+func (a *LiveArchiver) checkLivePublication(ctx context.Context, url string, expected domain.Info, options Options) error {
+	current, err := a.Resolver.Probe(ctx, url, options.Fetch)
+	if err != nil {
+		return fmt.Errorf("recheck live access: %w", err)
+	}
+	if current.ID != expected.ID || current.Extractor != expected.Extractor {
+		return errors.New("recheck live access: source identity changed")
+	}
+	if err := checkAccessPolicy(current, options); err != nil {
+		return fmt.Errorf("recheck live access: %w", err)
+	}
+	return nil
+}
+
 func (a *LiveArchiver) processLiveFiles(
 	ctx context.Context,
 	result Result,
 	rawFiles []domain.File,
+	info domain.Info,
+	options Options,
 ) error {
 	if (a.Chat == "" || a.Chat == domain.ChatOff) || len(rawFiles) == 0 {
 		return nil
+	}
+	if err := a.checkLivePublication(ctx, result.URL, info, options); err != nil {
+		return err
 	}
 	if a.ChatProcessor == nil {
 		return errors.New("live chat processor is nil")

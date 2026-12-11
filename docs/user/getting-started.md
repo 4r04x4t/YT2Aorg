@@ -54,9 +54,10 @@ corresponding stored access. For `jobs add`, those flags apply during link resol
 queued work uses the server's runtime configuration and stored access.
 Queued jobs skip members-only or authentication-required content, even when
 `include_members_only` is enabled, until per-channel publication authorization is implemented.
-Live jobs check access before recording, but do not recheck when a waiting stream starts or while
-recording. If a stream's access changes after that check, restricted segments could be published.
-Do not enable live recording when that risk is unacceptable.
+Live jobs check access before recording and again before publishing each segment or chat file.
+Those checks cannot detect a temporary restriction between checks, and access may change after a
+check, so restricted content could still be published. Do not enable live recording when that
+risk is unacceptable.
 On restart, saved pending segments are uploaded before recording resumes from the live edge.
 Untracked segment files stop the retry for manual recovery instead of being overwritten; the
 recording may have gaps around an interruption.
