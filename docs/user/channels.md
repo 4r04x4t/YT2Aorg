@@ -70,9 +70,11 @@ Live recording rejects video IDs that cannot safely form portable filenames, inc
 separators and output-template characters; it does not rename them.
 Percent signs in the work directory are treated literally by the recording output templates.
 
-**Live recording is not yet reliable.** Separate video and audio formats can produce a
-video-only recording, and resume and resource-limit safeguards still need end-to-end verification.
-Do not rely on live archives until these issues are fixed.
+**Live recording is not yet reliable.** The recorder now refuses input without both video and
+audio rather than publishing a single-stream recording. This also blocks genuinely audio-only or
+video-only live streams, and does not repair previously saved segments or guarantee complete
+audio throughout a recording. Separate formats, resume and resource-limit safeguards still need
+end-to-end verification. Do not rely on live archives until these issues are fixed.
 
 Before recording, streams marked subscriber-only or premium-only are blocked even when
 `--include-members-only` is set; streams marked `needs_auth` are blocked because their access

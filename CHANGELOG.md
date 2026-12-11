@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse live recorder input missing video or audio rather than silently publishing a single-stream
+  segment. This also blocks genuinely single-stream broadcasts; full live media handling remains open.
 - Prevent live dry runs from recording, uploading or recovering segments, and stop queued dry-run
   plans from being retried as failures.
 - Check a live stream's initially reported access restrictions before recording and pass runtime
