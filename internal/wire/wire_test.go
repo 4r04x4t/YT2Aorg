@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -711,6 +712,30 @@ func TestServeRunsEveryInjectedComponentAndClosesIt(t *testing.T) {
 			case <-closed:
 			default:
 				t.Fatal("server assembly was not closed")
+			}
+		})
+	}
+}
+
+func TestDefaultServerUsesConfiguredWorkerCount(t *testing.T) {
+	for _, workers := range []int{1, 3} {
+		t.Run(fmt.Sprintf("%d workers", workers), func(t *testing.T) {
+			sys, _ := testSystem(t)
+			w := &wiring{sys: sys}
+			paths, err := w.paths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Default()
+			cfg.Threads.Downloads = workers
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			components, closer, err := w.buildDefaultServer(t.Context(), cfg, paths, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = closer.Close() })
+			if len(components) != workers+1 {
+				t.Fatalf("got %d components; want %d workers and one observer", len(components), workers)
 			}
 		})
 	}
