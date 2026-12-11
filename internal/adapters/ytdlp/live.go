@@ -34,6 +34,14 @@ func (r *Runner) Record(
 	if err := os.MkdirAll(request.Dir, 0o700); err != nil {
 		return ports.LiveRecordResult{}, fmt.Errorf("create live work directory: %w", err)
 	}
+	// FFmpeg's segment muxer can overwrite numbered files even with -n.
+	leftovers, err := closedLiveSegments(request.Dir, request.ID)
+	if err != nil {
+		return ports.LiveRecordResult{}, err
+	}
+	if len(leftovers) != 0 {
+		return ports.LiveRecordResult{}, fmt.Errorf("live recording has unrecovered segment files in %s", request.Dir)
+	}
 	ytArgs, cleanup, err := r.finishArgs(
 		liveYtDlpArgs(request),
 		request.URL,
