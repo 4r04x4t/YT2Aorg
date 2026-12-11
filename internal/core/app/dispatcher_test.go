@@ -61,6 +61,29 @@ type heartbeatSignalStore struct {
 	renewed chan struct{}
 }
 
+type failingCooldownStore struct {
+	ports.JobStore
+	readErr  error
+	deferErr error
+	cancel   context.CancelFunc
+}
+
+func (s *failingCooldownStore) PauseSite(context.Context, string, time.Time) error { return nil }
+
+func (s *failingCooldownStore) PausedUntil(context.Context, string) (time.Time, bool, error) {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	return time.Time{}, false, s.readErr
+}
+
+func (s *failingCooldownStore) Defer(ctx context.Context, job domain.Job, notBefore time.Time) error {
+	if s.deferErr != nil {
+		return s.deferErr
+	}
+	return s.JobStore.Defer(ctx, job, notBefore)
+}
+
 func (s *heartbeatSignalStore) Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error {
 	if err := s.JobStore.Heartbeat(ctx, id, owner, ttl); err != nil {
 		return err
@@ -773,6 +796,109 @@ func TestDispatcherReloadsPersistedSiteCooldown(t *testing.T) {
 		t.Context(), "https://music.youtube.com/watch?v=two")
 	if err != nil || !paused || !got.Equal(until) {
 		t.Fatalf("reloaded cooldown = %s %t %v", got, paused, err)
+	}
+}
+
+func TestDispatcherReleasesJobWhenCooldownReadFails(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
+			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+			store := openDispatchStore(t, func() time.Time { return now })
+			job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://youtube.com/watch?v=one"})
+			readErr := errors.New("cooldown unavailable")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			failing := &failingCooldownStore{JobStore: store, readErr: readErr}
+			if cancelled {
+				failing.cancel = cancel
+			}
+			var logs bytes.Buffer
+			d := Dispatcher{
+				Store: failing, Owner: "worker", Now: func() time.Time { return now },
+				Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					t.Fatal("runner must not start when cooldown is unknown")
+					return nil, nil
+				},
+			}
+			handled, err := d.DispatchNext(ctx)
+			if !handled || !errors.Is(err, readErr) {
+				t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+			}
+			stored, err := store.Get(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := now.Add(d.pollInterval())
+			if cancelled {
+				want = now
+			}
+			if stored.State != domain.JobQueued || stored.Attempts != 0 || !stored.NotBefore.Equal(want) {
+				t.Fatalf("job after cooldown read failure = %+v, want queued at %s without attempts", stored, want)
+			}
+			if !strings.Contains(logs.String(), "site cooldown lookup failed") {
+				t.Fatalf("cooldown failure was not logged: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestDispatcherReportsCooldownDeferralFailure(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	mustDispatchEnqueue(t, store, domain.Job{URL: "https://youtube.com/watch?v=one"})
+	readErr := errors.New("cooldown unavailable")
+	deferErr := errors.New("deferral unavailable")
+	var logs bytes.Buffer
+	d := Dispatcher{
+		Store: &failingCooldownStore{JobStore: store, readErr: readErr, deferErr: deferErr}, Owner: "worker",
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			t.Fatal("runner must not start when cooldown is unknown")
+			return nil, nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if !handled || !errors.Is(err, readErr) || !errors.Is(err, deferErr) {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	if !strings.Contains(logs.String(), "job release failed after cooldown lookup") {
+		t.Fatalf("release failure was not logged: %s", logs.String())
+	}
+}
+
+func TestDispatcherResumesAfterCooldownStoreRecovers(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://youtube.com/watch?v=one"})
+	readErr := errors.New("cooldown unavailable")
+	failing := &failingCooldownStore{JobStore: store, readErr: readErr}
+	runs := 0
+	d := Dispatcher{
+		Store: failing, Owner: "worker", MaxAttempts: 1, Now: func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			runs++
+			return dispatchRunnerFunc(func(_ context.Context, urls []string, _ Options) (Report, error) {
+				return Report{Results: []Result{{URL: urls[0], Status: StatusDone}}}, nil
+			}), nil
+		},
+	}
+	for range 3 {
+		handled, err := d.DispatchNext(t.Context())
+		if !handled || !errors.Is(err, readErr) {
+			t.Fatalf("dispatch during outage: handled=%t err=%v", handled, err)
+		}
+		now = now.Add(d.pollInterval())
+	}
+	failing.readErr = nil
+	if handled, err := d.DispatchNext(t.Context()); !handled || err != nil {
+		t.Fatalf("dispatch after recovery: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs != 1 || stored.State != domain.JobDone || stored.Attempts != 1 {
+		t.Fatalf("job after recovery = %+v, runs=%d", stored, runs)
 	}
 }
 
