@@ -101,6 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
 - Prevent overflow when accumulating channel daily byte estimates or checking the daily limit.
 - Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
+- Defer channel items with unknown sizes when a daily byte estimate limit is configured.
 - Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.
