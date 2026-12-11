@@ -224,7 +224,7 @@ func parseJobStates(raw string) ([]domain.JobState, error) {
 		domain.JobQueued: true, domain.JobLeased: true, domain.JobDownloading: true,
 		domain.JobUploading: true, domain.JobVerifying: true, domain.JobDone: true,
 		domain.JobFailed: true, domain.JobSkipped: true, domain.JobBlocked: true,
-		domain.JobCancelled: true,
+		domain.JobNeedsSession: true, domain.JobCancelled: true,
 	}
 	parts := strings.Split(raw, ",")
 	states := make([]domain.JobState, 0, len(parts))

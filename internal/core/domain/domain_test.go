@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+func TestAccessFailurePreservesCauseWithoutExposingRecordIDs(t *testing.T) {
+	err := &AccessFailure{Cause: ErrBotCheck, SessionID: "private-session-id", ProxyID: "private-proxy-id"}
+	if !errors.Is(err, ErrBotCheck) || err.Error() != ErrBotCheck.Error() {
+		t.Fatalf("access failure = %v", err)
+	}
+}
+
 func TestParseInfo(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -70,19 +77,23 @@ func TestJobOptionsDurableRemovesLocalFetchSecrets(t *testing.T) {
 	original := JobOptions{
 		Collection: "preservation",
 		Fetch: FetchOptions{
-			Proxy:       "socks5://user:secret@example.test:1080",
-			CookiesFile: "/private/cookies.txt",
-			Streams:     StreamsSeparate,
+			Proxy:           "socks5://user:secret@example.test:1080",
+			CookiesFile:     "/private/cookies.txt",
+			CookieData:      []byte("secret"),
+			CookiesExplicit: true,
+			ProxyExplicit:   true,
+			Streams:         StreamsSeparate,
 		},
 	}
 	durable := original.Durable()
-	if durable.Fetch.Proxy != "" || durable.Fetch.CookiesFile != "" {
+	if durable.Fetch.Proxy != "" || durable.Fetch.CookiesFile != "" || durable.Fetch.CookieData != nil ||
+		durable.Fetch.CookiesExplicit || durable.Fetch.ProxyExplicit {
 		t.Fatalf("durable fetch = %+v", durable.Fetch)
 	}
 	if durable.Collection != original.Collection || durable.Fetch.Streams != StreamsSeparate {
 		t.Fatalf("non-secret options changed: %+v", durable)
 	}
-	if original.Fetch.Proxy == "" || original.Fetch.CookiesFile == "" {
+	if original.Fetch.Proxy == "" || original.Fetch.CookiesFile == "" || len(original.Fetch.CookieData) == 0 {
 		t.Fatal("durable conversion mutated the original")
 	}
 }

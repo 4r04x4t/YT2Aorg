@@ -36,23 +36,58 @@ func (b *Bot) handleCommand(
 		return b.commandRetry(ctx, user, update, lang, parts)
 	case "/cancel":
 		return b.commandCancel(ctx, user, update, lang, parts)
-	case "/stats":
-		if user.Role != RoleAdmin {
-			return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
-		}
-		return b.commandStats(ctx, update.ChatID, lang)
 	case "/lang":
 		return b.commandLanguage(ctx, user, update.ChatID, lang, parts)
-	case "/check":
-		if user.Role != RoleAdmin {
-			return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
-		}
-		return b.commandCheck(ctx, update.ChatID, lang)
 	case "/users":
 		return b.commandUsers(ctx, user, update.ChatID, lang)
+	case "/session":
+		return b.commandSession(ctx, user, update, lang, parts)
+	case "/stats", "/check", "/proxies":
+		return b.handleAdminCommand(ctx, user, update, lang, parts[0])
 	default:
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.unknown_command"))
 	}
+}
+
+func (b *Bot) handleAdminCommand(
+	ctx context.Context,
+	user User,
+	update ports.TelegramUpdate,
+	lang, command string,
+) error {
+	if user.Role != RoleAdmin {
+		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
+	}
+	switch strings.ToLower(command) {
+	case "/stats":
+		return b.commandStats(ctx, update.ChatID, lang)
+	case "/check":
+		return b.commandCheck(ctx, update.ChatID, lang)
+	default:
+		return b.commandProxies(ctx, update.ChatID, lang)
+	}
+}
+
+func (b *Bot) commandProxies(ctx context.Context, chatID int64, lang string) error {
+	store, ok := b.store.(interface {
+		ListProxies(context.Context, domain.ProxyFilter) ([]domain.Proxy, error)
+	})
+	if !ok {
+		return errors.New("proxy listing is unavailable")
+	}
+	proxies, err := store.ListProxies(ctx, domain.ProxyFilter{})
+	if err != nil {
+		return err
+	}
+	if len(proxies) == 0 {
+		return b.sendText(ctx, chatID, b.t(lang, "bot.proxies_empty"))
+	}
+	lines := []string{b.t(lang, "bot.proxies_header")}
+	for _, proxy := range proxies {
+		lines = append(lines, fmt.Sprintf("%s\t%s\t%s",
+			botText(proxy.Label), botText(proxy.Site), botText(domain.MaskProxyURL(proxy.URL))))
+	}
+	return b.sendText(ctx, chatID, strings.Join(lines, "\n"))
 }
 
 func (b *Bot) commandQueue(
@@ -68,12 +103,12 @@ func (b *Bot) commandQueue(
 	}
 	if history {
 		filter.States = []domain.JobState{
-			domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled,
+			domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession, domain.JobCancelled,
 		}
 	} else {
 		filter.States = []domain.JobState{
 			domain.JobQueued, domain.JobLeased, domain.JobDownloading,
-			domain.JobUploading, domain.JobVerifying, domain.JobBlocked,
+			domain.JobUploading, domain.JobVerifying, domain.JobBlocked, domain.JobNeedsSession,
 		}
 	}
 	jobs, err := b.store.List(ctx, filter, domain.JobPage{Limit: 20})
@@ -173,7 +208,7 @@ func (b *Bot) commandStats(ctx context.Context, chatID int64, lang string) error
 		"queued":    strconv.FormatInt(stats.ByState[domain.JobQueued], 10),
 		"active":    countTelegramJobs(stats, domain.JobLeased, domain.JobDownloading, domain.JobUploading, domain.JobVerifying),
 		"done":      strconv.FormatInt(stats.ByState[domain.JobDone], 10),
-		"blocked":   strconv.FormatInt(stats.ByState[domain.JobBlocked], 10),
+		"blocked":   strconv.FormatInt(stats.ByState[domain.JobBlocked]+stats.ByState[domain.JobNeedsSession], 10),
 		"failed":    strconv.FormatInt(stats.ByState[domain.JobFailed], 10),
 		"skipped":   strconv.FormatInt(stats.ByState[domain.JobSkipped], 10),
 		"cancelled": strconv.FormatInt(stats.ByState[domain.JobCancelled], 10),

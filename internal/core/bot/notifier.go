@@ -65,12 +65,20 @@ func (b *Bot) completionText(lang string, job domain.Job) string {
 	case domain.JobDone:
 		return b.t(lang, "bot.done", map[string]string{"url": botURL(job.ItemURL)})
 	case domain.JobSkipped:
+		if job.ErrorKind == "not_public" {
+			return b.t(lang, "bot.skipped_not_public")
+		}
+		if job.ErrorKind == "members_only" {
+			return b.t(lang, "bot.skipped_members")
+		}
 		if job.ItemURL != "" {
 			return b.t(lang, "bot.skipped_link", map[string]string{"url": botURL(job.ItemURL)})
 		}
 		return b.t(lang, "bot.skipped")
 	case domain.JobCancelled:
 		return b.t(lang, "bot.cancelled")
+	case domain.JobNeedsSession:
+		return b.t(lang, "bot.needs_session")
 	case domain.JobBlocked:
 		return b.t(lang, "bot.blocked", map[string]string{"reason": b.blockedReason(lang, job.ErrorKind)})
 	default:

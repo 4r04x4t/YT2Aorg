@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,11 @@ func TestLiveRecorderArgumentsKeepStreamCopy(t *testing.T) {
 		if !slices.Contains(ytArgs, want) {
 			t.Errorf("yt-dlp args %q lack %q", ytArgs, want)
 		}
+	}
+	if index := slices.Index(ytArgs, "--wait-for-video"); index < 0 || index+1 >= len(ytArgs) {
+		t.Errorf("yt-dlp args %q do not specify a live wait interval", ytArgs)
+	} else if seconds, err := strconv.Atoi(ytArgs[index+1]); err != nil || seconds <= 0 {
+		t.Errorf("yt-dlp args %q do not specify a positive live wait interval", ytArgs)
 	}
 	ffArgs := liveFFmpegArgs(request)
 	joined := strings.Join(ffArgs, " ")

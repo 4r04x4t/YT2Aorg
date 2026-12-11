@@ -18,6 +18,83 @@ type fakeChannelFeed struct {
 	calls int
 }
 
+type accessObserverResolver struct {
+	fetches []domain.FetchOptions
+}
+
+func (r *accessObserverResolver) Entries(_ context.Context, _ string, fetch domain.FetchOptions) ([]ports.Entry, error) {
+	r.fetches = append(r.fetches, fetch)
+	return []ports.Entry{{ID: "video", Extractor: "youtube", URL: videoURL}}, nil
+}
+
+func (r *accessObserverResolver) Probe(_ context.Context, _ string, fetch domain.FetchOptions) (domain.Info, error) {
+	r.fetches = append(r.fetches, fetch)
+	return domain.Info{ID: "video", Extractor: "youtube", WebpageURL: videoURL, Availability: "public"}, nil
+}
+
+func TestObserverUsesChannelAccessWithoutPersistingSecrets(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.UserID = 42
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &accessObserverResolver{}
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+		FetchForChannel: func(_ context.Context, got domain.Channel, fetch domain.FetchOptions) (domain.FetchOptions, error) {
+			if got.ID != channel.ID || got.UserID != 42 {
+				t.Fatal("wrong owner or channel selected for discovery")
+			}
+			fetch.CookieData = []byte("private-cookie")
+			fetch.Proxy = "http://private-proxy"
+			return fetch, nil
+		},
+	}
+	report := mustObserverScan(t, &observer)
+	requireObserverCounts(t, report, 1)
+	if len(resolver.fetches) < 2 {
+		t.Fatal("expected discovery and probe calls")
+	}
+	for _, fetch := range resolver.fetches {
+		if string(fetch.CookieData) != "private-cookie" || fetch.Proxy != "http://private-proxy" {
+			t.Fatal("channel access was not passed to discovery")
+		}
+	}
+	jobs := mustObserverJobs(t, store)
+	if len(jobs) != 1 || jobs[0].Options.ChannelID != channel.ID ||
+		len(jobs[0].Options.Fetch.CookieData) != 0 || jobs[0].Options.Fetch.Proxy != "" {
+		t.Fatal("job lost its scope or persisted channel credentials")
+	}
+}
+
+func TestObserverStopsChannelScanOnAccessError(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	if err := store.UpsertChannel(t.Context(), observerChannel(now)); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &accessObserverResolver{}
+	expected := errors.New("access store unavailable")
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+		FetchForChannel: func(context.Context, domain.Channel, domain.FetchOptions) (domain.FetchOptions, error) {
+			return domain.FetchOptions{}, expected
+		},
+	}
+	if _, err := observer.Scan(t.Context()); !errors.Is(err, expected) {
+		t.Fatalf("scan error = %v", err)
+	}
+	if len(resolver.fetches) != 0 || len(mustObserverJobs(t, store)) != 0 {
+		t.Fatal("channel scan continued without its configured access")
+	}
+}
+
 func (f *fakeChannelFeed) Fetch(
 	_ context.Context,
 	channel domain.Channel,
@@ -61,7 +138,7 @@ func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 		Now:     func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
-	requireObserverCounts(t, report, 1, 1, 0)
+	requireObserverCounts(t, report, 1)
 	jobs := mustObserverJobs(t, store)
 	requireObserverJob(t, jobs, channel.Collection, now)
 	storedChannel := mustObserverChannel(t, store, channel.ID)
@@ -89,6 +166,9 @@ func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 	jobs = mustObserverJobs(t, reopened)
 	if len(jobs) != 1 {
 		t.Fatalf("restart queued duplicate: %+v", jobs)
+	}
+	if jobs[0].Options.ChannelID != channel.ID {
+		t.Fatalf("persisted channel = %q, want %q", jobs[0].Options.ChannelID, channel.ID)
 	}
 }
 
@@ -273,7 +353,7 @@ func TestObserverBackfillsEverySelectedSection(t *testing.T) {
 		Now:     func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
-	requireObserverCounts(t, report, 1, 2, 0)
+	requireObserverCounts(t, report, 2)
 	if jobs := mustObserverJobs(t, store); len(jobs) != 2 {
 		t.Fatalf("backfill jobs = %+v", jobs)
 	}
@@ -304,7 +384,7 @@ func TestObserverQueuesLiveJobWithChatPolicy(t *testing.T) {
 		Now:     func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
-	requireObserverCounts(t, report, 1, 1, 0)
+	requireObserverCounts(t, report, 1)
 	jobs := mustObserverJobs(t, store)
 	if jobs[0].Kind != domain.JobLive || jobs[0].Options.Chat != domain.ChatMessagesAndAvatars {
 		t.Fatalf("live job = %+v", jobs[0])
@@ -489,11 +569,11 @@ func mustObserverJobs(t *testing.T, store ports.JobStore) []domain.Job {
 	return jobs
 }
 
-func requireObserverCounts(t *testing.T, report ObserverReport, checked, queued, skipped int) {
+func requireObserverCounts(t *testing.T, report ObserverReport, queued int) {
 	t.Helper()
-	if report.Checked != checked || report.Queued != queued || report.Skipped != skipped {
+	if report.Checked != 1 || report.Queued != queued || report.Skipped != 0 {
 		t.Fatalf("report = %+v, want checked %d queued %d skipped %d",
-			report, checked, queued, skipped)
+			report, 1, queued, 0)
 	}
 }
 

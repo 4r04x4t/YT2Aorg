@@ -61,7 +61,7 @@ func (r *Result) fail(err error) Result {
 	switch {
 	case errors.Is(err, domain.ErrBotCheck), errors.Is(err, domain.ErrAgeRestricted), errors.Is(err, domain.ErrDataCap):
 		r.Status = StatusBlocked
-	case errors.Is(err, domain.ErrMembersOnly), errors.Is(err, ErrLiveNotFinished):
+	case errors.Is(err, domain.ErrMembersOnly), errors.Is(err, domain.ErrNotPublic), errors.Is(err, ErrLiveNotFinished):
 		r.Status = StatusSkipped
 	default:
 		r.Status = StatusFailed

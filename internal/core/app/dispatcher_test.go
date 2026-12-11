@@ -23,6 +23,63 @@ func (f dispatchRunnerFunc) ArchiveMany(ctx context.Context, urls []string, opts
 	return f(ctx, urls, opts)
 }
 
+func TestDispatcherDoesNotPublishMembersWithoutChannelAuthorization(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	job := mustDispatchEnqueue(t, store, domain.Job{
+		URL: videoURL, Options: domain.JobOptions{IncludeMembersOnly: true},
+	})
+	e := newEnv()
+	info := e.resolver.infos[videoURL]
+	info.Availability = "subscriber_only"
+	e.resolver.infos[videoURL] = info
+	e.downloader.infos[videoURL] = info
+	archiver := e.archiver(t)
+	dispatcher := Dispatcher{
+		Store: store, Owner: "worker", RuntimeFetch: domain.FetchOptions{CookiesFile: "member-cookies"},
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return archiver, nil
+		},
+	}
+	if handled, err := dispatcher.DispatchNext(t.Context()); !handled || err != nil {
+		t.Fatalf("dispatch: handled=%v error=%v", handled, err)
+	}
+	finished, err := store.Get(t.Context(), job.ID)
+	if err != nil || finished.State != domain.JobSkipped || finished.ErrorKind != "members_only" {
+		t.Fatalf("member job state=%s kind=%s error=%v", finished.State, finished.ErrorKind, err)
+	}
+	if len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+		t.Fatal("members-only content was downloaded or published without recorded authorization")
+	}
+}
+
+func TestDispatcherDoesNotPublishNewlyRestrictedCapture(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	job := mustDispatchEnqueue(t, store, domain.Job{
+		URL: videoURL, Options: domain.JobOptions{IncludeMembersOnly: true},
+	})
+	e := newEnv()
+	info := e.downloader.infos[videoURL]
+	info.Availability = "subscriber_only"
+	e.downloader.infos[videoURL] = info
+	archiver := e.archiver(t)
+	dispatcher := Dispatcher{
+		Store: store, Owner: "worker", RuntimeFetch: domain.FetchOptions{CookiesFile: "member-cookies"},
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return archiver, nil
+		},
+	}
+	if handled, err := dispatcher.DispatchNext(t.Context()); !handled || err != nil {
+		t.Fatalf("dispatch: handled=%v error=%v", handled, err)
+	}
+	finished, err := store.Get(t.Context(), job.ID)
+	if err != nil || finished.State != domain.JobSkipped || finished.ErrorKind != "members_only" {
+		t.Fatalf("member job state=%s kind=%s error=%v", finished.State, finished.ErrorKind, err)
+	}
+	if len(e.downloader.downloaded) != 1 || len(e.archive.uploaded) != 0 {
+		t.Fatal("newly restricted content was not captured safely or was published")
+	}
+}
+
 type recordingJobStore struct {
 	ports.JobStore
 
@@ -345,12 +402,14 @@ func TestDispatcherMapsTerminalResultsAndRetriesFailures(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name       string
-		result     Result
-		runErr     error
-		wantState  domain.JobState
-		wantKind   string
-		maxAttempt int
+		name        string
+		result      Result
+		runErr      error
+		wantState   domain.JobState
+		wantKind    string
+		maxAttempt  int
+		wantProxy   string
+		wantSession string
 	}{
 		{
 			name:      "already archived",
@@ -361,8 +420,56 @@ func TestDispatcherMapsTerminalResultsAndRetriesFailures(t *testing.T) {
 		{
 			name:      "age restricted",
 			result:    Result{Status: StatusBlocked, Err: domain.ErrAgeRestricted},
-			wantState: domain.JobBlocked,
+			wantState: domain.JobState("needs_session"),
 			wantKind:  "age_restricted",
+		},
+		{
+			name:      "runner age restricted",
+			runErr:    domain.ErrAgeRestricted,
+			wantState: domain.JobNeedsSession,
+			wantKind:  "age_restricted",
+		},
+		{
+			name:       "runner bot check",
+			runErr:     domain.ErrBotCheck,
+			wantState:  domain.JobBlocked,
+			wantKind:   "bot_check",
+			maxAttempt: 1,
+		},
+		{
+			name: "bot check records failed access",
+			result: Result{Status: StatusBlocked, Err: &domain.AccessFailure{
+				Cause: domain.ErrBotCheck, ProxyID: "proxy", SessionID: "session",
+			}},
+			wantState: domain.JobQueued, wantKind: "bot_check", wantProxy: "proxy", wantSession: "session",
+		},
+		{
+			name: "terminal bot check records failed access",
+			runErr: &domain.AccessFailure{
+				Cause: domain.ErrBotCheck, ProxyID: "proxy", SessionID: "session",
+			},
+			wantState: domain.JobBlocked, wantKind: "bot_check", maxAttempt: 1,
+			wantProxy: "proxy", wantSession: "session",
+		},
+		{
+			name: "network timeout records failed proxy",
+			result: Result{Status: StatusFailed, Err: &domain.AccessFailure{
+				Cause: domain.ErrAccessTimeout, ProxyID: "proxy",
+			}},
+			wantState: domain.JobQueued, wantKind: "access_timeout", wantProxy: "proxy",
+		},
+		{
+			name: "terminal network timeout records failed proxy",
+			runErr: &domain.AccessFailure{
+				Cause: domain.ErrAccessTimeout, ProxyID: "proxy",
+			},
+			wantState: domain.JobFailed, wantKind: "access_timeout", maxAttempt: 1, wantProxy: "proxy",
+		},
+		{
+			name:      "runner data cap",
+			runErr:    domain.ErrDataCap,
+			wantState: domain.JobBlocked,
+			wantKind:  "data_cap",
 		},
 		{
 			name:      "data cap",
@@ -430,6 +537,9 @@ func TestDispatcherMapsTerminalResultsAndRetriesFailures(t *testing.T) {
 			if stored.State != tt.wantState || stored.ErrorKind != tt.wantKind {
 				t.Fatalf("stored = state %q kind %q, want %q %q",
 					stored.State, stored.ErrorKind, tt.wantState, tt.wantKind)
+			}
+			if stored.Options.LastFailedProxy != tt.wantProxy || stored.Options.LastFailedSession != tt.wantSession {
+				t.Fatal("failed access IDs were not persisted")
 			}
 		})
 	}
@@ -1053,6 +1163,7 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 		{domain.ErrBotCheck, "bot_check"},
 		{domain.ErrAgeRestricted, "age_restricted"},
 		{domain.ErrMembersOnly, "members_only"},
+		{domain.ErrNotPublic, "not_public"},
 		{domain.ErrUnavailable, "unavailable"},
 		{domain.ErrNeedsSpace, "needs_space"},
 		{domain.ErrDataCap, "data_cap"},

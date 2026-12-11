@@ -101,6 +101,14 @@ func TestChannelsAdd(t *testing.T) {
 		len(added.Options.Sections) != 2 {
 		t.Fatalf("added = %+v", added)
 	}
+	assertLocalChannelOwner(t, added)
+}
+
+func assertLocalChannelOwner(t *testing.T, added app.ChannelAdd) {
+	t.Helper()
+	if added.UserID != domain.LocalAccessOwner {
+		t.Fatalf("channel owner = %d, want local owner", added.UserID)
+	}
 }
 
 func TestChannelsList(t *testing.T) {

@@ -28,7 +28,6 @@ type LiveArchiver struct {
 	Segments        ports.LiveSegmentStore
 	Items           ItemFactory
 	WorkDir         string
-	Fetch           domain.FetchOptions
 	Chat            domain.ChatMode
 	ChatProcessor   *livechat.Processor
 	OnWarning       func(error)
@@ -54,8 +53,14 @@ func (a *LiveArchiver) ArchiveMany(
 func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Report, error) {
 	result := Result{URL: url}
 	a.emit(EventChecking, result)
-	info, err := a.Resolver.Probe(ctx, url, a.Fetch)
+	info, err := a.Resolver.Probe(ctx, url, options.Fetch)
 	if err != nil {
+		return Report{Results: []Result{result.fail(err)}}, nil
+	}
+	// Live recording has no per-channel publication authorization yet.
+	policyOptions := options
+	policyOptions.IncludeMembersOnly = false
+	if err := checkAccessPolicy(info, policyOptions); err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	result.Identifier = a.Items.Identifier(info)
@@ -84,7 +89,7 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	a.emit(EventDownloading, result)
 	recorded, err := a.Recorder.Record(ctx, ports.LiveRecordRequest{
 		JobID: a.Job.ID, ID: info.ID, URL: url, Info: info, Dir: dir,
-		Fetch: a.Fetch, SegmentDuration: a.segmentDuration(),
+		Fetch: options.Fetch, SegmentDuration: a.segmentDuration(),
 		ResumeSequence: resume, Chat: a.Chat,
 	}, func(callbackCtx context.Context, segment domain.LiveSegment) error {
 		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found)

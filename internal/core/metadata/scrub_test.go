@@ -97,8 +97,8 @@ func TestScrubDocument(t *testing.T) {
 		"view_count": 12345678901234567890,
 		"ratio": 1.50,
 		"title": "a <b> & c",
-		"http_headers": {"User-Agent": "UA", "Cookie": "SID=secret", "cookie": "x"},
-		"formats": [{"url": "https://h/v?ip=192.0.2.7", "http_headers": {"Cookie": "SID=secret", "Accept": "*/*"}, "cookies": "SID=secret"}],
+		"http_headers": {"User-Agent": "UA", "Cookie": "SID=secret", "cookie": "x", "Authorization": "Bearer secret", "Referer": "https://example.test/?token=secret"},
+		"formats": [{"url": "https://h/v?ip=192.0.2.7", "http_headers": {"Cookie": "SID=secret", "Accept": "*/*", "Proxy-Authorization": "secret", "X-Api-Key": "secret"}, "cookies": "SID=secret"}],
 		"cookies": "SID=secret",
 		"filename": "/home/alice/Videos/x.webm",
 		"_filename": "C:\\Users\\alice\\x.webm",
@@ -314,9 +314,20 @@ func TestScrubUnusualShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"__files_to_move":true,"http_headers":"Cookie: x 0.0.0.0","n":-0}`
+	want := `{"__files_to_move":true,"n":-0}`
 	if string(out) != want {
 		t.Errorf("out = %s, want %s", out, want)
+	}
+}
+
+func TestScrubRequestHeadersRejectsUnknownNamesAndShapes(t *testing.T) {
+	in := `{"HTTP_Headers":{"USER-AGENT":"safe","ACCEPT":{"token":"secret"},"X-Session":"secret","Set-Cookie":"secret"},"formats":[{"http_headers":["secret"]}]}`
+	out, err := Scrub([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), `{"HTTP_Headers":{"USER-AGENT":"safe"},"formats":[{}]}`; got != want {
+		t.Fatalf("out = %s, want %s", got, want)
 	}
 }
 

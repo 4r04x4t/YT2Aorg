@@ -90,6 +90,8 @@ type Options struct {
 	Collection string
 	// Fetch holds cookies, proxy and stream mode for yt-dlp.
 	Fetch domain.FetchOptions
+	// FetchForURL selects runtime-only access separately for each source and video.
+	FetchForURL func(context.Context, string, domain.FetchOptions) (domain.FetchOptions, error)
 	// DryRun resolves and plans items without downloading or uploading.
 	DryRun bool
 	// Meta holds custom metadata that overrides the generated values.
@@ -116,7 +118,11 @@ func (a *Archiver) Archive(ctx context.Context, url string, opts Options) (Repor
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	entries, err := a.Resolver.Entries(ctx, url, opts.Fetch)
+	resolvedOpts, err := optionsForURL(ctx, url, opts)
+	if err != nil {
+		return Report{}, fmt.Errorf("select access for %s: %w", url, err)
+	}
+	entries, err := a.Resolver.Entries(ctx, url, resolvedOpts.Fetch)
 	if err != nil {
 		return Report{}, fmt.Errorf("resolve %s: %w", url, err)
 	}
@@ -160,7 +166,11 @@ func (a *Archiver) resolveAll(ctx context.Context, urls []string, opts Options) 
 			jobs = append(jobs, job{done: notAttempted(url)})
 			continue
 		}
-		entries, err := a.Resolver.Entries(ctx, url, opts.Fetch)
+		resolvedOpts, err := optionsForURL(ctx, url, opts)
+		var entries []ports.Entry
+		if err == nil {
+			entries, err = a.Resolver.Entries(ctx, url, resolvedOpts.Fetch)
+		}
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, 0, ctxErr
@@ -179,6 +189,18 @@ func (a *Archiver) resolveAll(ctx context.Context, urls []string, opts Options) 
 		}
 	}
 	return jobs, videos, nil
+}
+
+func optionsForURL(ctx context.Context, url string, opts Options) (Options, error) {
+	if opts.FetchForURL == nil {
+		return opts, nil
+	}
+	fetch, err := opts.FetchForURL(ctx, url, opts.Fetch)
+	if err != nil {
+		return opts, err
+	}
+	opts.Fetch = fetch
+	return opts, nil
 }
 
 // entryKey identifies a video across links.
@@ -206,6 +228,10 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 		existingFiles = files
 	}
 
+	opts, err := optionsForURL(ctx, entry.URL, opts)
+	if err != nil {
+		return res.fail(fmt.Errorf("select access: %w", err))
+	}
 	info, err := a.Resolver.Probe(ctx, entry.URL, opts.Fetch)
 	if err != nil {
 		return res.fail(fmt.Errorf("read metadata: %w", err))
@@ -255,13 +281,23 @@ func checkPolicy(info domain.Info, opts Options) error {
 	case "is_live", "is_upcoming", "post_live":
 		return fmt.Errorf("%w (%s)", ErrLiveNotFinished, info.LiveStatus)
 	}
+	return checkAccessPolicy(info, opts)
+}
+
+func checkAccessPolicy(info domain.Info, opts Options) error {
 	switch info.Availability {
-	case "subscriber_only", "premium_only":
+	case "private", "unavailable":
+		return fmt.Errorf("%w (%s)", domain.ErrNotPublic, info.Availability)
+	case "subscriber_only", "premium_only", "needs_auth":
 		if !opts.IncludeMembersOnly {
 			return fmt.Errorf("%w (%s)", domain.ErrMembersOnly, info.Availability)
 		}
+		if !opts.Fetch.Member && (len(opts.Fetch.CookieData) > 0 || opts.Fetch.CookiesFile == "") {
+			return fmt.Errorf("%w (%s)", domain.ErrMembersOnly, info.Availability)
+		}
 	}
-	if info.AgeLimit >= 18 && opts.Fetch.CookiesFile == "" {
+	if info.AgeLimit >= 18 && !opts.Fetch.AgeVerified &&
+		(len(opts.Fetch.CookieData) > 0 || opts.Fetch.CookiesFile == "") {
 		return domain.ErrAgeRestricted
 	}
 	return nil
@@ -287,6 +323,9 @@ func (a *Archiver) transfer(
 	a.charge(ctx, dirSize(dir))
 	if err != nil {
 		return res.fail(fmt.Errorf("download: %w", err))
+	}
+	if err := checkAccessPolicy(dl.Info, opts); err != nil {
+		return res.fail(fmt.Errorf("captured content policy: %w", err))
 	}
 	if err := a.scrubInfoFiles(dir, dl.Files); err != nil {
 		return res.fail(err)

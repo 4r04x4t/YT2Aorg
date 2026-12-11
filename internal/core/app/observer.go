@@ -29,6 +29,8 @@ type Observer struct {
 	Resolver ports.Resolver
 	Archive  ports.Archive
 	Fetch    domain.FetchOptions
+	// FetchForChannel selects ephemeral credentials for one channel scan.
+	FetchForChannel func(context.Context, domain.Channel, domain.FetchOptions) (domain.FetchOptions, error)
 
 	Now   func() time.Time
 	Wait  func(context.Context, time.Duration) error
@@ -111,7 +113,15 @@ func (o *Observer) scanChannel(
 	now time.Time,
 ) (ObserverReport, error) {
 	resetDaily(&channel, now)
-	items, feedETag, feedModified, err := o.channelItems(ctx, channel)
+	fetch := o.Fetch
+	if o.FetchForChannel != nil {
+		var err error
+		fetch, err = o.FetchForChannel(ctx, channel, fetch)
+		if err != nil {
+			return ObserverReport{}, fmt.Errorf("select channel access: %w", err)
+		}
+	}
+	items, feedETag, feedModified, err := o.channelItems(ctx, channel, fetch)
 	if err == nil {
 		channel.FeedETag = feedETag
 		channel.FeedLastModified = feedModified
@@ -136,7 +146,7 @@ func (o *Observer) scanChannel(
 			continue
 		}
 		seen[key] = true
-		result, processErr := o.processItem(ctx, &channel, item)
+		result, processErr := o.processItem(ctx, &channel, item, fetch)
 		if processErr != nil {
 			err = errors.Join(err, fmt.Errorf("observe %s: %w", key, processErr))
 			continue
@@ -151,6 +161,7 @@ func (o *Observer) scanChannel(
 func (o *Observer) channelItems(
 	ctx context.Context,
 	channel domain.Channel,
+	fetch domain.FetchOptions,
 ) ([]ports.ChannelFeedItem, string, string, error) {
 	items := []ports.ChannelFeedItem{}
 	etag, modified := channel.FeedETag, channel.FeedLastModified
@@ -166,7 +177,7 @@ func (o *Observer) channelItems(
 		}
 	}
 	if channel.Options.Backfill || o.Feed == nil || !channelIDURL(channel.ID) {
-		entries, err := o.backfillEntries(ctx, channel)
+		entries, err := o.backfillEntries(ctx, channel, fetch)
 		if err != nil {
 			return nil, etag, modified, err
 		}
@@ -182,6 +193,7 @@ func (o *Observer) channelItems(
 func (o *Observer) backfillEntries(
 	ctx context.Context,
 	channel domain.Channel,
+	fetch domain.FetchOptions,
 ) ([]ports.Entry, error) {
 	target, err := links.Parse(channel.URL)
 	if err != nil {
@@ -201,7 +213,7 @@ func (o *Observer) backfillEntries(
 	var entries []ports.Entry
 	seen := make(map[string]bool)
 	for _, url := range urls {
-		found, err := o.Resolver.Entries(ctx, url, o.Fetch)
+		found, err := o.Resolver.Entries(ctx, url, fetch)
 		if err != nil {
 			return nil, err
 		}
@@ -226,8 +238,9 @@ func (o *Observer) processItem(
 	ctx context.Context,
 	channel *domain.Channel,
 	item ports.ChannelFeedItem,
+	fetch domain.FetchOptions,
 ) (observerItemResult, error) {
-	info, err := o.Resolver.Probe(ctx, item.URL, o.Fetch)
+	info, err := o.Resolver.Probe(ctx, item.URL, fetch)
 	if err != nil {
 		return observerItemResult{}, err
 	}
@@ -281,6 +294,7 @@ func (o *Observer) processChangedItem(
 		URL: info.WebpageURL,
 		Options: domain.JobOptions{
 			Collection: channel.Collection,
+			ChannelID:  channel.ID,
 			Fetch:      o.Fetch,
 			Chat:       channel.Options.Chat,
 		},

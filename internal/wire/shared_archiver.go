@@ -8,6 +8,7 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/avatar"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
@@ -15,12 +16,15 @@ import (
 )
 
 type sharedArchiver struct {
-	w        *wiring
-	cfg      config.Config
-	paths    config.Paths
-	segments ports.LiveSegmentStore
-	chatOnce sync.Once
-	chat     *livechat.Processor
+	w           *wiring
+	cfg         config.Config
+	paths       config.Paths
+	segments    ports.LiveSegmentStore
+	accessStore runtimeAccessStore
+	sessions    *access.SessionPool
+	proxies     *access.ProxyPool
+	chatOnce    sync.Once
+	chat        *livechat.Processor
 
 	mu   sync.Mutex
 	real *app.Archiver
@@ -57,23 +61,30 @@ func (s *sharedArchiver) runner(
 	if err != nil {
 		return nil, err
 	}
-	if job.Kind != domain.JobLive {
-		return archiver, nil
+	var runner app.ArchiveJobRunner = archiver
+	if job.Kind == domain.JobLive {
+		recorder, ok := archiver.Resolver.(ports.LiveRecorder)
+		if !ok {
+			return nil, fmt.Errorf("live recorder is unavailable for %T", archiver.Resolver)
+		}
+		runner = &app.LiveArchiver{
+			Job: job, Recorder: recorder, Resolver: archiver.Resolver,
+			Archive: archiver.Store, Segments: s.segments, Items: archiver.Items,
+			WorkDir: archiver.WorkDir, Chat: job.Options.Chat,
+			OnEvent:       onEvent,
+			ChatProcessor: s.chatProcessor(),
+			OnWarning: func(err error) {
+				_, _ = fmt.Fprintln(os.Stderr, "yt2aorg live chat:", err)
+			},
+		}
 	}
-	recorder, ok := archiver.Resolver.(ports.LiveRecorder)
-	if !ok {
-		return nil, fmt.Errorf("live recorder is unavailable for %T", archiver.Resolver)
+	if domain.ValidAccessOwner(job.UserID) && s.accessStore != nil {
+		return &accessArchiveRunner{
+			inner: runner, store: s.accessStore, sessions: s.sessions,
+			proxies: s.proxies, job: job,
+		}, nil
 	}
-	return &app.LiveArchiver{
-		Job: job, Recorder: recorder, Resolver: archiver.Resolver,
-		Archive: archiver.Store, Segments: s.segments, Items: archiver.Items,
-		WorkDir: archiver.WorkDir, Fetch: job.Options.Fetch, Chat: job.Options.Chat,
-		OnEvent:       onEvent,
-		ChatProcessor: s.chatProcessor(),
-		OnWarning: func(err error) {
-			_, _ = fmt.Fprintln(os.Stderr, "yt2aorg live chat:", err)
-		},
-	}, nil
+	return runner, nil
 }
 
 func (s *sharedArchiver) chatProcessor() *livechat.Processor {

@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // Sentinel errors that classify why a video could not be archived. Adapters
 // wrap them with %w so callers can test with errors.Is and decide what to do
@@ -10,10 +13,14 @@ var (
 	ErrAlreadyArchived = errors.New("already archived")
 	// ErrBotCheck reports a "confirm you're not a bot" block or a rate limit.
 	ErrBotCheck = errors.New("blocked by bot check")
+	// ErrAccessTimeout reports a network timeout while fetching source content.
+	ErrAccessTimeout = errors.New("source network timeout")
 	// ErrAgeRestricted reports a video that needs an age-verified session.
 	ErrAgeRestricted = errors.New("age-restricted content needs an age-verified session")
 	// ErrMembersOnly reports content that needs a membership or subscription.
 	ErrMembersOnly = errors.New("members-only content")
+	// ErrNotPublic reports content marked private or unavailable at capture.
+	ErrNotPublic = errors.New("content is not publicly available")
 	// ErrUnavailable reports a removed, private or geo-blocked video.
 	ErrUnavailable = errors.New("video unavailable")
 	// ErrNeedsSpace reports that the video does not fit the free disk space.
@@ -47,4 +54,30 @@ var (
 	ErrObservationNotFound = errors.New("channel observation not found")
 	// ErrLiveSegmentNotFound reports an unknown live fragment sequence.
 	ErrLiveSegmentNotFound = errors.New("live segment not found")
+	// ErrAccessNotFound hides whether a proxy or session belongs to another user.
+	ErrAccessNotFound = errors.New("access record not found")
+	// ErrPinnedProxyUnavailable prevents a cookie session from changing IPs implicitly.
+	ErrPinnedProxyUnavailable = errors.New("the session's pinned proxy is unavailable")
 )
+
+// AccessFailure records which non-secret access record IDs were involved in a
+// failed attempt, allowing a retried job to prefer alternatives after restart.
+type AccessFailure struct {
+	Cause     error
+	SessionID string
+	ProxyID   string
+}
+
+func (e *AccessFailure) Error() string { return e.Cause.Error() }
+
+func (e *AccessFailure) Unwrap() error { return e.Cause }
+
+// AccessCooldown identifies when an otherwise eligible access record can be retried.
+type AccessCooldown struct {
+	Cause error
+	Until time.Time
+}
+
+func (e *AccessCooldown) Error() string { return e.Cause.Error() }
+
+func (e *AccessCooldown) Unwrap() error { return e.Cause }

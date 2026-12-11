@@ -64,7 +64,7 @@ func newChannelsAddCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
 					return err
 				}
 				channel, err := service.Add(cmd.Context(), app.ChannelAdd{
-					URL: args[0], Collection: flags.collection, Options: options, Auto: flags.auto,
+					URL: args[0], Collection: flags.collection, Options: options, Auto: flags.auto, UserID: domain.LocalAccessOwner,
 				})
 				if err != nil {
 					return err

@@ -9,6 +9,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An AES-256-GCM `SecretBox` adapter with authenticated, versioned envelopes and exclusive
+  owner-only master-key file creation/loading for access credentials.
+- Queued jobs select the user's eligible cookie session and site-scoped proxy at runtime. Bot-check
+  failures cool down the selected session and proxy so a retry can fail over; age-restricted items
+  require an age-verified session, and opting into members-only items requires member credentials.
+- Age-restricted queued jobs without a suitable session park in `needs_session`, retain their place
+  in the queue, and can be retried after credentials are configured.
+- Telegram users can import, list and remove their own encrypted cookie sessions in private chats;
+  waiting jobs can then be retried.
+- Telegram link previews use the sender's eligible stored session and proxy without persisting
+  their credentials. Empty access pools continue to work when no encryption key is configured.
+- Observed jobs retain their channel ID and select only access records scoped to that channel
+  or available to all channels; Telegram session imports accept an optional channel ID.
+- Channel backfill and metadata probes use owner- and channel-scoped access. Pool selection also
+  rejects missing owners and ignores records returned for another user.
+- Bot-check retries prefer different eligible sessions and proxies, including after restarts;
+  only access record IDs are persisted, never their credentials.
+- Failed cookie sessions retain their cooldown across service restarts and become eligible again
+  when it expires. Live recording materializes stored cookies privately and excludes application
+  secrets from downloader and recorder subprocess environments.
+- Jobs wait for an eligible cooling proxy to recover instead of exhausting retries during cooldown;
+  age-restricted jobs also wait for a cooling age-verified session.
+- Cookie sessions pinned to a proxy never silently switch to another proxy when their pin is
+  unavailable; an explicitly supplied proxy remains an override.
+- Downloader and live-recording errors redact configured proxy addresses and cookie-file paths.
+- When a pinned proxy is unavailable, access selection tries other eligible sessions with their own
+  proxy pins before deferring the job to the earliest recovery time.
+- Proxy selection honors successful cooldown updates even when a concurrent store read is stale.
+- Session cooldown recovery checks also honor concurrent successful health updates.
+- Jobs do not wait for credential cooldowns that end after the session expires.
+- Retried jobs wait for eligible cooling sessions instead of consuming retries anonymously after a
+  session bot-check; new requests and explicitly supplied cookies keep their normal behavior.
+- Downloaded metadata is checked again before upload, so a change to restricted availability
+  between the initial probe and capture cannot bypass the access policy.
+- Videos and streams marked private or unavailable are skipped rather than published; Telegram
+  reports restricted-content skips distinctly from already-archived items.
+- Live recording supplies the required yt-dlp wait interval instead of an invalid argument sequence.
+- Document that live access is checked before recording, not when a waiting stream starts or during capture.
+- Document that resumed live recordings can duplicate footage.
+- The Telegram session list shows expiry and active cooldown times without exposing cookies.
+- Uploaded metadata retains only common non-authentication HTTP headers, dropping credentials,
+  signed referrers and malformed header structures.
+- Session and proxy site scopes now use the same hostname normalization at import and runtime;
+  existing access records are migrated without changing their owners or encrypted credentials.
+- Source-network timeouts cool down the selected proxy and retry with another when available,
+  without cooling down the cookie session. Failed proxy IDs survive worker restarts.
+- CLI-managed credentials and new CLI jobs/channels use a local owner distinct from all Telegram
+  users. Ambiguous pre-upgrade owner-1 credentials are quarantined and can be explicitly recovered
+  for their confirmed original owner; local job and channel resolution use eligible credentials.
+- Standalone archives select local credentials per source and video without sharing them across
+  sites. Explicit `--cookies` and `--proxy` options retain precedence over stored access.
+- Live jobs check age restrictions before recording and refuse streams already marked members-only
+  or authentication-required until per-channel publication authorization is implemented.
+- Queued jobs also refuse to publish members-only content until per-channel authorization exists,
+  even if the global members-only option was enabled.
+- Top-level archive failures now use the same restricted-content and bot-check classification as
+  per-video failures, so they follow the corresponding queue recovery behavior.
+- `yt2aorg setup` creates or validates the private encryption key used for proxy and cookie-session
+  storage. `yt2aorg proxies add|list|remove|test` and `yt2aorg sessions add|list|remove` manage
+  owner-scoped records; proxy authentication is prompted without putting passwords in process
+  arguments, and imported Netscape cookies are validated and encrypted at rest.
+- Administrators can inspect the configured proxy pool from Telegram with `/proxies`; proxy
+  credentials are masked in the listing.
 - `yt2aorg archive <url>...` archives videos, playlists and channels from any site yt-dlp supports
   to the Internet Archive in tubeup's item format. Each video is downloaded at the best quality
   without transcoding, uploaded right away, verified and deleted before the next one starts.
@@ -81,6 +144,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restricted-content checks use the selected session's flags even when a separate machine cookie
+  file is configured, preventing the file from implicitly authorizing a different stored session.
+- Live jobs now pass their per-run cookie, proxy and fetch settings to both metadata probing and
+  recording instead of ignoring runtime access selection.
+- `serve` now creates exactly one dispatcher per configured download worker instead of starting
+  duplicate dispatch loops.
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
   outcome is already known; notification failures are best-effort and logged with the job ID.
 - One invalid Telegram update no longer stops polling or webhook dispatch; handler failures are

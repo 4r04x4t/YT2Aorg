@@ -20,6 +20,7 @@ func (f fakeChecker) Check(context.Context, config.Paths) ([]CheckItem, error) {
 type fakeSetup struct {
 	installed  bool
 	installErr error
+	keyErr     error
 	savedKeys  [2]string
 	saveErr    error
 	hasKeys    bool
@@ -32,6 +33,8 @@ func (f *fakeSetup) InstallTools(_ context.Context, _ config.Paths, progress fun
 }
 
 func (f *fakeSetup) HasCredentials() bool { return f.hasKeys }
+
+func (f *fakeSetup) EnsureSecretKey(context.Context, config.Paths) error { return f.keyErr }
 
 func (f *fakeSetup) SaveCredentials(_ context.Context, access, secret string) (string, error) {
 	f.savedKeys = [2]string{access, secret}

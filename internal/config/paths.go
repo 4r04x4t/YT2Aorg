@@ -21,6 +21,11 @@ func (p Paths) ConfigFile() string {
 	return filepath.Join(p.Config, "config.yaml")
 }
 
+// SecretKeyFile returns the owner-only key file used to encrypt access data.
+func (p Paths) SecretKeyFile() string {
+	return filepath.Join(p.Config, "secret.key")
+}
+
 // DefaultPaths returns the platform's conventional directories for goos.
 // YT2AORG_HOME, when set, puts everything under one directory.
 func DefaultPaths(goos string, env func(string) string, home string) Paths {

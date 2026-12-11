@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sessionfile"
+	"github.com/4r04x4t/YT2Aorg/internal/childenv"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -29,6 +31,24 @@ func (r *Runner) Record(
 	if err := validateLiveRequest(request); err != nil {
 		return ports.LiveRecordResult{}, err
 	}
+	if len(request.Fetch.CookieData) > 0 {
+		var result ports.LiveRecordResult
+		err := sessionfile.WithCookieFile(request.Dir, request.Fetch.CookieData, func(path string) error {
+			request.Fetch.CookiesFile = path
+			var err error
+			result, err = r.record(ctx, request, onSegment)
+			return err
+		})
+		return result, err
+	}
+	return r.record(ctx, request, onSegment)
+}
+
+func (r *Runner) record(
+	ctx context.Context,
+	request ports.LiveRecordRequest,
+	onSegment func(context.Context, domain.LiveSegment) error,
+) (_ ports.LiveRecordResult, err error) {
 	if err := os.MkdirAll(request.Dir, 0o700); err != nil {
 		return ports.LiveRecordResult{}, fmt.Errorf("create live work directory: %w", err)
 	}
@@ -40,7 +60,7 @@ func (r *Runner) Record(
 	if err != nil {
 		return ports.LiveRecordResult{}, err
 	}
-	defer cleanup()
+	defer func() { err = errors.Join(err, cleanup()) }()
 
 	processes, err := r.startLiveProcesses(ctx, ytArgs, request)
 	if err != nil {
@@ -86,8 +106,8 @@ func (r *Runner) startLiveProcesses(
 	ytStderr := &tailBuffer{limit: stderrLimit}
 	ffStderr := &tailBuffer{limit: stderrLimit}
 	yt.Stderr, ff.Stderr = ytStderr, ffStderr
-	yt.Env = append(os.Environ(), r.opts.Env...)
-	ff.Env = append(append(os.Environ(), r.opts.Env...), r.opts.FFmpegEnv...)
+	yt.Env = childenv.Environment(r.opts.Env)
+	ff.Env = childenv.Environment(append(append([]string{}, r.opts.Env...), r.opts.FFmpegEnv...))
 	yt.WaitDelay, ff.WaitDelay = waitDelay, waitDelay
 	if err := yt.Start(); err != nil {
 		cancel()
@@ -224,7 +244,7 @@ func validateLiveRequest(request ports.LiveRecordRequest) error {
 
 func liveYtDlpArgs(request ports.LiveRecordRequest) []string {
 	args := append(commonArgs(),
-		"--wait-for-video", "--live-from-start",
+		"--wait-for-video", "60", "--live-from-start",
 		"--no-playlist", "--no-overwrites",
 		"-f", "bv*+ba/b", "--merge-output-format", "mkv",
 		"-o", "-",

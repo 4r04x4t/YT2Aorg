@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sessionfile"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
@@ -16,11 +17,25 @@ import (
 // opts, the configured extra arguments, "--" and url to c.args, and removes
 // any temporary config file once yt-dlp has exited.
 func (r *Runner) runSession(ctx context.Context, c runCall, url string, opts domain.FetchOptions) ([]byte, error) {
+	if len(opts.CookieData) > 0 {
+		var output []byte
+		err := sessionfile.WithCookieFile(r.opts.TempDir, opts.CookieData, func(path string) error {
+			opts.CookiesFile = path
+			var err error
+			output, err = r.runSessionCall(ctx, c, url, opts)
+			return err
+		})
+		return output, err
+	}
+	return r.runSessionCall(ctx, c, url, opts)
+}
+
+func (r *Runner) runSessionCall(ctx context.Context, c runCall, url string, opts domain.FetchOptions) (_ []byte, err error) {
 	args, cleanup, err := r.finishArgs(c.args, url, opts)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer func() { err = errors.Join(err, cleanup()) }()
 	c.args = args
 	c.redactor = newRedactor(opts)
 	return r.run(ctx, c)
@@ -32,8 +47,8 @@ func (r *Runner) runSession(ctx context.Context, c runCall, url string, opts dom
 // proxy goes into a private yt-dlp config file named by --config-locations;
 // yt-dlp loads such files even with --ignore-config. The caller must call
 // cleanup once yt-dlp has exited.
-func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions) (_ []string, cleanup func(), _ error) {
-	cleanup = func() {}
+func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions) (_ []string, cleanup func() error, _ error) {
+	cleanup = func() error { return nil }
 	if opts.CookiesFile != "" {
 		args = append(args, "--cookies", opts.CookiesFile)
 	}
@@ -55,22 +70,29 @@ func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions)
 // writeConfig writes content to a new yt-dlp config file that only the
 // current user can read (os.CreateTemp creates it with mode 0600) and returns
 // its absolute path and a function that deletes it.
-func (r *Runner) writeConfig(content string) (string, func(), error) {
+func (r *Runner) writeConfig(content string) (string, func() error, error) {
 	f, err := os.CreateTemp(r.opts.TempDir, "yt2aorg-ytdlp-*.conf")
 	if err != nil {
 		return "", nil, fmt.Errorf("create yt-dlp config file: %w", err)
 	}
-	remove := func() { _ = os.Remove(f.Name()) }
+	remove := func() error {
+		if err := os.Remove(f.Name()); err != nil {
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			return fmt.Errorf("remove private yt-dlp config: %w", err)
+		}
+		return nil
+	}
 	_, werr := f.WriteString(content)
 	if err := errors.Join(werr, f.Close()); err != nil {
-		remove()
-		return "", nil, fmt.Errorf("write yt-dlp config file: %w", err)
+		return "", nil, errors.Join(fmt.Errorf("write yt-dlp config file: %w", err), remove())
 	}
 	// yt-dlp may run in another working directory (Download sets cmd.Dir).
 	path, err := filepath.Abs(f.Name())
 	if err != nil {
-		remove()
-		return "", nil, fmt.Errorf("resolve yt-dlp config file: %w", err)
+		return "", nil, errors.Join(fmt.Errorf("resolve yt-dlp config file: %w", err), remove())
 	}
 	return path, remove, nil
 }

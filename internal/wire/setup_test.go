@@ -6,12 +6,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/secretbox"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
+	"github.com/4r04x4t/YT2Aorg/internal/config"
 )
 
 // fakeReleases serves a yt-dlp asset with SHA2-256SUMS and, when withDeno is
@@ -56,6 +62,47 @@ func fakeReleases(t *testing.T, goos, goarch string, withDeno bool) *httptest.Se
 func sum(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+func TestEnsureSecretKeyCreatesPrivateStableKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	w := &wiring{}
+	paths := config.Paths{Config: path}
+	if err := w.EnsureSecretKey(context.Background(), paths); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := paths.SecretKeyFile()
+	first, err := secretbox.LoadKey(nil, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(keyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("key file mode = %o, want 600", info.Mode().Perm())
+		}
+	}
+	if err := w.EnsureSecretKey(context.Background(), paths); err != nil {
+		t.Fatal(err)
+	}
+	second, err := secretbox.LoadKey(nil, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("ensuring the key replaced existing key material")
+	}
+}
+
+func TestEnsureSecretKeyRejectsInvalidEnvironmentKey(t *testing.T) {
+	w := &wiring{sys: System{Getenv: func(string) string { return "invalid" }}}
+	err := w.EnsureSecretKey(context.Background(), config.Paths{Config: t.TempDir()})
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("EnsureSecretKey error = %v, want invalid key error", err)
+	}
 }
 
 func TestInstallTools(t *testing.T) {

@@ -25,6 +25,59 @@ This installs yt-dlp and Deno (checksum-verified) into YT2Aorg's own `bin` direc
 your Internet Archive S3 keys from <https://archive.org/account/s3.php> (the secret is not shown
 while you type) and stores them in `~/.config/internetarchive/ia.ini`, readable only by you.
 ffmpeg comes from your system's package manager; `setup` tells you the command.
+Setup also creates a private encryption key for proxy credentials and imported cookie sessions.
+
+Manage proxies without exposing authentication in shell history or the process list:
+
+```bash
+yt2aorg proxies add socks5h://proxy.example:1080 --label home --site youtube.com --auth
+yt2aorg proxies list
+yt2aorg proxies test <proxy-id>
+```
+
+With `--auth`, YT2Aorg prompts for the username and password; it stores the credentials encrypted.
+Import your own Netscape-format cookie file into the same encrypted store:
+
+```bash
+yt2aorg sessions add cookies.txt --name personal --site youtube.com --age-verified
+yt2aorg sessions list
+```
+
+Site scopes are hostnames, not URLs. Common YouTube aliases such as `youtu.be`,
+`www.youtube.com` and `music.youtube.com` are normalized to `youtube.com`.
+
+The cookie file is validated, encrypted at rest and only materialized as a private temporary file
+for an individual yt-dlp call. Standalone archives, new CLI-queued jobs and watched channels use
+the local owner's eligible sessions and site-scoped proxies; Telegram jobs use their submitting
+user's records. For standalone archives, explicit `--cookies` or `--proxy` flags override the
+corresponding stored access. For `jobs add`, those flags apply during link resolution only;
+queued work uses the server's runtime configuration and stored access.
+Queued jobs skip members-only or authentication-required content, even when
+`include_members_only` is enabled, until per-channel publication authorization is implemented.
+Live jobs check access before recording, but do not recheck when a waiting stream starts or while
+recording. If a stream's access changes after that check, restricted segments could be published.
+Do not enable live recording when that risk is unacceptable.
+After a recording restart, the downloader starts from the beginning again while segment numbering
+continues, so the resulting archive can contain duplicate footage.
+Content marked private or unavailable at the applicable checks is skipped rather than published.
+Age-restricted jobs require age-verified access.
+Bot-check failures cool credentials down so the next retry can fail over; session and proxy
+cooldowns survive a service restart. Recognized source-network timeouts cool down the selected
+proxy without penalizing the cookie session. If all eligible proxies are cooling down, queued
+jobs wait for the first to recover without spending another retry. Existing ownerless CLI jobs and
+watched channels are not automatically reassigned. Age-restricted jobs also wait for a cooling
+age-verified session rather than requesting new cookies prematurely. After a session bot check,
+queued retries wait for a cooling eligible session rather than attempting anonymously.
+Sessions pinned to a proxy never switch proxies automatically. If a pin is unavailable, another
+eligible session can be selected with its own proxy; otherwise the job waits for recovery or reports
+an unavailable pin. An explicitly supplied proxy still overrides the stored pin.
+
+An earlier development version used the same owner ID for local credentials and Telegram user 1.
+On upgrade, those ambiguous records are quarantined, not deleted or used. Inspect them with
+`yt2aorg proxies list --legacy` or `yt2aorg sessions list --legacy`. After confirming the original
+owner, restore each with `yt2aorg proxies recover-legacy <id> --owner local` or
+`yt2aorg sessions recover-legacy <id> --owner telegram-1`, choosing `local` or `telegram-1` as
+appropriate. Restore a pinned proxy and its session to the same owner.
 
 For scripts and containers:
 
@@ -75,11 +128,13 @@ yt2aorg archive --collection my_collection --batch-file links.txt
   `--fill-incomplete` to complete it.
 - Each video is downloaded at the **best quality, without conversion**, uploaded right away,
   verified and **deleted before the next one starts**, so the disk only ever holds one video.
-- The item uses tubeup's format: identifier `youtube-<id>`, the video, `info.json` (with your IP
-  address removed), description, thumbnail and subtitles.
-- Members-only videos are skipped; age-restricted videos need `--cookies` from an age-verified
-  account; if the site asks to confirm you are not a bot, the run stops politely and tells you
-  what to do.
+- The item uses tubeup's format: identifier `youtube-<id>`, the video, `info.json` (scrubbed of
+  private addresses, cookies, signed media links and request credentials), description, thumbnail
+  and subtitles.
+- Members-only videos are skipped by default; standalone `--include-members-only` requires member
+  credentials and permission to publish the content.
+  Age-restricted videos need `--cookies` from an age-verified account. If the site asks to confirm
+  you are not a bot, the run stops politely and tells you what to do.
 
 ### Exit codes
 

@@ -111,6 +111,21 @@ func TestJobsListFiltersAndSanitizesOutput(t *testing.T) {
 	}
 }
 
+func TestJobsListAcceptsNeedsSessionFilter(t *testing.T) {
+	service := &fakeJobService{}
+	deps := Deps{
+		Lang: "en",
+		NewJobs: func(context.Context, config.Config, config.Paths) (JobService, error) {
+			return service, nil
+		},
+	}
+	code, _, errOut := runWith(t, deps, "jobs", "list", "--state", "needs_session")
+	if code != ExitOK || errOut != "" || len(service.filter.States) != 1 ||
+		service.filter.States[0] != domain.JobNeedsSession {
+		t.Fatalf("code=%d error=%q states=%v", code, errOut, service.filter.States)
+	}
+}
+
 func TestJobsAddUsesArchiveLinkRules(t *testing.T) {
 	t.Parallel()
 

@@ -291,6 +291,8 @@ func TestChannelSchemaMigratesFromVersionOne(t *testing.T) {
 		DROP TABLE channels;
 		DROP TABLE site_cooldowns;
 		DROP TABLE live_segments;
+		DROP TABLE cookie_sessions;
+		DROP TABLE proxies;
 		ALTER TABLE jobs DROP COLUMN kind;
 		ALTER TABLE jobs DROP COLUMN live_from_start;
 		ALTER TABLE jobs DROP COLUMN first_captured_at;

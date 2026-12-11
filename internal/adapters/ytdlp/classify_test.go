@@ -22,6 +22,9 @@ func TestClassify(t *testing.T) {
 		{"bot check straight apostrophe", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot." + loginHint, domain.ErrBotCheck},
 		{"rate limited try again later", "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate limit.", domain.ErrBotCheck},
 		{"http 429", "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)", domain.ErrBotCheck},
+		{"socket timeout", "ERROR: [youtube] Unable to download webpage: The read operation timed out", domain.ErrAccessTimeout},
+		{"connection timeout", "ERROR: [generic] Unable to download webpage: <urlopen error timed out>", domain.ErrAccessTimeout},
+		{"timeout warning does not classify", "WARNING: connection timed out once\nERROR: postprocessing: Conversion failed!", nil},
 		{"http 403 on video data", "ERROR: unable to download video data: HTTP Error 403: Forbidden", domain.ErrBotCheck},
 		{"http 403 on fragments then generic error", "[download] Got error: HTTP Error 403: Forbidden. Retrying fragment 1 (1/20)...\n[download] Got error: HTTP Error 403: Forbidden. Retrying fragment 1 (2/20)...\nERROR: fragment 1 not found, unable to continue", domain.ErrBotCheck},
 		{"age sign in", "ERROR: [youtube] 07FYdnEawAQ: Sign in to confirm your age. This video may be inappropriate for some users." + loginHint, domain.ErrAgeRestricted},
@@ -131,18 +134,15 @@ func TestMessageTruncates(t *testing.T) {
 func TestRedact(t *testing.T) {
 	opts := domain.FetchOptions{Proxy: "socks5://alice:s3cr%40t@proxy.example:1080", CookiesFile: "/home/u/cookies.txt"}
 	r := newRedactor(opts)
-	in := "ERROR: Unable to connect to proxy socks5://alice:s3cr%40t@proxy.example:1080 (user alice, pass s3cr@t)\nCookie: SID=abc; HSID=def\nset-cookie: x=y"
+	in := "ERROR: Unable to connect to proxy socks5://alice:s3cr%40t@proxy.example:1080 (user alice, pass s3cr@t) with /home/u/cookies.txt\nCookie: SID=abc; HSID=def\nset-cookie: x=y"
 	got := r.redact(in)
-	for _, secret := range []string{"alice", "s3cr", "SID=abc", "x=y"} {
+	for _, secret := range []string{"alice", "s3cr", "SID=abc", "x=y", "proxy.example", "/home/u/cookies.txt"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("redact() = %q, still contains %q", got, secret)
 		}
 	}
 	if !strings.Contains(got, "****") {
 		t.Errorf("redact() = %q, want **** marker", got)
-	}
-	if !strings.Contains(got, "proxy.example:1080") {
-		t.Errorf("redact() = %q, want host kept", got)
 	}
 }
 

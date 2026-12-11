@@ -237,7 +237,7 @@ func (d *Dispatcher) finishProcess(
 		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: progressErr})
 	}
 	if runErr != nil {
-		return d.finish(ctx, job, Result{URL: job.URL, Status: StatusFailed, Err: runErr})
+		return d.finish(ctx, job, ResultFor(job.URL, runErr))
 	}
 	result, err := oneResult(job.URL, report)
 	if err != nil {
@@ -330,11 +330,20 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 }
 
 func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) error {
+	job = jobWithAccessFailure(job, result.Err)
 	job.Identifier = first(result.Identifier, job.Identifier)
 	job.ItemURL = first(result.ItemURL, job.ItemURL)
 	job.ErrorKind = jobErrorKind(result.Err)
 	job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 
+	var cooldown *domain.AccessCooldown
+	if errors.As(result.Err, &cooldown) && cooldown.Until.After(d.now()) {
+		return d.deferJob(ctx, job, cooldown.Until)
+	}
+	return d.finishResult(ctx, job, result)
+}
+
+func (d *Dispatcher) finishResult(ctx context.Context, job domain.Job, result Result) error {
 	switch {
 	case result.Status == StatusDone:
 		job.State = domain.JobDone
@@ -351,6 +360,9 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		return d.complete(ctx, &job)
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrBotCheck):
 		return d.handleBotCheck(ctx, job)
+	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrAgeRestricted):
+		job.State = domain.JobNeedsSession
+		return d.complete(ctx, &job)
 	case result.Status == StatusBlocked:
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
@@ -365,6 +377,15 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		return d.complete(ctx, &job)
 	}
 	return d.retry(ctx, job)
+}
+
+func jobWithAccessFailure(job domain.Job, err error) domain.Job {
+	var failure *domain.AccessFailure
+	if errors.As(err, &failure) {
+		job.Options.LastFailedSession = failure.SessionID
+		job.Options.LastFailedProxy = failure.ProxyID
+	}
+	return job
 }
 
 func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job) error {
@@ -668,13 +689,13 @@ func positiveOr(value, fallback time.Duration) time.Duration {
 }
 
 func jobOptions(snapshot domain.JobOptions) Options {
+	// Queued member uploads require per-channel authorization, not a global flag.
 	return Options{
-		Collection:         snapshot.Collection,
-		Fetch:              snapshot.Fetch,
-		DryRun:             snapshot.DryRun,
-		Meta:               snapshot.Meta,
-		FillIncomplete:     snapshot.FillIncomplete,
-		IncludeMembersOnly: snapshot.IncludeMembersOnly,
+		Collection:     snapshot.Collection,
+		Fetch:          snapshot.Fetch,
+		DryRun:         snapshot.DryRun,
+		Meta:           snapshot.Meta,
+		FillIncomplete: snapshot.FillIncomplete,
 	}
 }
 
@@ -744,14 +765,11 @@ func jobErrorKind(err error) string {
 		return ""
 	case errors.Is(err, domain.ErrAlreadyArchived):
 		return "already_archived"
-	case errors.Is(err, domain.ErrBotCheck):
-		return "bot_check"
-	case errors.Is(err, domain.ErrAgeRestricted):
-		return "age_restricted"
-	case errors.Is(err, domain.ErrMembersOnly):
-		return "members_only"
-	case errors.Is(err, domain.ErrUnavailable):
-		return "unavailable"
+	}
+	if kind := jobAccessErrorKind(err); kind != "" {
+		return kind
+	}
+	switch {
 	case errors.Is(err, domain.ErrNeedsSpace):
 		return "needs_space"
 	case errors.Is(err, domain.ErrDataCap):
@@ -768,6 +786,25 @@ func jobErrorKind(err error) string {
 		return "cancelled"
 	default:
 		return "unknown"
+	}
+}
+
+func jobAccessErrorKind(err error) string {
+	switch {
+	case errors.Is(err, domain.ErrBotCheck):
+		return "bot_check"
+	case errors.Is(err, domain.ErrAccessTimeout):
+		return "access_timeout"
+	case errors.Is(err, domain.ErrAgeRestricted):
+		return "age_restricted"
+	case errors.Is(err, domain.ErrMembersOnly):
+		return "members_only"
+	case errors.Is(err, domain.ErrNotPublic):
+		return "not_public"
+	case errors.Is(err, domain.ErrUnavailable):
+		return "unavailable"
+	default:
+		return ""
 	}
 }
 

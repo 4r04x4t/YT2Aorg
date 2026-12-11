@@ -16,22 +16,26 @@ type JobState string
 
 // Job states.
 const (
-	JobQueued      JobState = "queued"
-	JobLeased      JobState = "leased"
-	JobDownloading JobState = "downloading"
-	JobUploading   JobState = "uploading"
-	JobVerifying   JobState = "verifying"
-	JobDone        JobState = "done"
-	JobFailed      JobState = "failed"
-	JobSkipped     JobState = "skipped"
-	JobBlocked     JobState = "blocked"
-	JobCancelled   JobState = "cancelled"
+	JobQueued       JobState = "queued"
+	JobLeased       JobState = "leased"
+	JobDownloading  JobState = "downloading"
+	JobUploading    JobState = "uploading"
+	JobVerifying    JobState = "verifying"
+	JobDone         JobState = "done"
+	JobFailed       JobState = "failed"
+	JobSkipped      JobState = "skipped"
+	JobBlocked      JobState = "blocked"
+	JobNeedsSession JobState = "needs_session"
+	JobCancelled    JobState = "cancelled"
 )
 
 // JobOptions is the durable archiving-options snapshot captured at enqueue
 // time. Machine-local proxy and cookie settings are injected at runtime instead.
 type JobOptions struct {
 	Collection         string              `json:"collection,omitempty"`
+	ChannelID          string              `json:"channel_id,omitempty"`
+	LastFailedSession  string              `json:"last_failed_session,omitempty"`
+	LastFailedProxy    string              `json:"last_failed_proxy,omitempty"`
 	Fetch              FetchOptions        `json:"fetch,omitempty"`
 	Meta               map[string][]string `json:"meta,omitempty"`
 	Chat               ChatMode            `json:"chat,omitempty"`

@@ -103,6 +103,26 @@ type JobStore interface {
 	Stats(ctx context.Context) (domain.JobStats, error)
 }
 
+// SecretBox encrypts and authenticates a value before it is persisted.
+type SecretBox interface {
+	Seal(plaintext []byte) (string, error)
+	Open(ciphertext string) ([]byte, error)
+}
+
+// AccessStore persists encrypted proxy credentials and cookie sessions.
+type AccessStore interface {
+	UpsertProxy(ctx context.Context, proxy domain.Proxy) error
+	GetProxy(ctx context.Context, id string) (domain.Proxy, error)
+	ListProxies(ctx context.Context, filter domain.ProxyFilter) ([]domain.Proxy, error)
+	SetProxyHealth(ctx context.Context, id string, userID int64, cooldownUntil time.Time) error
+	DeleteProxy(ctx context.Context, id string, userID int64) error
+	UpsertSession(ctx context.Context, session domain.CookieSession) error
+	GetSession(ctx context.Context, id string) (domain.CookieSession, error)
+	ListSessions(ctx context.Context, filter domain.SessionFilter) ([]domain.CookieSession, error)
+	SetSessionHealth(ctx context.Context, id string, userID int64, cooldownUntil time.Time) error
+	DeleteSession(ctx context.Context, id string, userID int64) error
+}
+
 // ChannelStore persists watched sources and their public feed observations.
 type ChannelStore interface {
 	UpsertChannel(ctx context.Context, channel domain.Channel) error

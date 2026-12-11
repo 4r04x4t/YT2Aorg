@@ -23,21 +23,25 @@ const (
 
 // fakeResponse is what the fake yt-dlp does for one call.
 type fakeResponse struct {
-	Stdout  string            `json:"stdout"`
-	Stderr  string            `json:"stderr"`
-	Exit    int               `json:"exit"`
-	Files   map[string]string `json:"files"`   // written into the -P directory
-	Remove  []string          `json:"remove"`  // removed from the -P directory
-	Sleep   string            `json:"sleep"`   // time.Duration to sleep before exiting
-	PidFile string            `json:"pidFile"` // start a sleeping child, write its pid here
-	EchoEnv string            `json:"echoEnv"` // print this environment variable to stdout
+	Stdout             string            `json:"stdout"`
+	Stderr             string            `json:"stderr"`
+	Exit               int               `json:"exit"`
+	Files              map[string]string `json:"files"`   // written into the -P directory
+	Remove             []string          `json:"remove"`  // removed from the -P directory
+	Sleep              string            `json:"sleep"`   // time.Duration to sleep before exiting
+	PidFile            string            `json:"pidFile"` // start a sleeping child, write its pid here
+	EchoEnv            string            `json:"echoEnv"` // print this environment variable to stdout
+	RejectEnv          []string          `json:"rejectEnv"`
+	BreakConfigCleanup bool              `json:"breakConfigCleanup"`
+	StderrArg          string            `json:"stderrArg"`
 }
 
 // fakeConfig selects a response by the URL (the argument after "--").
 type fakeConfig struct {
-	Log     string                  `json:"log"` // one JSON array of arguments per line
-	Default fakeResponse            `json:"default"`
-	ByURL   map[string]fakeResponse `json:"byURL"`
+	Log            string                  `json:"log"` // one JSON array of arguments per line
+	Default        fakeResponse            `json:"default"`
+	ByURL          map[string]fakeResponse `json:"byURL"`
+	CaptureCookies bool                    `json:"captureCookies"`
 }
 
 func TestMain(m *testing.M) {
@@ -56,11 +60,12 @@ func TestMain(m *testing.M) {
 }
 
 type fakeFFmpegConfig struct {
-	Log      string `json:"log"`
-	Segments int    `json:"segments"`
-	Exit     int    `json:"exit"`
-	Stderr   string `json:"stderr"`
-	Sleep    string `json:"sleep"`
+	Log       string   `json:"log"`
+	Segments  int      `json:"segments"`
+	Exit      int      `json:"exit"`
+	Stderr    string   `json:"stderr"`
+	Sleep     string   `json:"sleep"`
+	RejectEnv []string `json:"rejectEnv"`
 }
 
 func fakeFFmpegMain(cfgPath string, args []string) int {
@@ -73,6 +78,12 @@ func fakeFFmpegMain(cfgPath string, args []string) int {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "fake ffmpeg:", err)
 		return 99
+	}
+	for _, key := range cfg.RejectEnv {
+		if _, ok := os.LookupEnv(key); ok {
+			fmt.Fprintln(os.Stderr, "unexpected environment:", key)
+			return 99
+		}
 	}
 	if err := fakeLog(cfg.Log, args); err != nil {
 		return 99
@@ -117,9 +128,30 @@ func fakeMain(cfgPath string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
 	}
+	if cfg.CaptureCookies {
+		if err := fakeLogConfig(cfg.Log+".cookies", argValue(args, "--cookies")); err != nil {
+			fmt.Fprintln(os.Stderr, "fake:", err)
+			return 99
+		}
+	}
 	resp, ok := cfg.ByURL[args[len(args)-1]]
 	if !ok {
 		resp = cfg.Default
+	}
+	if resp.BreakConfigCleanup {
+		path := argValue(args, "--config-locations")
+		if err := os.Remove(path); err != nil { //nolint:gosec // test helper receives its own temporary config path
+			return 99
+		}
+		if err := os.Mkdir(path, 0o700); err != nil { //nolint:gosec // test helper receives its own temporary config path
+			return 99
+		}
+		if err := os.WriteFile(filepath.Join(path, "block-removal"), nil, 0o600); err != nil { //nolint:gosec // test helper receives its own temporary config path
+			return 99
+		}
+	}
+	if resp.StderrArg != "" {
+		fmt.Fprintln(os.Stderr, "ERROR:", argValue(args, resp.StderrArg))
 	}
 	if err := fakeAct(resp, argValue(args, "-P")); err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
@@ -173,6 +205,11 @@ func fakeLogConfig(log, path string) error {
 }
 
 func fakeAct(resp fakeResponse, dir string) error {
+	for _, key := range resp.RejectEnv {
+		if _, ok := os.LookupEnv(key); ok {
+			return fmt.Errorf("unexpected environment: %s", key)
+		}
+	}
 	for name, content := range resp.Files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil { //nolint:gosec // test helper, names from the test
 			return err

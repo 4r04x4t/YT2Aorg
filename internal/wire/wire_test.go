@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -43,6 +44,42 @@ func testSystem(t *testing.T) (System, string) {
 	}
 	t.Setenv("PATH", t.TempDir()) // nothing installed
 	return sys, home
+}
+
+func TestOpenJobsLoadsSecretKeyForAccessStorage(t *testing.T) {
+	sys, _ := testSystem(t)
+	w := &wiring{sys: sys}
+	paths := config.Paths{Config: filepath.Join(t.TempDir(), "config"), Data: t.TempDir()}
+	if err := w.EnsureSecretKey(context.Background(), paths); err != nil {
+		t.Fatal(err)
+	}
+	store, err := w.openJobs(context.Background(), config.Config{}, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.UpsertProxy(context.Background(), domain.Proxy{
+		ID: "proxy", Label: "test", URL: "http://proxy.example", UserID: 1,
+	}); err != nil {
+		t.Fatalf("access store did not receive the configured secret box: %v", err)
+	}
+}
+
+func TestOpenJobsRejectsInvalidEnvironmentSecretKey(t *testing.T) {
+	sys, _ := testSystem(t)
+	sys.Getenv = func(name string) string {
+		if name == "YT2AORG_SECRET_KEY" {
+			return "invalid"
+		}
+		return ""
+	}
+	w := &wiring{sys: sys}
+	_, err := w.openJobs(context.Background(), config.Config{}, config.Paths{
+		Config: t.TempDir(), Data: t.TempDir(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "load access-data encryption key") {
+		t.Fatalf("openJobs error = %v, want invalid key error", err)
+	}
 }
 
 func TestSetS3Keys(t *testing.T) {
@@ -377,7 +414,7 @@ func TestQueueServiceAddsResolvedJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 1 || jobs[0].URL != resolver.entries[0].URL {
+	if len(jobs) != 1 || jobs[0].URL != resolver.entries[0].URL || jobs[0].UserID != domain.LocalAccessOwner {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 
@@ -784,6 +821,36 @@ func TestBuildDefaultServerCleansUpTelegramFailure(t *testing.T) {
 	components, closer, err := w.buildDefaultServer(t.Context(), cfg, paths, logger)
 	if err == nil || closer != nil || components != nil {
 		t.Fatalf("build = components %v closer %v err %v", components, closer, err)
+	}
+}
+
+func TestBuildDefaultServerCreatesOneDispatcherPerWorker(t *testing.T) {
+	for _, workers := range []int{1, 3} {
+		t.Run(fmt.Sprintf("workers-%d", workers), func(t *testing.T) {
+			sys, _ := testSystem(t)
+			w := &wiring{sys: sys}
+			paths, err := w.paths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.EnsureSecretKey(t.Context(), paths); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Default()
+			cfg.Threads.Downloads = workers
+			logger, err := w.serverLogger(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			components, closer, err := w.buildDefaultServer(t.Context(), cfg, paths, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = closer.Close() }()
+			if got, want := len(components), workers+1; got != want {
+				t.Fatalf("server components = %d, want %d dispatchers plus one observer", got, want)
+			}
+		})
 	}
 }
 

@@ -575,6 +575,12 @@ func TestMigrationUpgradesVersionOneStore(t *testing.T) {
 	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE live_segments`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE cookie_sessions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE proxies`); err != nil {
+		t.Fatal(err)
+	}
 	for _, statement := range []string{
 		`ALTER TABLE jobs DROP COLUMN kind`,
 		`ALTER TABLE jobs DROP COLUMN live_from_start`,
@@ -707,6 +713,52 @@ func TestBlockedJobCanBeCancelled(t *testing.T) {
 	}
 	if updated.State != domain.JobCancelled {
 		t.Fatalf("state = %q, want cancelled", updated.State)
+	}
+}
+
+func TestNeedsSessionJobRemainsUnfinishedAndCanBeRetried(t *testing.T) {
+	store := openTestStore(t, time.Now)
+	original := mustEnqueue(t, store, domain.Job{URL: "https://example.test/needs-session"})
+	job := mustLease(t, store, "worker")
+	job.State = domain.JobState("needs_session")
+	job.ErrorKind = "age_restricted"
+	if err := store.Complete(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := mustEnqueue(t, store, domain.Job{URL: original.URL})
+	if duplicate.ID != original.ID {
+		t.Fatalf("duplicate job = %q, want %q", duplicate.ID, original.ID)
+	}
+	other := mustEnqueue(t, store, domain.Job{URL: "https://example.test/other"})
+	if _, err := store.db.ExecContext(t.Context(), `UPDATE jobs SET url = ? WHERE id = ?`, original.URL, other.ID); err == nil {
+		t.Fatal("unfinished URL index allowed a duplicate of a parked job")
+	}
+	if count, err := store.Prune(t.Context(), time.Now().Add(time.Hour)); err != nil || count != 0 {
+		t.Fatalf("pruned pending session job: count=%d error=%v", count, err)
+	}
+	if err := store.Retry(t.Context(), original.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	retried, err := store.Get(t.Context(), original.ID)
+	if err != nil || retried.State != domain.JobQueued {
+		t.Fatalf("retried job = %+v, error = %v", retried, err)
+	}
+}
+
+func TestNeedsSessionJobCanBeCancelled(t *testing.T) {
+	store := openTestStore(t, time.Now)
+	mustEnqueue(t, store, domain.Job{URL: "https://example.test/needs-session"})
+	job := mustLease(t, store, "worker")
+	job.State = domain.JobState("needs_session")
+	if err := store.Complete(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Cancel(t.Context(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := store.Get(t.Context(), job.ID)
+	if err != nil || cancelled.State != domain.JobCancelled {
+		t.Fatalf("cancelled job = %+v, error = %v", cancelled, err)
 	}
 }
 

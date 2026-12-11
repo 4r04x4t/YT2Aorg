@@ -22,6 +22,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -65,16 +66,59 @@ func OS() System {
 func Deps(sys System, info buildinfo.Info) cli.Deps {
 	w := &wiring{sys: sys, info: info}
 	return cli.Deps{
-		Paths:        w.paths,
-		NewRunner:    w.newRunner,
-		Checker:      w,
-		Setup:        w,
-		Prompt:       terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
-		NewJobs:      w.newJobService,
-		NewChannels:  w.newChannelService,
+		Paths:       w.paths,
+		NewRunner:   w.newStandaloneRunner,
+		Checker:     w,
+		Setup:       w,
+		Prompt:      terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
+		NewJobs:     w.newJobService,
+		NewChannels: w.newChannelService,
+		NewAccess: func(ctx context.Context, cfg config.Config, paths config.Paths) (cli.AccessService, error) {
+			return w.newAccessService(ctx, cfg, paths)
+		},
 		Serve:        w.serve,
 		ServerStatus: w.serverStatus,
 	}
+}
+
+type standaloneRunner struct {
+	inner  cli.Runner
+	wiring *wiring
+	cfg    config.Config
+	paths  config.Paths
+}
+
+func (w *wiring) newStandaloneRunner(ctx context.Context, cfg config.Config, paths config.Paths, upload bool, onEvent func(app.Event)) (cli.Runner, error) {
+	inner, err := w.newRunner(ctx, cfg, paths, upload, onEvent)
+	if err != nil {
+		return nil, err
+	}
+	return &standaloneRunner{inner: inner, wiring: w, cfg: cfg, paths: paths}, nil
+}
+
+func (r *standaloneRunner) ArchiveMany(ctx context.Context, urls []string, options app.Options) (report app.Report, err error) {
+	if options.Fetch.CookiesExplicit && options.Fetch.ProxyExplicit {
+		return r.inner.ArchiveMany(ctx, urls, options)
+	}
+	path, err := jobDatabasePath(r.cfg.Server.Database, r.paths.Data)
+	if err != nil {
+		return app.Report{}, err
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return r.inner.ArchiveMany(ctx, urls, options)
+	} else if err != nil {
+		return app.Report{}, fmt.Errorf("inspect access database: %w", err)
+	}
+	store, err := r.wiring.openJobStore(ctx, r.cfg, r.paths, false)
+	if err != nil {
+		return app.Report{}, err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	shared := r.wiring.localAccess(store, r.cfg)
+	options.FetchForURL = func(ctx context.Context, url string, fetch domain.FetchOptions) (domain.FetchOptions, error) {
+		return shared.previewFetch(ctx, domain.LocalAccessOwner, url, fetch)
+	}
+	return r.inner.ArchiveMany(ctx, urls, options)
 }
 
 // wiring builds adapters from the system and the configuration.
