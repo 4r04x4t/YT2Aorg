@@ -30,13 +30,17 @@ func TestRecordPipesYtDlpIntoSegmentingFFmpeg(t *testing.T) {
 	var sequences []int
 	result, err := runner.Record(t.Context(), request,
 		func(_ context.Context, segment domain.LiveSegment) error {
+			if segment.CoverageKnown || segment.LiveFromStart || !segment.CapturedAt.IsZero() {
+				t.Fatalf("recorder invented segment coverage: %+v", segment)
+			}
 			sequences = append(sequences, segment.Sequence)
 			return os.Remove(segment.Path)
 		})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.LiveFromStart || !result.Ended || len(sequences) != 2 ||
+	if result.CoverageKnown || result.LiveFromStart || !result.FirstCapturedAt.IsZero() ||
+		!result.Ended || len(sequences) != 2 ||
 		sequences[0] != 1 || sequences[1] != 2 || len(result.Files) != 1 ||
 		result.Files[0].Name != filepath.Base(chatPath) {
 		t.Fatalf("result=%+v sequences=%v", result, sequences)

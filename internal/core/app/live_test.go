@@ -17,11 +17,12 @@ import (
 )
 
 type fakeLiveRecorder struct {
-	mu        sync.Mutex
-	batches   [][]int
-	requests  []ports.LiveRecordRequest
-	liveStart bool
-	chatFile  bool
+	mu              sync.Mutex
+	batches         [][]int
+	requests        []ports.LiveRecordRequest
+	liveStart       bool
+	chatFile        bool
+	unknownCoverage bool
 }
 
 func (r *fakeLiveRecorder) Record(
@@ -50,7 +51,10 @@ func (r *fakeLiveRecorder) Record(
 		current := domain.LiveSegment{
 			JobID: request.JobID, Sequence: sequence, Name: filepath.Base(path), Path: path,
 			StartedAt: start, EndedAt: start.Add(30 * time.Minute), Size: 7,
-			LiveFromStart: r.liveStart, CapturedAt: start,
+			CoverageKnown: !r.unknownCoverage, LiveFromStart: r.liveStart, CapturedAt: start,
+		}
+		if r.unknownCoverage {
+			current.CapturedAt = time.Time{}
 		}
 		previous = path
 		if err := segment(ctx, current); err != nil {
@@ -61,9 +65,13 @@ func (r *fakeLiveRecorder) Record(
 		}
 	}
 	result := ports.LiveRecordResult{
+		CoverageKnown:   !r.unknownCoverage,
 		LiveFromStart:   r.liveStart,
 		FirstCapturedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
 		Ended:           true,
+	}
+	if r.unknownCoverage {
+		result.FirstCapturedAt = time.Time{}
 	}
 	if r.chatFile {
 		name := request.ID + ".live_chat.json"
@@ -171,11 +179,16 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 		files:       make(map[string]bool),
 		appendFails: 1,
 	}
+	var done Event
 	runner := LiveArchiver{
 		Job: job, Recorder: recorder, Resolver: resolver, Archive: archive,
 		Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
 		SegmentDuration: 30 * time.Minute,
-		OnEvent:         func(Event) {},
+		OnEvent: func(event Event) {
+			if event.Kind == EventDone {
+				done = event
+			}
+		},
 	}
 
 	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, jobOptions(job.Options))
@@ -212,6 +225,7 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireLiveResult(t, report, StatusDone)
+	requireLiveFromStart(t, report.Results[0].Metadata, archive.uploads[0].Metadata, done)
 	segments, err = store.ListLiveSegments(t.Context(), job.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +243,77 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	recorder.mu.Unlock()
 	if resume != 3 {
 		t.Fatalf("resume sequence = %d, want 3", resume)
+	}
+}
+
+func requireLiveFromStart(t *testing.T, result, upload domain.Metadata, done Event) {
+	t.Helper()
+	if result.Get("live_from_start") != "true" || upload.Get("live_from_start") != "true" ||
+		!done.LiveCoverageSet || !done.LiveFromStart {
+		t.Fatalf("known coverage not reported: result=%v upload=%v event=%+v", result, upload, done)
+	}
+}
+
+func TestLiveArchiverOmitsUnknownCoverage(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job, err := store.Enqueue(t.Context(), domain.Job{
+		ID: "live-unknown", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := &liveArchive{files: make(map[string]bool)}
+	var done Event
+	runner := LiveArchiver{
+		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1}}, unknownCoverage: true},
+		Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+		Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
+		OnEvent: func(event Event) {
+			if event.Kind == EventDone {
+				done = event
+			}
+		},
+	}
+	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusDone)
+	if report.Results[0].Metadata.Get("live_from_start") != "" ||
+		report.Results[0].Metadata.Get("first_captured_at") != "" ||
+		archive.uploads[0].Metadata.Get("live_from_start") != "" ||
+		archive.uploads[0].Metadata.Get("first_captured_at") != "" ||
+		done.LiveCoverageSet || !done.FirstCapturedAt.IsZero() {
+		t.Fatalf("unknown coverage was reported: result=%v upload=%v event=%+v",
+			report.Results[0].Metadata, archive.uploads[0].Metadata, done)
+	}
+}
+
+func TestLiveArchiverReportsKnownPartialCoverage(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	job, err := store.Enqueue(t.Context(), domain.Job{
+		ID: "live-partial", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := &liveArchive{files: make(map[string]bool)}
+	runner := LiveArchiver{
+		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1}}},
+		Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: testInfo("live1", job.URL)}},
+		Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
+	}
+	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusDone)
+	for _, metadata := range []domain.Metadata{report.Results[0].Metadata, archive.uploads[0].Metadata} {
+		if metadata.Get("live_from_start") != "false" ||
+			metadata.Get("first_captured_at") != "2026-12-10T12:00:00Z" {
+			t.Fatalf("known partial coverage = %v", metadata)
+		}
 	}
 }
 

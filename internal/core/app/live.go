@@ -77,12 +77,8 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
-	for _, segment := range segments {
-		if segment.UploadedAt.IsZero() {
-			if err := a.uploadSegment(ctx, &result, info, metadata, segment, found); err != nil {
-				return Report{Results: []Result{result.fail(fmt.Errorf("recover live segment: %w", err))}}, nil
-			}
-		}
+	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found); err != nil {
+		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	resume, err := a.Segments.NextLiveSegmentSequence(ctx, a.Job.ID)
 	if err != nil {
@@ -102,17 +98,36 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if err := a.processLiveFiles(ctx, result, recorded.Files); err != nil {
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
-	a.Job.LiveFromStart = recorded.LiveFromStart
-	a.Job.FirstCapturedAt = recorded.FirstCapturedAt
+	if recorded.CoverageKnown {
+		a.Job.LiveFromStart = recorded.LiveFromStart
+	}
+	if !recorded.FirstCapturedAt.IsZero() {
+		a.Job.FirstCapturedAt = recorded.FirstCapturedAt
+	}
 	result.Status = StatusDone
 	result.ItemURL = itemURL(result.Identifier)
 	result.Metadata = metadata
-	result.Metadata.Set("live_from_start", strconv.FormatBool(recorded.LiveFromStart))
-	if !recorded.FirstCapturedAt.IsZero() {
-		result.Metadata.Set("first_captured_at", recorded.FirstCapturedAt.UTC().Format(time.RFC3339))
-	}
+	setLiveCoverage(result.Metadata, recorded.CoverageKnown, recorded.LiveFromStart, recorded.FirstCapturedAt)
 	a.emitLiveDone(result, recorded)
 	return Report{Results: []Result{result}}, nil
+}
+
+func (a *LiveArchiver) recoverLiveSegments(
+	ctx context.Context,
+	result *Result,
+	info domain.Info,
+	metadata domain.Metadata,
+	segments []domain.LiveSegment,
+	found bool,
+) error {
+	for _, segment := range segments {
+		if segment.UploadedAt.IsZero() {
+			if err := a.uploadSegment(ctx, result, info, metadata, segment, found); err != nil {
+				return fmt.Errorf("recover live segment: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func (a *LiveArchiver) uploadSegment(
@@ -145,10 +160,7 @@ func (a *LiveArchiver) uploadSegment(
 	}
 
 	segmentMetadata := cloneMetadata(metadata)
-	segmentMetadata.Set("live_from_start", strconv.FormatBool(segment.LiveFromStart))
-	if !segment.CapturedAt.IsZero() {
-		segmentMetadata.Set("first_captured_at", segment.CapturedAt.UTC().Format(time.RFC3339))
-	}
+	setLiveCoverage(segmentMetadata, segment.CoverageKnown, segment.LiveFromStart, segment.CapturedAt)
 	item := domain.Item{
 		Identifier: result.Identifier,
 		Metadata:   segmentMetadata,
@@ -181,6 +193,15 @@ func (a *LiveArchiver) uploadSegment(
 		return fmt.Errorf("verify live segment: %w", err)
 	}
 	return a.finishSegment(ctx, segment, path)
+}
+
+func setLiveCoverage(metadata domain.Metadata, known, fromStart bool, capturedAt time.Time) {
+	if known {
+		metadata.Set("live_from_start", strconv.FormatBool(fromStart))
+	}
+	if !capturedAt.IsZero() {
+		metadata.Set("first_captured_at", capturedAt.UTC().Format(time.RFC3339))
+	}
 }
 
 func (a *LiveArchiver) processLiveFiles(
@@ -318,7 +339,7 @@ func (a *LiveArchiver) emitLiveDone(result Result, recorded ports.LiveRecordResu
 		a.OnEvent(Event{
 			Kind: EventDone, URL: result.URL, Identifier: result.Identifier,
 			Title: result.Title, LiveFromStart: recorded.LiveFromStart,
-			LiveCoverageSet: true, FirstCapturedAt: recorded.FirstCapturedAt,
+			LiveCoverageSet: recorded.CoverageKnown, FirstCapturedAt: recorded.FirstCapturedAt,
 		})
 	}
 }
