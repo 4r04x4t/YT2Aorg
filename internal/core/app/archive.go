@@ -372,7 +372,7 @@ func (a *Archiver) checkDownloadedPolicy(info domain.Info, identifier string, op
 	if a.Items.Identifier(info) != identifier {
 		return fmt.Errorf("%w: downloaded metadata identity changed", domain.ErrAccessUnverified)
 	}
-	return checkAccessPolicy(info, opts)
+	return checkPolicy(info, opts)
 }
 
 // acquireUpload waits for an upload slot (threads.uploads) and returns the
