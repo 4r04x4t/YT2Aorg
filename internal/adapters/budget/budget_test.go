@@ -119,6 +119,40 @@ func TestCorruptFile(t *testing.T) {
 	}
 }
 
+func TestInvalidUsageStateDoesNotRestoreBudget(t *testing.T) {
+	tests := map[string]string{
+		"null":          `null`,
+		"empty":         `{}`,
+		"missing bytes": `{"period":"2026-12-10"}`,
+		"null bytes":    `{"period":"2026-12-10","bytes":null}`,
+		"missing date":  `{"bytes":12}`,
+		"invalid date":  `{"period":"2026-02-30","bytes":12}`,
+		"invalid key":   `{"period":"anything","bytes":12}`,
+		"old negative":  `{"period":"2026-12-09","bytes":-1}`,
+		"future date":   `{"period":"2026-12-11","bytes":12}`,
+		"future month":  `{"period":"2027-01","bytes":12}`,
+	}
+	for name, contents := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "usage.json")
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b := New(path, 100, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+			if _, limited, err := b.Remaining(t.Context()); !limited || err == nil {
+				t.Fatalf("invalid usage accepted: limited=%t err=%v", limited, err)
+			}
+			if err := b.Record(t.Context(), 1); err == nil {
+				t.Fatal("invalid usage was overwritten")
+			}
+			data, err := os.ReadFile(path) // #nosec G304 -- path is under this test's TempDir
+			if err != nil || string(data) != contents {
+				t.Fatalf("usage file changed: %q, err=%v", data, err)
+			}
+		})
+	}
+}
+
 func TestNegativeRecordIgnored(t *testing.T) {
 	b := New(filepath.Join(t.TempDir(), "usage.json"), 100, Day)
 	if err := b.Record(context.Background(), -5); err != nil {

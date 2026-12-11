@@ -553,6 +553,26 @@ func TestDataCapRolloverDoesNotSkipNewPeriod(t *testing.T) {
 	}
 }
 
+func TestArchiveRejectsInvalidPersistedBudget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	if err := os.WriteFile(path, []byte(`{"period":"2026-12-10"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv()
+	a := e.archiver(t)
+	a.Budget = budget.New(path, 1000, budget.Day, budget.WithClock(func() time.Time {
+		return time.Date(2026, time.December, 10, 10, 0, 0, 0, time.UTC)
+	}))
+	report, err := a.Archive(t.Context(), videoURL, Options{})
+	if err != nil || len(report.Results) != 1 || report.Results[0].Status != StatusFailed ||
+		report.Results[0].Err == nil {
+		t.Fatalf("archive with invalid budget: report=%+v err=%v", report, err)
+	}
+	if len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+		t.Fatal("invalid budget must prevent transfer")
+	}
+}
+
 type failingRecordBudget struct {
 	calls    int
 	failAt   int
