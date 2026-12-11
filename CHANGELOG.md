@@ -133,6 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   policy and Telegram roles/private-chat boundary in ADRs 0010–0012.
 - Dispatcher contention is exercised with 1 and 3 real workers, and the full internal test suite
   passes under the race detector 20 times.
+- Apply the inter-video delay before starting the next same-site job and renew its lease while waiting.
 - Interrupted uploads resume only missing files; per-job persistence/lease errors no longer stop the
   server; deferrals and explicit retries use bounded attempts; bot-check cooldowns persist and grow
   across restarts; data caps resume at the next period; inter-job pauses and shutdown completion are
