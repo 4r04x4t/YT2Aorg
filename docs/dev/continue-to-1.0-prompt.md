@@ -41,6 +41,10 @@ create another clone, worktree or directory**. Before editing:
   without review.
 - `gh pr list --state open` returned no open pull requests at that time; check again before creating
   or updating a PR.
+- This continuation then pushed commits `9e26eca`, `cbe26c2` and `424bd7e` to `feat/m3-access`
+  and opened draft PR #3 against `main`. GitHub reported it mergeable, but required CI checks were
+  still pending; refresh the PR, do not treat pending checks as passing, and keep it draft until
+  the owner-required acceptance evidence is recorded.
 - A read-only merge preview from the parked M9 branch to `feat/m3-access` showed conflicts in 19
   files across the app, domain, ports, translations and wiring. Do not attempt a blind merge or
   claim the M3 work is integrated. Determine the actual intended destination and reconcile changes
