@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Treat percent signs and underscores literally in channel searches, consistent with job searches.
 - Coordinate per-site pauses across download workers in one server process and recheck cooldowns
   after a worker waits.
 - Block live jobs from appending to an existing item without media unless filling it was requested;
