@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -149,21 +150,41 @@ func channelCheckTime(
 	if err != nil {
 		return false, time.Time{}, err
 	}
-	todayStart := time.Date(now.Year(), now.Month(), now.Day(), start.hour, start.minute, 0, 0, now.Location())
-	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), end.hour, end.minute, 0, 0, now.Location())
-	if start.hour*60+start.minute >= end.hour*60+end.minute {
-		if !now.Before(todayStart) {
-			return true, time.Date(now.Year(), now.Month(), now.Day()+1, end.hour, end.minute, 0, 0, now.Location()), nil
-		}
-		if now.Before(todayEnd) {
-			return true, todayEnd, nil
-		}
+	startMinute := start.hour*60 + start.minute
+	endMinute := end.hour*60 + end.minute
+	if startMinute == endMinute {
+		return false, time.Time{}, errors.New("channel quiet start and end must differ")
+	}
+	if !inQuietHours(now, startMinute, endMinute) {
 		return false, time.Time{}, nil
 	}
-	if now.Before(todayStart) || !now.Before(todayEnd) {
-		return false, time.Time{}, nil
+
+	// Re-evaluate at offset changes: a clock jump may skip or repeat the end time.
+	for cursor := now; ; {
+		day := cursor.Day()
+		if startMinute > endMinute && cursor.Hour()*60+cursor.Minute() >= startMinute {
+			day++
+		}
+		_, offset := cursor.Zone()
+		endAt := time.Date(cursor.Year(), cursor.Month(), day, end.hour, end.minute, 0, 0, time.UTC).
+			Add(-time.Duration(offset) * time.Second).In(now.Location())
+		_, transition := cursor.ZoneBounds()
+		if transition.IsZero() || endAt.Before(transition) {
+			return true, endAt, nil
+		}
+		if !inQuietHours(transition, startMinute, endMinute) {
+			return true, transition, nil
+		}
+		cursor = transition
 	}
-	return true, todayEnd, nil
+}
+
+func inQuietHours(at time.Time, start, end int) bool {
+	minute := at.Hour()*60 + at.Minute()
+	if start < end {
+		return minute >= start && minute < end
+	}
+	return minute >= start || minute < end
 }
 
 type clockValue struct {

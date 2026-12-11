@@ -283,6 +283,39 @@ func TestChannelQuietHoursAcrossMidnightAndDST(t *testing.T) {
 	}
 }
 
+func TestChannelQuietHoursAtDSTBoundaries(t *testing.T) {
+	location, err := time.LoadLocation("Europe/Budapest")
+	if err != nil {
+		t.Skipf("time zone data unavailable: %v", err)
+	}
+	instant := func(month time.Month, day, hour, minute int) time.Time {
+		return time.Date(2026, month, day, hour, minute, 0, 0, time.UTC).In(location)
+	}
+	tests := []struct {
+		name, start, end string
+		now, until       time.Time
+	}{
+		{"missing end before jump", "22:00", "02:30", instant(time.March, 29, 0, 45), instant(time.March, 29, 1, 0)},
+		{"first repeated end", "22:00", "02:30", instant(time.October, 25, 0, 15), instant(time.October, 25, 0, 30)},
+		{"second repeated end", "22:00", "02:30", instant(time.October, 25, 1, 15), instant(time.October, 25, 1, 30)},
+		{"clock rolls back before end", "02:30", "04:00", instant(time.October, 25, 0, 45), instant(time.October, 25, 1, 0)},
+		{"second repeated start", "02:30", "04:00", instant(time.October, 25, 1, 45), instant(time.October, 25, 3, 0)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			channel := domain.Channel{Options: domain.ChannelOptions{QuietStart: tt.start, QuietEnd: tt.end}}
+			quiet, until, err := channelCheckTime(channel, tt.now)
+			if err != nil || !quiet || !until.Equal(tt.until) {
+				t.Fatalf("quiet=%t until=%s err=%v, want quiet until %s", quiet, until, err, tt.until)
+			}
+		})
+	}
+	channel := domain.Channel{Options: domain.ChannelOptions{QuietStart: "6:00", QuietEnd: "06:00"}}
+	if _, _, err := channelCheckTime(channel, instant(time.March, 29, 0, 0)); err == nil {
+		t.Fatal("equal quiet times accepted")
+	}
+}
+
 func TestObserverBackfillsEverySelectedSection(t *testing.T) {
 	t.Parallel()
 
