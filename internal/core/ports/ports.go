@@ -70,6 +70,10 @@ type DataBudget interface {
 	Remaining(ctx context.Context) (bytes int64, limited bool, err error)
 	// Record adds bytes transferred to the current period.
 	Record(ctx context.Context, bytes int64) error
+	// RecordIfAvailable atomically records bytes only when the cap permits them.
+	// A false result without an error means no bytes were recorded; on error,
+	// the recording outcome may be uncertain.
+	RecordIfAvailable(ctx context.Context, bytes int64) (bool, error)
 }
 
 // JobStore persists the durable queue. Implementations must make enqueue and

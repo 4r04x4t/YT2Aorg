@@ -89,16 +89,19 @@ After a calendar-month boundary, an older period can roll over normally.
 
 Usage-file writes are serialized between current-version processes using an adjacent `.lock` file
 on supported systems (Linux, macOS, Windows and the supported BSDs). Keep this file in place while
-processes are running, and use a filesystem with reliable advisory locking. This prevents lost
-recorded updates, but separate processes still do not coordinate transfer reservations.
+processes are running, and use a filesystem with reliable advisory locking. Upload charges are
+checked and recorded atomically, but separate processes still do not coordinate initial download
+reservations.
 
 If measuring or recording usage fails, the current ordinary-video transfer fails and the shared
 archiver refuses further ordinary-video downloads and uploads for the rest of that process;
 downloads already in progress may continue.
 Repair the usage file and reconcile any unrecorded traffic before restarting. This protection is
 not durable across restarts or shared across processes. Uploads are charged in full before they
-start, even if an upload subsequently fails or is cancelled. Estimates and unmeasured traffic
-still mean the cap is not a hard network limit. Live recording does not yet enforce this data cap.
+start, even if an upload subsequently fails or is cancelled. If a download leaves insufficient
+budget for its upload, the upload is deferred and the downloaded files are removed; retrying
+downloads them again. Estimates and unmeasured traffic still mean the cap is not a hard network
+limit. Live recording does not yet enforce this data cap.
 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.

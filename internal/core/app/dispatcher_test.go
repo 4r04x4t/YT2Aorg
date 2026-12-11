@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -1083,6 +1084,69 @@ func TestDispatcherDefersDataCapUntilReset(t *testing.T) {
 	if stored.State != domain.JobQueued || stored.Attempts != 0 ||
 		!stored.NotBefore.Equal(resetAt) || stored.ErrorKind != "data_cap" {
 		t.Fatalf("data-cap deferral = %+v", stored)
+	}
+}
+
+func TestDispatcherRetriesWhenDataCapBoundaryAlreadyPassed(t *testing.T) {
+	now := time.Date(2026, time.December, 11, 0, 0, 1, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/data-cap-rollover"})
+	d := Dispatcher{
+		Store: store, Owner: "worker", Now: func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
+				return Report{Results: []Result{{
+					URL: job.URL, Status: StatusBlocked,
+					Err: &dataCapRetryError{retryAt: now.Add(-time.Second), message: "data cap reached"},
+				}}}, nil
+			}), nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued || stored.Attempts != 0 ||
+		!stored.NotBefore.Equal(now.Add(d.pollInterval())) {
+		t.Fatalf("expired-boundary deferral = %+v", stored)
+	}
+}
+
+func TestDispatcherDefersUploadWhenDownloadUsesRemainingBudget(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 10, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
+	e := newEnv()
+	info := e.resolver.infos[videoURL]
+	info.FilesizeApprox = 1
+	info.Availability = "public"
+	e.resolver.infos[videoURL] = info
+	e.downloader.infos[videoURL] = info
+	archiver := e.archiver(t)
+	archiver.Budget = budget.New(filepath.Join(t.TempDir(), "usage.json"), 50, budget.Day,
+		budget.WithClock(func() time.Time { return now }))
+	d := Dispatcher{
+		Store: store, Owner: "worker", Now: func() time.Time { return now },
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+			return archiver, nil
+		},
+	}
+	handled, err := d.DispatchNext(t.Context())
+	if err != nil || !handled {
+		t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+	}
+	stored, err := store.Get(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRetry := time.Date(2026, time.December, 11, 0, 0, 0, 0, time.UTC)
+	if stored.State != domain.JobQueued || stored.Attempts != 0 || stored.ErrorKind != "data_cap" ||
+		!stored.NotBefore.Equal(wantRetry) || len(e.archive.uploaded) != 0 {
+		t.Fatalf("upload deferral = %+v, uploads=%d", stored, len(e.archive.uploaded))
 	}
 }
 

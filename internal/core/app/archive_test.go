@@ -472,6 +472,13 @@ func (f *fakeBudget) Record(_ context.Context, n int64) error {
 	return nil
 }
 
+func (f *fakeBudget) RecordIfAvailable(ctx context.Context, n int64) (bool, error) {
+	if f.limited && n > f.remaining {
+		return false, nil
+	}
+	return true, f.Record(ctx, n)
+}
+
 func (f *fakeBudget) ResetAt() time.Time { return f.resetAt }
 
 func TestArchiveDataAndStorageCaps(t *testing.T) {
@@ -515,6 +522,35 @@ func TestArchiveDataAndStorageCaps(t *testing.T) {
 				t.Errorf("recorded = %d, want %d", tt.budget.recorded, tt.wantRecord)
 			}
 		})
+	}
+}
+
+func TestArchiveDoesNotUploadAfterDownloadExhaustsBudget(t *testing.T) {
+	e := newEnv()
+	info := e.resolver.infos[videoURL]
+	info.FilesizeApprox = 1
+	e.resolver.infos[videoURL] = info
+	a := e.archiver(t)
+	cap := budget.New(filepath.Join(t.TempDir(), "usage.json"), 50, budget.Day,
+		budget.WithClock(func() time.Time { return time.Date(2026, time.December, 10, 10, 0, 0, 0, time.UTC) }))
+	a.Budget = cap
+	report, err := a.Archive(t.Context(), videoURL, Options{})
+	if err != nil || len(report.Results) != 1 || report.Results[0].Status != StatusBlocked ||
+		!errors.Is(report.Results[0].Err, domain.ErrDataCap) {
+		t.Fatalf("archive result = %+v, error %v", report, err)
+	}
+	var retry *dataCapRetryError
+	wantRetry := time.Date(2026, time.December, 11, 0, 0, 0, 0, time.UTC)
+	if !errors.As(report.Results[0].Err, &retry) || !retry.retryAt.Equal(wantRetry) {
+		t.Fatalf("upload deferral = %v, want retry at %s", report.Results[0].Err, wantRetry)
+	}
+	if len(e.archive.uploaded) != 0 {
+		t.Fatal("upload exceeded remaining data budget")
+	}
+	remaining, limited, err := cap.Remaining(t.Context())
+	want := int64(50 - 5 - len(testInfo("aaaaaaaaaaa", videoURL).Raw))
+	if err != nil || !limited || remaining != want {
+		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, want)
 	}
 }
 
@@ -594,6 +630,13 @@ func (b *failingRecordBudget) Record(ctx context.Context, n int64) error {
 	}
 	b.recorded += n
 	return nil
+}
+
+func (b *failingRecordBudget) RecordIfAvailable(ctx context.Context, n int64) (bool, error) {
+	if n > 1000 {
+		return false, nil
+	}
+	return true, b.Record(ctx, n)
 }
 
 func TestArchiveStopsWhenDataCapAccountingFails(t *testing.T) {
