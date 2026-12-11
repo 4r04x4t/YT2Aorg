@@ -58,6 +58,13 @@ type Archive interface {
 	Verify(ctx context.Context, item domain.Item) error
 }
 
+// RetryAccountingArchive uploads files whose initial sizes were already
+// charged. It must call charge before each retry and before sending any bytes
+// beyond those sizes, and stop if charge returns an error.
+type RetryAccountingArchive interface {
+	UploadWithRetryCharge(ctx context.Context, item domain.Item, charge func(context.Context, int64) error) error
+}
+
 // DiskSpace reports free space for a directory.
 type DiskSpace interface {
 	Free(dir string) (bytes uint64, err error)

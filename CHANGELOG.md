@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Charge each ordinary-video upload retry against the data cap before sending it, including file
+  growth beyond the initially charged size. Stop retries that exceed the remaining budget.
+  Next: reconcile M3 and address the remaining non-hard-cap and ownership limitations.
 - Isolate each ordinary-video transfer in its own temporary work directory, preventing concurrent
   attempts from deleting or mixing each other's files. This does not resolve remote item ownership
   races. Next: coordinate M3 integration and address the remaining handoff blockers.

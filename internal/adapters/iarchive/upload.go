@@ -34,6 +34,21 @@ type localFile struct {
 // file. Bodies are streamed from disk with a known Content-Length and
 // Content-MD5. Failed requests are retried per the RetryPolicy.
 func (c *Client) Upload(ctx context.Context, item domain.Item) error {
+	return c.upload(ctx, item, nil)
+}
+
+// UploadWithRetryCharge charges retries and any growth beyond the file sizes
+// already charged by the caller before sending those bytes.
+func (c *Client) UploadWithRetryCharge(
+	ctx context.Context, item domain.Item, charge func(context.Context, int64) error,
+) error {
+	if charge == nil {
+		return errors.New("upload: missing retry charge function")
+	}
+	return c.upload(ctx, item, charge)
+}
+
+func (c *Client) upload(ctx context.Context, item domain.Item, charge func(context.Context, int64) error) error {
 	if err := c.checkUpload(item); err != nil {
 		return err
 	}
@@ -51,6 +66,16 @@ func (c *Client) Upload(ctx context.Context, item domain.Item) error {
 		total += lf.size
 	}
 	for i, lf := range files {
+		if charge != nil {
+			if lf.Size < 0 {
+				return fmt.Errorf("upload %s: negative accounted size", lf.Name)
+			}
+			if lf.size > lf.Size {
+				if err := charge(ctx, lf.size-lf.Size); err != nil {
+					return fmt.Errorf("charge upload %s: %w", lf.Name, err)
+				}
+			}
+		}
 		h := http.Header{}
 		if i == 0 {
 			h = metadataHeaders(item.Metadata)
@@ -60,7 +85,7 @@ func (c *Client) Upload(ctx context.Context, item domain.Item) error {
 		if i < len(files)-1 {
 			h.Set("x-archive-queue-derive", "0")
 		}
-		if err := c.putFile(ctx, item.Identifier, lf, h); err != nil {
+		if err := c.putFile(ctx, item.Identifier, lf, h, charge); err != nil {
 			return err
 		}
 	}
@@ -88,7 +113,7 @@ func (c *Client) Append(ctx context.Context, item domain.Item) error {
 		if index < len(files)-1 {
 			header.Set("x-archive-queue-derive", "0")
 		}
-		if err := c.putFile(ctx, item.Identifier, file, header); err != nil {
+		if err := c.putFile(ctx, item.Identifier, file, header, nil); err != nil {
 			return err
 		}
 	}
@@ -150,13 +175,20 @@ func fileMD5(f *os.File, size int64) (string, error) {
 }
 
 // putFile uploads one file. extra holds the per-request IA headers.
-func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header) error {
+func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, charge func(context.Context, int64) error) error {
 	sum, err := fileMD5(lf.f, lf.size)
 	if err != nil {
 		return fmt.Errorf("upload %s: %w", lf.Name, err)
 	}
 	u := c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/")
+	attempt := 0
 	resp, err := c.do(ctx, func(ctx context.Context) (*http.Request, error) {
+		if attempt > 0 && charge != nil {
+			if err := charge(ctx, lf.size); err != nil {
+				return nil, fmt.Errorf("charge upload retry %s: %w", lf.Name, err)
+			}
+		}
+		attempt++
 		// A fresh reader per attempt: ReadAt is safe even if a previous
 		// attempt's transport goroutine is still finishing.
 		var body io.Reader = http.NoBody

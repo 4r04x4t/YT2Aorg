@@ -202,6 +202,53 @@ func TestUploadRetries(t *testing.T) {
 	}
 }
 
+func TestUploadChargesRetriesAndGrowthBeforeSending(t *testing.T) {
+	denied := errors.New("budget unavailable")
+	for _, tt := range []struct {
+		name        string
+		accounted   int64
+		denyAt      int
+		wantCharges string
+		wantTries   int
+	}{
+		{"retry accepted", 5, 0, "[5]", 2},
+		{"retry denied", 5, 1, "[5]", 1},
+		{"growth and retry", 2, 0, "[3 5]", 2},
+		{"growth denied", 2, 1, "[3]", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+			item.Files[0].Size = tt.accounted
+			fake := newFakeIA(t)
+			fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+				if attempt == 1 {
+					slowDown(w)
+					return true
+				}
+				return false
+			}
+			c, _ := newTestClient(t, fake)
+			var charges []int64
+			err := c.UploadWithRetryCharge(t.Context(), item, func(_ context.Context, n int64) error {
+				charges = append(charges, n)
+				if len(charges) == tt.denyAt {
+					return denied
+				}
+				return nil
+			})
+			if (tt.denyAt != 0 && !errors.Is(err, denied)) || (tt.denyAt == 0 && err != nil) {
+				t.Fatalf("upload error = %v", err)
+			}
+			fake.mu.Lock()
+			tries := fake.attempts["/"+item.Identifier+"/a.webm"]
+			fake.mu.Unlock()
+			if fmt.Sprint(charges) != tt.wantCharges || tries != tt.wantTries {
+				t.Fatalf("charges=%v attempts=%d, want %s/%d", charges, tries, tt.wantCharges, tt.wantTries)
+			}
+		})
+	}
+}
+
 func s3Error(code int, s3code, msg string) func(http.ResponseWriter) {
 	return func(w http.ResponseWriter) {
 		w.WriteHeader(code)

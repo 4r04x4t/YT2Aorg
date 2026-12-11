@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -604,6 +609,146 @@ func TestArchiveDoesNotUploadAfterDownloadExhaustsBudget(t *testing.T) {
 	want := int64(50 - 5 - len(testInfo("aaaaaaaaaaa", videoURL).Raw))
 	if err != nil || !limited || remaining != want {
 		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, want)
+	}
+}
+
+type retryChargeArchive struct {
+	*fakeArchive
+	attempts int
+}
+
+func (a *retryChargeArchive) Upload(ctx context.Context, item domain.Item) error {
+	a.attempts += 2
+	return a.fakeArchive.Upload(ctx, item)
+}
+
+func (a *retryChargeArchive) UploadWithRetryCharge(
+	ctx context.Context, item domain.Item, charge func(context.Context, int64) error,
+) error {
+	a.attempts++
+	if err := charge(ctx, 200); err != nil {
+		return err
+	}
+	a.attempts++
+	return a.fakeArchive.Upload(ctx, item)
+}
+
+func TestArchiveChargesUploadRetries(t *testing.T) {
+	firstCharge := int64(5+len(testInfo("aaaaaaaaaaa", videoURL).Raw)) + int64(5+len(`{"scrubbed":true}`))
+	for _, tt := range []struct {
+		name        string
+		limit       int64
+		wantStatus  Status
+		wantAttempt int
+		wantUsed    int64
+	}{
+		{"retry fits", firstCharge + 200, StatusDone, 2, firstCharge + 200},
+		{"retry exceeds cap", firstCharge + 199, StatusBlocked, 1, firstCharge},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv()
+			a := e.archiver(t)
+			store := &retryChargeArchive{fakeArchive: e.archive}
+			a.Store = store
+			cap := budget.New(filepath.Join(t.TempDir(), "usage.json"), tt.limit, budget.Day)
+			a.Budget = cap
+			report, err := a.Archive(t.Context(), videoURL, Options{})
+			if err != nil || len(report.Results) != 1 || report.Results[0].Status != tt.wantStatus {
+				t.Fatalf("report=%+v err=%v, want %s", report, err, tt.wantStatus)
+			}
+			if tt.wantStatus == StatusBlocked && !errors.Is(report.Results[0].Err, domain.ErrDataCap) {
+				t.Fatalf("blocked reason = %v", report.Results[0].Err)
+			}
+			remaining, _, err := cap.Remaining(t.Context())
+			if err != nil || tt.limit-remaining != tt.wantUsed || store.attempts != tt.wantAttempt {
+				t.Fatalf("used=%d attempts=%d err=%v, want %d/%d",
+					tt.limit-remaining, store.attempts, err, tt.wantUsed, tt.wantAttempt)
+			}
+		})
+	}
+}
+
+type testRetryIA struct {
+	*fakeArchive
+	client *iarchive.Client
+}
+
+func (a *testRetryIA) Upload(ctx context.Context, item domain.Item) error {
+	return a.client.Upload(ctx, item)
+}
+
+func (a *testRetryIA) UploadWithRetryCharge(
+	ctx context.Context, item domain.Item, charge func(context.Context, int64) error,
+) error {
+	return a.client.UploadWithRetryCharge(ctx, item, charge)
+}
+
+func TestArchiveAccountsActualHTTPUploadRetry(t *testing.T) {
+	firstCharge := int64(5+len(testInfo("aaaaaaaaaaa", videoURL).Raw)) + int64(5+len(`{"scrubbed":true}`))
+	for _, tt := range []struct {
+		name       string
+		retryRoom  int64
+		wantStatus Status
+		wantHits   int32
+	}{
+		{"retry fits", 5, StatusDone, 3},
+		{"retry exceeds cap", 4, StatusBlocked, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if hits.Add(1) == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			defer server.Close()
+			client, err := iarchive.New(iarchive.Credentials{AccessKey: "test-access", SecretKey: "test-secret"},
+				iarchive.WithArchiveURL(server.URL), iarchive.WithS3URL(server.URL),
+				iarchive.WithHTTPClient(server.Client()),
+				iarchive.WithRetry(iarchive.RetryPolicy{MaxAttempts: 2}),
+				iarchive.WithSleep(func(context.Context, time.Duration) error { return nil }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := newEnv()
+			info := e.resolver.infos[videoURL]
+			info.FilesizeApprox = 1
+			e.resolver.infos[videoURL] = info
+			a := e.archiver(t)
+			a.Store = &testRetryIA{fakeArchive: e.archive, client: client}
+			limit := firstCharge + tt.retryRoom
+			cap := budget.New(filepath.Join(t.TempDir(), "usage.json"), limit, budget.Day)
+			a.Budget = cap
+			report, err := a.Archive(t.Context(), videoURL, Options{})
+			if err != nil || len(report.Results) != 1 || report.Results[0].Status != tt.wantStatus {
+				t.Fatalf("report=%+v err=%v, want %s", report, err, tt.wantStatus)
+			}
+			remaining, _, err := cap.Remaining(t.Context())
+			wantUsed := firstCharge
+			if tt.wantStatus == StatusDone {
+				wantUsed += 5
+			}
+			if err != nil || limit-remaining != wantUsed || hits.Load() != tt.wantHits {
+				t.Fatalf("used=%d requests=%d err=%v, want %d/%d",
+					limit-remaining, hits.Load(), err, wantUsed, tt.wantHits)
+			}
+		})
+	}
+}
+
+func TestArchiveWithCapRejectsStoreWithoutRetryAccounting(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	a.Store = struct{ ports.Archive }{e.archive}
+	a.Budget = budget.New(filepath.Join(t.TempDir(), "usage.json"), 1000, budget.Day)
+	report, err := a.Archive(t.Context(), videoURL, Options{})
+	if err != nil || len(report.Results) != 1 || report.Results[0].Status != StatusFailed ||
+		report.Results[0].Err == nil || !strings.Contains(report.Results[0].Err.Error(), "retry accounting") {
+		t.Fatalf("report=%+v err=%v, want retry-accounting failure", report, err)
+	}
+	if len(e.archive.uploaded) != 0 {
+		t.Fatal("store without retry accounting uploaded data")
 	}
 }
 
