@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Refreshed the continuation handoff with transfer-directory isolation and current M3 conflicts.
 - Refreshed the continuation handoff with the upload budget recheck and its remaining limitations.
 - Refreshed the continuation handoff with quota-state validation and cross-process accounting limits.
 - Refreshed the continuation handoff with the merged queue and data-cap safeguards and their limits.
