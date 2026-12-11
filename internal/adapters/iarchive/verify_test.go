@@ -112,6 +112,37 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestVerifyEmptyFileRequiresKnownRemoteSize(t *testing.T) {
+	tests := []struct {
+		name    string
+		size    string
+		wantErr bool
+	}{
+		{"missing", "", true},
+		{"null", `,"size":null`, true},
+		{"empty string", `,"size":""`, true},
+		{"numeric zero", `,"size":0`, false},
+		{"string zero", `,"size":"0"`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := testItem(t, map[string]string{"empty.txt": ""}, "empty.txt")
+			fake := newFakeIA(t)
+			fake.setItem(item.Identifier, `{"files":[{"name":"empty.txt"`+tt.size+`}]}`)
+			var sleeps []time.Duration
+			c, _ := newTestClient(t, fake, WithSleep(stopAfter(0, &sleeps)))
+			err := c.Verify(t.Context(), item)
+			if tt.wantErr {
+				if !errors.Is(err, ErrNotVerified) || !strings.Contains(err.Error(), "size unavailable") {
+					t.Fatalf("err = %v, want unknown-size verification failure", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestVerifyRequiresReadableRegularLocalFile(t *testing.T) {
 	dir := t.TempDir()
 	for _, path := range []string{filepath.Join(dir, "deleted"), dir} {

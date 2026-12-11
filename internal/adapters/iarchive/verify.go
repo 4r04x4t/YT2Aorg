@@ -131,8 +131,10 @@ func compareFiles(want []expectedFile, remote []iaFile) []string {
 			missing = append(missing, w.name+" (not listed)")
 		case duplicates[w.name]:
 			missing = append(missing, w.name+" (listed more than once)")
-		case int64(r.Size) != w.size:
-			missing = append(missing, fmt.Sprintf("%s (size %d, want %d)", w.name, r.Size, w.size))
+		case !r.Size.known:
+			missing = append(missing, w.name+" (size unavailable)")
+		case r.Size.value != w.size:
+			missing = append(missing, fmt.Sprintf("%s (size %d, want %d)", w.name, r.Size.value, w.size))
 		case r.MD5 != "" && w.md5 != "" && !strings.EqualFold(r.MD5, w.md5):
 			missing = append(missing, w.name+" (md5 differs)")
 		}
