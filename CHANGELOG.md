@@ -90,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Serialize data-cap usage-file updates across current-version processes to avoid losing recorded
+  bytes; transfer reservations are still not shared across processes.
 - Require usage reconciliation when changing between daily and monthly data caps within a month,
   rather than silently restoring the whole budget.
 - Reject invalid or future data-cap usage periods and missing counts rather than silently resetting

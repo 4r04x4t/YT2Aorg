@@ -87,6 +87,11 @@ Changing `data_cap.period` between daily and monthly within a month requires rec
 file for the new period first; the previous period's total alone cannot establish the new total.
 After a calendar-month boundary, an older period can roll over normally.
 
+Usage-file writes are serialized between current-version processes using an adjacent `.lock` file
+on supported systems (Linux, macOS, Windows and the supported BSDs). Keep this file in place while
+processes are running, and use a filesystem with reliable advisory locking. This prevents lost
+recorded updates, but separate processes still do not coordinate transfer reservations.
+
 If measuring or recording usage fails, the current ordinary-video transfer fails and the shared
 archiver refuses further ordinary-video downloads and uploads for the rest of that process;
 downloads already in progress may continue.
