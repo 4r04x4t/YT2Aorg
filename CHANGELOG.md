@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Require live streams to be reported public and recheck access before segment and chat publication,
+  retaining pending segments when checks fail. Unlisted or unknown availability is blocked;
+  changes between checks or within a segment still cannot be ruled out.
 - Block queued video retries from modifying matching existing items based solely on a stored
   identifier; automatic interrupted-upload recovery requires ownership verification.
 - Treat percent signs and underscores literally in channel searches, consistent with job searches.

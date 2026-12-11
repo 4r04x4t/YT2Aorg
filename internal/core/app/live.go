@@ -58,9 +58,7 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	if err := checkLiveAccess(info, options); err != nil {
-		blocked := result.fail(err)
-		blocked.Status = StatusBlocked
-		return Report{Results: []Result{blocked}}, nil
+		return Report{Results: []Result{liveFailure(result, err)}}, nil
 	}
 	result.Identifier = a.Items.Identifier(info)
 	result.Title = info.Title
@@ -86,8 +84,8 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 		return Report{Results: []Result{result.fail(err)}}, nil
 	}
 	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
-	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found); err != nil {
-		return Report{Results: []Result{result.fail(err)}}, nil
+	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found, options); err != nil {
+		return Report{Results: []Result{liveFailure(result, err)}}, nil
 	}
 	resume, err := a.Segments.NextLiveSegmentSequence(ctx, a.Job.ID)
 	if err != nil {
@@ -99,13 +97,13 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 		Fetch: options.Fetch, SegmentDuration: a.segmentDuration(),
 		ResumeSequence: resume, Chat: a.Chat,
 	}, func(callbackCtx context.Context, segment domain.LiveSegment) error {
-		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found)
+		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found, options)
 	})
 	if err != nil {
-		return Report{Results: []Result{result.fail(fmt.Errorf("record live stream: %w", err))}}, nil
+		return Report{Results: []Result{liveFailure(result, fmt.Errorf("record live stream: %w", err))}}, nil
 	}
-	if err := a.processLiveFiles(ctx, result, recorded.Files); err != nil {
-		return Report{Results: []Result{result.fail(err)}}, nil
+	if err := a.processLiveFiles(ctx, result, info, recorded.Files, options); err != nil {
+		return Report{Results: []Result{liveFailure(result, err)}}, nil
 	}
 	if recorded.CoverageKnown {
 		a.Job.LiveFromStart = recorded.LiveFromStart
@@ -126,12 +124,36 @@ func skipExistingLiveItem(segments []domain.LiveSegment, existing domain.Existin
 }
 
 func checkLiveAccess(info domain.Info, options Options) error {
-	if info.Availability == "needs_auth" {
-		return fmt.Errorf("%w (%s)", domain.ErrAccessUnverified, info.Availability)
+	switch info.Availability {
+	case "public", "subscriber_only", "premium_only":
+	default:
+		return domain.ErrAccessUnverified
 	}
 	// Live publication does not yet support per-channel authorization.
 	options.IncludeMembersOnly = false
 	return checkAccessPolicy(info, options)
+}
+
+func liveFailure(result Result, err error) Result {
+	result = result.fail(err)
+	if errors.Is(err, domain.ErrMembersOnly) {
+		result.Status = StatusBlocked
+	}
+	return result
+}
+
+func (a *LiveArchiver) recheckLiveAccess(ctx context.Context, url string, original domain.Info, options Options) error {
+	current, err := a.Resolver.Probe(ctx, url, options.Fetch)
+	if err != nil {
+		return fmt.Errorf("recheck live access: %w", err)
+	}
+	if current.ID != original.ID || current.Extractor != original.Extractor {
+		return fmt.Errorf("%w: live metadata identity changed", domain.ErrAccessUnverified)
+	}
+	if err := checkLiveAccess(current, options); err != nil {
+		return fmt.Errorf("recheck live access: %w", err)
+	}
+	return nil
 }
 
 func (a *LiveArchiver) recoverLiveSegments(
@@ -141,10 +163,11 @@ func (a *LiveArchiver) recoverLiveSegments(
 	metadata domain.Metadata,
 	segments []domain.LiveSegment,
 	found bool,
+	options Options,
 ) error {
 	for _, segment := range segments {
 		if segment.UploadedAt.IsZero() {
-			if err := a.uploadSegment(ctx, result, info, metadata, segment, found); err != nil {
+			if err := a.uploadSegment(ctx, result, info, metadata, segment, found, options); err != nil {
 				return fmt.Errorf("recover live segment: %w", err)
 			}
 		}
@@ -159,6 +182,7 @@ func (a *LiveArchiver) uploadSegment(
 	metadata domain.Metadata,
 	segment domain.LiveSegment,
 	knownItem bool,
+	options Options,
 ) error {
 	path, err := a.privateSegmentPath(segment.Path)
 	if err != nil {
@@ -192,6 +216,9 @@ func (a *LiveArchiver) uploadSegment(
 	}
 	if err := a.Archive.Verify(ctx, item); err == nil {
 		return a.finishSegment(ctx, segment, path)
+	}
+	if err := a.recheckLiveAccess(ctx, result.URL, info, options); err != nil {
+		return err
 	}
 	a.emit(EventUploading, *result)
 	_, found, err := a.Archive.Find(ctx, info)
@@ -229,10 +256,15 @@ func setLiveCoverage(metadata domain.Metadata, known, fromStart bool, capturedAt
 func (a *LiveArchiver) processLiveFiles(
 	ctx context.Context,
 	result Result,
+	info domain.Info,
 	rawFiles []domain.File,
+	options Options,
 ) error {
 	if (a.Chat == "" || a.Chat == domain.ChatOff) || len(rawFiles) == 0 {
 		return nil
+	}
+	if err := a.recheckLiveAccess(ctx, result.URL, info, options); err != nil {
+		return err
 	}
 	if a.ChatProcessor == nil {
 		return errors.New("live chat processor is nil")

@@ -76,11 +76,14 @@ video-only live streams, and does not repair previously saved segments or guaran
 audio throughout a recording. Separate formats, resume and resource-limit safeguards still need
 end-to-end verification. Do not rely on live archives until these issues are fixed.
 
-Before recording, streams marked subscriber-only or premium-only are blocked even when
-`--include-members-only` is set; streams marked `needs_auth` are blocked because their access
-conditions are unclear. Age-restricted streams require a cookie file. This check is only at the
-initial probe: it does not yet revalidate a scheduled stream at its start or track access changes
-during recording, so it is not a complete safeguard against publishing restricted content.
+Only streams reported as `public` may be recorded or published. Subscriber-only and premium-only
+streams are blocked even with `--include-members-only`; private, unlisted, `needs_auth`, missing
+or unknown availability is also blocked. This conservative policy can block otherwise accessible
+streams when the source does not report availability. Age-restricted streams require a cookie
+file. Access is checked initially,
+before publishing each new or pending segment, and before publishing live chat. An unavailable probe
+or changed identity stops publication and retains pending segments. Access can still change between
+checks or within a segment, so this is not a complete safeguard against publishing restricted content.
 
 Running streams are queued as live jobs. The intended behavior is to request the platform's
 available beginning, stream-copy 45-minute segments, append each verified segment to one item and
