@@ -135,6 +135,8 @@ type ChannelStore interface {
 	AddPendingChannelItems(ctx context.Context, channelID string, items []ChannelFeedItem) error
 	ListPendingChannelItems(ctx context.Context, channelID string, afterSequence int64) ([]PendingChannelItem, error)
 	RemovePendingChannelItem(ctx context.Context, channelID string, item ChannelFeedItem) error
+	ListChannelBackfillChecks(ctx context.Context, channelID string) (map[string]time.Time, error)
+	SetChannelBackfillCheck(ctx context.Context, channelID, section string, next time.Time) error
 }
 
 // ChannelFeedItem is one public feed entry.

@@ -566,7 +566,7 @@ func TestMigrationUpgradesVersionOneStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_pending_items`); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_backfill_state; DROP TABLE channel_pending_items`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_observations`); err != nil {

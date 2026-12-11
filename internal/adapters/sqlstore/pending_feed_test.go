@@ -51,7 +51,7 @@ func openMigratedPendingFeedStore(t *testing.T) *Store {
 	if err := store.UpsertChannel(t.Context(), channel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_pending_items; PRAGMA user_version = 9`); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_backfill_state; DROP TABLE channel_pending_items; PRAGMA user_version = 9`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

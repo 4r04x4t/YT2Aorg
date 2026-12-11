@@ -25,6 +25,8 @@ var (
 	errSiteCooling             = errors.New("site cooldown active")
 )
 
+const backfillInterval = 24 * time.Hour
+
 // Observer discovers new public videos, applies schedule and daily limits, and
 // enqueues durable jobs. It never downloads media itself.
 type Observer struct {
@@ -257,27 +259,31 @@ func (o *Observer) channelItems(
 ) ([]ports.ChannelFeedItem, string, string, error) {
 	items := []ports.ChannelFeedItem{}
 	etag, modified := channel.FeedETag, channel.FeedLastModified
-	if o.Feed != nil && channelIDURL(channel.ID) {
+	feedAvailable := o.Feed != nil && channelIDURL(channel.ID)
+	if feedAvailable {
 		feed, err := o.Feed.Fetch(ctx, channel, etag, modified)
 		if err == nil {
 			etag, modified = feed.ETag, feed.LastModified
 			if !feed.NotModified {
 				items = append(items, feed.Items...)
 			}
-		} else if !errors.Is(err, domain.ErrUnsupportedURL) {
-			return nil, etag, modified, err
+		} else {
+			if !errors.Is(err, domain.ErrUnsupportedURL) {
+				return nil, etag, modified, err
+			}
+			feedAvailable = false
 		}
 	}
-	if channel.Options.Backfill || o.Feed == nil || !channelIDURL(channel.ID) {
+	if feedAvailable && channel.Options.Backfill {
+		if err := o.backfillDueSections(ctx, channel, fetch); err != nil {
+			return nil, etag, modified, err
+		}
+	} else if !feedAvailable {
 		entries, err := o.backfillEntries(ctx, channel, fetch)
 		if err != nil {
 			return nil, etag, modified, err
 		}
-		for _, entry := range entries {
-			items = append(items, ports.ChannelFeedItem{
-				ID: entry.ID, URL: entry.URL, Title: entry.Title,
-			})
-		}
+		items = append(items, feedItemsFromEntries(entries)...)
 	}
 	return items, etag, modified, nil
 }
@@ -305,14 +311,7 @@ func (o *Observer) backfillEntries(
 	var entries []ports.Entry
 	seen := make(map[string]bool)
 	for _, url := range urls {
-		paused, err := o.sitePaused(ctx, url)
-		if err != nil {
-			return nil, err
-		}
-		if paused {
-			return nil, errSiteCooling
-		}
-		found, err := o.Resolver.Entries(ctx, url, fetch)
+		found, err := o.sectionEntries(ctx, url, fetch)
 		if err != nil {
 			return nil, err
 		}
@@ -325,6 +324,67 @@ func (o *Observer) backfillEntries(
 		}
 	}
 	return entries, nil
+}
+
+func (o *Observer) backfillDueSections(ctx context.Context, channel domain.Channel, fetch domain.FetchOptions) error {
+	checks, err := o.Channels.ListChannelBackfillChecks(ctx, channel.ID)
+	if err != nil {
+		return fmt.Errorf("list backfill schedule: %w", err)
+	}
+	target, err := links.Parse(channel.URL)
+	if err != nil {
+		return err
+	}
+	sections := make([]links.Section, 0, len(channel.Options.Sections))
+	seen := make(map[links.Section]bool)
+	for _, name := range channel.Options.Sections {
+		if section, ok := links.ParseSection(name); ok && !seen[section] {
+			sections = append(sections, section)
+			seen[section] = true
+		}
+	}
+	if len(sections) == 0 {
+		sections = links.DefaultSections()
+	}
+	for _, section := range sections {
+		if checks[string(section)].After(o.now()) {
+			continue
+		}
+		urls := links.SectionURLs(target, []links.Section{section})
+		if len(urls) != 1 {
+			return errors.New("cannot construct backfill section URL")
+		}
+		entries, err := o.sectionEntries(ctx, urls[0], fetch)
+		if err != nil {
+			return err
+		}
+		if err := o.Channels.AddPendingChannelItems(ctx, channel.ID, feedItemsFromEntries(entries)); err != nil {
+			return fmt.Errorf("save backfill items: %w", err)
+		}
+		if err := o.Channels.SetChannelBackfillCheck(ctx, channel.ID, string(section), o.now().Add(backfillInterval)); err != nil {
+			return fmt.Errorf("save backfill schedule: %w", err)
+		}
+	}
+	return nil
+}
+
+func (o *Observer) sectionEntries(ctx context.Context, url string, fetch domain.FetchOptions) ([]ports.Entry, error) {
+	paused, err := o.sitePaused(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if paused {
+		return nil, errSiteCooling
+	}
+	return o.Resolver.Entries(ctx, url, fetch)
+}
+
+func feedItemsFromEntries(entries []ports.Entry) []ports.ChannelFeedItem {
+	items := make([]ports.ChannelFeedItem, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, ports.ChannelFeedItem{ID: entry.ID, URL: entry.URL, Title: entry.Title})
+	}
+	return items
 }
 
 type observerItemResult struct {

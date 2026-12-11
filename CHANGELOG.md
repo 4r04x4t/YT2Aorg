@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   daily limits do not silently discard items when feeds return 304 or change.
 - Share durable bot-check cooldowns between channel observers and download workers, retaining
   pending items for retry.
+- Schedule YouTube backfill per section with a daily refresh, preserving successful sections across
+  retries and restarts; unsupported feeds fall back to section discovery.
 - The Telegram session list shows expiry and active cooldown times without exposing cookies.
 - Uploaded metadata retains only common non-authentication HTTP headers, dropping credentials,
   signed referrers and malformed header structures.

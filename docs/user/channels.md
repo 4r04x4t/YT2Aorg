@@ -28,7 +28,7 @@ default sections are Videos, Shorts and Live.
 | `--quiet 22:00-06:00` | Pause new site requests in local time |
 | `--max-videos 20` | Daily video limit; `0` is unlimited |
 | `--max-bytes 50GiB` | Download-plus-upload estimate limit; `0` is unlimited |
-| `--backfill` | Scan selected `--flat-playlist` sections for older videos |
+| `--backfill` | Scan selected `--flat-playlist` sections for older videos and refresh them daily |
 | `--chat off` | Live-chat mode: `off`, `messages` or `messages+avatars` |
 | `--auto=false` | Store the source without automatic archiving |
 
@@ -48,6 +48,8 @@ Public-to-members-only or deleted availability changes are persisted for inspect
 Discovered items are retained for retry after transient errors or daily-limit deferrals, even if
 they later disappear from the feed. A bot check pauses new observer scans and defers queued jobs
 for the affected site; in-flight requests may finish. The cooldown survives a restart.
+YouTube backfill sections are tracked independently, so a failed section can retry without
+repeating completed sections. Sources without a supported feed still use section scans each interval.
 
 Running streams are queued as live jobs. The recorder requests the platform's available beginning,
 stream-copies 45-minute segments, appends each verified segment to one item and deletes it before

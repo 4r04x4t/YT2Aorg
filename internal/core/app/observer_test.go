@@ -30,6 +30,20 @@ type coolingBackfillResolver struct {
 	calls int
 }
 
+type trackingBackfillResolver struct {
+	*fakeResolver
+	calls []string
+	fail  map[string]error
+}
+
+func (r *trackingBackfillResolver) Entries(ctx context.Context, url string, fetch domain.FetchOptions) ([]ports.Entry, error) {
+	r.calls = append(r.calls, url)
+	if err := r.fail[url]; err != nil {
+		return nil, err
+	}
+	return r.fakeResolver.Entries(ctx, url, fetch)
+}
+
 func (r *coolingBackfillResolver) Entries(ctx context.Context, _ string, _ domain.FetchOptions) ([]ports.Entry, error) {
 	r.calls++
 	if err := r.store.PauseSite(ctx, "youtube.com", r.until); err != nil {
@@ -800,6 +814,151 @@ func TestObserverBackfillsEverySelectedSection(t *testing.T) {
 	requireObserverCounts(t, report, 2)
 	if jobs := mustObserverJobs(t, store); len(jobs) != 2 {
 		t.Fatalf("backfill jobs = %+v", jobs)
+	}
+}
+
+func TestObserverBackfillScheduleSurvivesPartialFailureAndRestart(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store, path := openObserverStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.Options.Backfill = true
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	videos, streams, shorts := channel.URL+"/videos", channel.URL+"/streams", channel.URL+"/shorts"
+	one, two, three := "https://example.test/one", "https://example.test/two", "https://example.test/three"
+	failure := errors.New("temporary section failure")
+	resolver := &trackingBackfillResolver{
+		fakeResolver: &fakeResolver{
+			entries: map[string][]ports.Entry{
+				videos:  {{ID: "one", Extractor: "youtube", URL: one}},
+				streams: {{ID: "two", Extractor: "youtube", URL: two}},
+				shorts:  {{ID: "three", Extractor: "youtube", URL: three}},
+			},
+			infos: map[string]domain.Info{
+				one:   {ID: "one", Extractor: "youtube", WebpageURL: one, Availability: "public"},
+				two:   {ID: "two", Extractor: "youtube", WebpageURL: two, Availability: "public"},
+				three: {ID: "three", Extractor: "youtube", WebpageURL: three, Availability: "public"},
+			},
+		},
+		fail: map[string]error{streams: failure},
+	}
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: &conditionalChannelFeed{result: ports.ChannelFeedResult{ETag: `"v1"`}},
+		Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now: func() time.Time { return now },
+	}
+	report, err := observer.Scan(t.Context())
+	if !errors.Is(err, failure) || report.Queued != 1 {
+		t.Fatalf("partial backfill = %+v, %v", report, err)
+	}
+	now = now.Add(16 * time.Minute)
+	reopened := reopenObserverStore(t, store, path, func() time.Time { return now })
+	observer.Channels, observer.Jobs = reopened, reopened
+	delete(resolver.fail, streams)
+	if report := mustObserverScan(t, &observer); report.Queued != 1 {
+		t.Fatalf("backfill retry = %+v", report)
+	}
+	if len(resolver.calls) != 3 || resolver.calls[0] != videos || resolver.calls[1] != streams || resolver.calls[2] != streams {
+		t.Fatalf("completed section was scanned again: %v", resolver.calls)
+	}
+	now = now.Add(16 * time.Minute)
+	_ = mustObserverScan(t, &observer)
+	if len(resolver.calls) != 3 {
+		t.Fatalf("backfill repeated on the next scan: %v", resolver.calls)
+	}
+	addObserverBackfillSection(t, reopened, channel.ID, "shorts", now)
+	if report := mustObserverScan(t, &observer); report.Queued != 1 || len(resolver.calls) != 4 || resolver.calls[3] != shorts {
+		t.Fatalf("new section was not backfilled: report=%+v calls=%v", report, resolver.calls)
+	}
+	now = now.Add(25 * time.Hour)
+	_ = mustObserverScan(t, &observer)
+	if len(resolver.calls) != 7 || len(mustObserverJobs(t, reopened)) != 3 {
+		t.Fatalf("periodic refresh or deduplication failed: calls=%v", resolver.calls)
+	}
+}
+
+func reopenObserverStore(t *testing.T, store *sqlstore.Store, path string, now func() time.Time) *sqlstore.Store {
+	t.Helper()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	return reopened
+}
+
+func addObserverBackfillSection(t *testing.T, store *sqlstore.Store, id, section string, now time.Time) {
+	t.Helper()
+	channel := mustObserverChannel(t, store, id)
+	channel.Options.Sections = append(channel.Options.Sections, section)
+	channel.NextCheck = now
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestObserverFallsBackWhenFeedIsUnsupported(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	url := "https://example.test/video"
+	resolver := &fakeResolver{
+		entries: map[string][]ports.Entry{channel.URL + "/videos": {{ID: "one", Extractor: "youtube", URL: url}}},
+		infos:   map[string]domain.Info{url: {ID: "one", Extractor: "youtube", WebpageURL: url, Availability: "public"}},
+	}
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: failingChannelFeed{err: domain.ErrUnsupportedURL},
+		Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now: func() time.Time { return now },
+	}
+	if report := mustObserverScan(t, &observer); report.Queued != 1 {
+		t.Fatalf("unsupported feed did not fall back to sections: %+v", report)
+	}
+}
+
+func TestObserverWithoutFeedKeepsScanningSections(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.Options.Backfill = true
+	channel.Options.Sections = []string{"videos"}
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	section := channel.URL + "/videos"
+	first, second := "https://example.test/one", "https://example.test/two"
+	resolver := &trackingBackfillResolver{fakeResolver: &fakeResolver{
+		entries: map[string][]ports.Entry{section: {{ID: "one", Extractor: "youtube", URL: first}}},
+		infos: map[string]domain.Info{
+			first:  {ID: "one", Extractor: "youtube", WebpageURL: first, Availability: "public"},
+			second: {ID: "two", Extractor: "youtube", WebpageURL: second, Availability: "public"},
+		},
+	}}
+	observer := Observer{
+		Channels: store, Jobs: store, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if report := mustObserverScan(t, &observer); report.Queued != 1 {
+		t.Fatalf("first scan = %+v", report)
+	}
+	resolver.entries[section] = append(resolver.entries[section], ports.Entry{ID: "two", Extractor: "youtube", URL: second})
+	now = now.Add(16 * time.Minute)
+	if report := mustObserverScan(t, &observer); report.Queued != 1 || len(resolver.calls) != 2 {
+		t.Fatalf("feedless source did not rescan: report=%+v calls=%v", report, resolver.calls)
 	}
 }
 
