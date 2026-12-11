@@ -57,6 +57,10 @@ YouTube feed and backfill entries must contain valid video IDs; their watch URLs
 rather than trusted from entries or probe metadata. Probe identities must match the observed video.
 Feed redirects are restricted to the original origin.
 
+Feed validators are saved only after all returned items are handled. Failed or quota-deferred
+items are retried on later scans while they remain in the feed. This is not a durable backlog:
+items can still be missed if they disappear from the feed before a successful scan.
+
 Live recording rejects video IDs that cannot safely form portable filenames, including path
 separators and output-template characters; it does not rename them.
 Percent signs in the work directory are treated literally by the recording output templates.

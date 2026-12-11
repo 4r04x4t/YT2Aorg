@@ -158,13 +158,6 @@ func (w *wiring) buildDefaultServer(
 		}
 	}()
 	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
-	closer = store
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, store.Close())
-			closer = nil
-		}
-	}()
 	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, shared, logger)
 	if err != nil {
 		return nil, nil, err
@@ -199,7 +192,6 @@ func (w *wiring) buildDefaultServer(
 				CookiesFile: cfg.Cookies,
 			},
 		}
-		components = append(components, dispatcher.Run)
 		components = append(components, dispatcher.Run)
 	}
 	observer := &app.Observer{

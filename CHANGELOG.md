@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Start exactly one dispatcher per configured download worker.
+- Retry feed items after probe failures or daily quota deferrals before saving feed validators.
+- Drop stale feed validators when a fresh response no longer supplies them.
 - Prevent persistent data-cap usage from wrapping around and restoring spent budget.
 - Reject metadata size estimates that overflow rather than treating wrapped values as small or unknown.
 - Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
@@ -138,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retention avoid the verified SQL-store edge cases.
 - Service installation keeps Deno executable on systemd, fixes OpenRC supervision and Alpine user
   creation, runs Unix setup as the service account, and keeps Windows service tools administrator-owned.
+- Refresh expired in-memory site cooldowns from durable storage before allowing new requests.
 
 <!-- Development handoff: queue audit Q1/Q3/Q5–Q12 changed archive, dispatcher, sqlstore, budget,
 config and wiring tests; Q4 is M2-only. Next pending M1 review step: repeat race-count after these

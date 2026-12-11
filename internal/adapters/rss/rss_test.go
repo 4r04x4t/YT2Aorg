@@ -63,6 +63,42 @@ func TestClientFetchesAndConditionallyCachesFeed(t *testing.T) {
 	}
 }
 
+func TestClientReplacesValidatorsOnFreshFeed(t *testing.T) {
+	tests := []struct {
+		name              string
+		status            int
+		etag, modified    string
+		wantETag, wantMod string
+	}{
+		{"fresh without validators", http.StatusOK, "", "", "", ""},
+		{"fresh with new etag", http.StatusOK, `"new"`, "", `"new"`, ""},
+		{"not modified without headers", http.StatusNotModified, "", "", `"old"`, "old-date"},
+		{"not modified with new etag", http.StatusNotModified, `"new"`, "", `"new"`, "old-date"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("ETag", tt.etag)
+				w.Header().Set("Last-Modified", tt.modified)
+				w.WriteHeader(tt.status)
+				if tt.status == http.StatusOK {
+					_, _ = w.Write([]byte(atomFixture))
+				}
+			}))
+			t.Cleanup(server.Close)
+			client := New(server.URL, WithHTTPClient(server.Client()))
+			result, err := client.Fetch(t.Context(), domain.Channel{ID: "UC0000000000000000000001"}, `"old"`, "old-date")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.ETag != tt.wantETag || result.LastModified != tt.wantMod {
+				t.Fatalf("validators = %q, %q; want %q, %q",
+					result.ETag, result.LastModified, tt.wantETag, tt.wantMod)
+			}
+		})
+	}
+}
+
 func TestClientRejectsInvalidChannelsAndBadResponses(t *testing.T) {
 	t.Parallel()
 
