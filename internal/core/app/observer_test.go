@@ -522,6 +522,69 @@ func TestObserverDailyByteAccountingDoesNotOverflow(t *testing.T) {
 	}
 }
 
+func TestObserverDefersUnknownSizeWhenChannelHasByteLimit(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	channel.Options.DailyBytes = 10_000
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	const url = "https://www.youtube.com/watch?v=video000001"
+	feed := &fakeChannelFeed{conditional: true, feeds: map[string]ports.ChannelFeedResult{
+		channel.ID: {ETag: `"new"`, Items: []ports.ChannelFeedItem{{ID: "video000001", URL: url}}},
+	}}
+	resolver := observerResolver(map[string]domain.Info{
+		url: {ID: "video000001", Extractor: "youtube", WebpageURL: url, Availability: "public"},
+	})
+	observer := Observer{
+		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	report, err := observer.Scan(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "size estimate") || report.Queued != 0 ||
+		len(mustObserverJobs(t, store)) != 0 {
+		t.Fatalf("unknown-size scan = %+v, %v", report, err)
+	}
+	stored := mustObserverChannel(t, store, channel.ID)
+	if stored.FeedETag != "" {
+		t.Fatalf("saved deferred feed validator: %q", stored.FeedETag)
+	}
+	now = now.Add(time.Hour)
+	info := resolver.infos[url]
+	info.FilesizeApprox = 1_000
+	resolver.infos[url] = info
+	report = mustObserverScan(t, &observer)
+	if report.Queued != 1 || mustObserverChannel(t, store, channel.ID).DailyByteCount != 2_000 {
+		t.Fatalf("known-size retry = %+v", report)
+	}
+}
+
+func TestObserverAllowsUnknownSizeWithoutChannelByteLimit(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	store := openDispatchStore(t, func() time.Time { return now })
+	channel := observerChannel(now)
+	if err := store.UpsertChannel(t.Context(), channel); err != nil {
+		t.Fatal(err)
+	}
+	const url = "https://www.youtube.com/watch?v=video000001"
+	observer := Observer{
+		Channels: store, Jobs: store,
+		Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
+			channel.ID: {Items: []ports.ChannelFeedItem{{ID: "video000001", URL: url}}},
+		}},
+		Resolver: observerResolver(map[string]domain.Info{
+			url: {ID: "video000001", Extractor: "youtube", WebpageURL: url, Availability: "public"},
+		}),
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Now:     func() time.Time { return now },
+	}
+	if report := mustObserverScan(t, &observer); report.Queued != 1 {
+		t.Fatalf("unlimited unknown-size scan = %+v", report)
+	}
+}
+
 func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 	t.Parallel()
 

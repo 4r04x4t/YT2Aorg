@@ -72,7 +72,7 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	if err != nil {
 		return Report{Results: []Result{result.fail(fmt.Errorf("check live item: %w", err))}}, nil
 	}
-	if len(segments) == 0 && found && existing.HasMedia {
+	if skipExistingLiveItem(segments, existing, found, options.FillIncomplete) {
 		return Report{Results: []Result{result.skip(existing)}}, nil
 	}
 
@@ -114,6 +114,10 @@ func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Re
 	setLiveCoverage(result.Metadata, recorded.CoverageKnown, recorded.LiveFromStart, recorded.FirstCapturedAt)
 	a.emitLiveDone(result, recorded)
 	return Report{Results: []Result{result}}, nil
+}
+
+func skipExistingLiveItem(segments []domain.LiveSegment, existing domain.ExistingItem, found, fill bool) bool {
+	return len(segments) == 0 && found && (existing.HasMedia || !fill)
 }
 
 func checkLiveAccess(info domain.Info, options Options) error {
