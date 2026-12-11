@@ -32,6 +32,9 @@ default sections are Videos, Shorts and Live.
 | `--chat off` | Live-chat mode: `off`, `messages` or `messages+avatars` |
 | `--auto=false` | Store the source without automatic archiving |
 
+Daily byte counts are estimates, not measured network usage; unknown-size items currently count
+as zero, so this setting alone is not a hard data cap.
+
 ## Manage
 
 ```bash

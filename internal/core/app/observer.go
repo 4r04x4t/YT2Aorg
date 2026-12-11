@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -274,6 +275,9 @@ func (o *Observer) processChangedItem(
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
 	}
 	size := estimatedObserverBytes(info)
+	if channel.DailyByteCount < 0 {
+		return observerItemResult{}, errors.New("channel daily byte count is negative")
+	}
 	if !observerQuotaAvailable(channel, size) {
 		return observerItemResult{skipped: 1, changed: boolValue(changed)}, nil
 	}
@@ -293,7 +297,11 @@ func (o *Observer) processChangedItem(
 		return observerItemResult{}, err
 	}
 	channel.DailyVideoCount++
-	channel.DailyByteCount += size
+	if size > math.MaxInt64-channel.DailyByteCount {
+		channel.DailyByteCount = math.MaxInt64
+	} else {
+		channel.DailyByteCount += size
+	}
 	_, err = o.Channels.UpsertObservation(ctx, observation)
 	return observerItemResult{queued: 1, changed: boolValue(changed)}, err
 }
@@ -382,7 +390,8 @@ func observerQuotaAvailable(channel *domain.Channel, bytes int64) bool {
 		return false
 	}
 	return channel.Options.DailyBytes <= 0 ||
-		channel.DailyByteCount+bytes <= channel.Options.DailyBytes
+		channel.DailyByteCount <= channel.Options.DailyBytes &&
+			bytes <= channel.Options.DailyBytes-channel.DailyByteCount
 }
 
 func estimatedObserverBytes(info domain.Info) int64 {
