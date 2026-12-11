@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// stallingServer starts a TLS server whose handler calls h and then blocks
-// until the client gives up on the request or the test ends.
 func stallingServer(t *testing.T, h func(w http.ResponseWriter, r *http.Request, hit int32)) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
@@ -24,9 +22,6 @@ func stallingServer(t *testing.T, h func(w http.ResponseWriter, r *http.Request,
 	t.Cleanup(srv.Close)
 	return srv, &hits
 }
-
-// stall blocks until the request ends.
-func stall(r *http.Request) { <-r.Context().Done() }
 
 // newDefaultTransportClient returns a client that uses the built-in HTTP
 // client with short timeouts. Only its TLS roots are patched to trust srv.
@@ -115,9 +110,12 @@ func TestDialTimeoutApplies(t *testing.T) {
 }
 
 func TestStalledResponseHeadersAreRetried(t *testing.T) {
+	// Do not return an implicit HTTP 200 while cancellation reaches the client.
+	release := make(chan struct{})
+	defer close(release)
 	srv, hits := stallingServer(t, func(_ http.ResponseWriter, r *http.Request, _ int32) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		stall(r)
+		<-release
 	})
 	c, rec := newDefaultTransportClient(t, srv, timeouts{responseHeader: 100 * time.Millisecond})
 	_, err := c.do(context.Background(), func(ctx context.Context) (*http.Request, error) {
@@ -135,9 +133,11 @@ func TestStalledResponseHeadersAreRetried(t *testing.T) {
 }
 
 func TestStalledMetadataRequestIsRetried(t *testing.T) {
-	srv, hits := stallingServer(t, func(w http.ResponseWriter, r *http.Request, hit int32) {
+	release := make(chan struct{})
+	defer close(release)
+	srv, hits := stallingServer(t, func(w http.ResponseWriter, _ *http.Request, hit int32) {
 		if hit == 1 {
-			stall(r)
+			<-release
 			return
 		}
 		_, _ = io.WriteString(w, `{"metadata":{"identifier":"x"}}`)
@@ -159,12 +159,14 @@ func TestStalledMetadataRequestIsRetried(t *testing.T) {
 }
 
 func TestStalledMetadataBodyIsRetried(t *testing.T) {
-	srv, hits := stallingServer(t, func(w http.ResponseWriter, r *http.Request, hit int32) {
+	release := make(chan struct{})
+	defer close(release)
+	srv, hits := stallingServer(t, func(w http.ResponseWriter, _ *http.Request, hit int32) {
 		if hit == 1 {
 			w.Header().Set("Content-Length", "1000")
 			_, _ = io.WriteString(w, `{"metadata":`)
 			w.(http.Flusher).Flush()
-			stall(r)
+			<-release
 			return
 		}
 		_, _ = io.WriteString(w, `{"metadata":{"identifier":"x"}}`)
@@ -183,7 +185,9 @@ func TestStalledMetadataBodyIsRetried(t *testing.T) {
 }
 
 func TestStalledFindGivesUpAfterRetries(t *testing.T) {
-	srv, hits := stallingServer(t, func(_ http.ResponseWriter, r *http.Request, _ int32) { stall(r) })
+	release := make(chan struct{})
+	defer close(release)
+	srv, hits := stallingServer(t, func(_ http.ResponseWriter, _ *http.Request, _ int32) { <-release })
 	c, _ := newDefaultTransportClient(t, srv, timeouts{request: 50 * time.Millisecond})
 	_, err := c.getJSON(context.Background(), c.archiveURL+"/metadata/x")
 	if !errors.Is(err, context.DeadlineExceeded) {
