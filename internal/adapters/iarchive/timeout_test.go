@@ -196,9 +196,12 @@ func TestStalledFindGivesUpAfterRetries(t *testing.T) {
 
 func TestCallerCancellationIsNotRetried(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	srv, hits := stallingServer(t, func(_ http.ResponseWriter, r *http.Request, _ int32) {
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	srv, hits := stallingServer(t, func(_ http.ResponseWriter, _ *http.Request, _ int32) {
 		cancel()
-		stall(r)
+		<-release
 	})
 	c, rec := newDefaultTransportClient(t, srv, timeouts{request: time.Minute})
 	if _, err := c.getJSON(ctx, c.archiveURL+"/metadata/x"); !errors.Is(err, context.Canceled) {
