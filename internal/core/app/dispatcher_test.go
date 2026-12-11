@@ -484,6 +484,12 @@ func TestDispatcherMapsTerminalResultsAndRetriesFailures(t *testing.T) {
 		maxAttempt int
 	}{
 		{
+			name:      "dry-run plan",
+			result:    Result{Status: StatusPlanned},
+			wantState: domain.JobBlocked,
+			wantKind:  "dry_run_plan",
+		},
+		{
 			name:      "already archived",
 			result:    Result{Status: StatusSkipped, Err: domain.ErrAlreadyArchived},
 			wantState: domain.JobSkipped,

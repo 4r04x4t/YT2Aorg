@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prevent live dry runs from recording, uploading or recovering segments, and stop queued dry-run
+  plans from being retried as failures.
 - Check a live stream's initially reported access restrictions before recording and pass runtime
   cookie and proxy settings to its probe and recorder. Access changes after probing remain unverified.
 - Coordinate per-site pauses across download workers in one server process and recheck cooldowns

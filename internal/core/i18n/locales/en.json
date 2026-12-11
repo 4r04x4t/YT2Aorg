@@ -190,5 +190,6 @@
   "bot.reason_space": "there is not enough private work space",
   "bot.reason_data_cap": "the configured data cap is exhausted",
   "bot.reason_generic": "manual review is required",
+  "bot.reason_dry_run_plan": "dry run completed; queued plans are not saved",
   "cli.hint.incomplete": "the item exists on archive.org but holds no video file (an interrupted upload?); if it is your item, rerun with --fill-incomplete"
 }

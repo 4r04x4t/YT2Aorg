@@ -92,6 +92,8 @@ func (b *Bot) blockedReason(lang, kind string) string {
 		return b.t(lang, "bot.reason_space")
 	case "data_cap":
 		return b.t(lang, "bot.reason_data_cap")
+	case "dry_run_plan":
+		return b.t(lang, "bot.reason_dry_run_plan")
 	default:
 		return b.t(lang, "bot.reason_generic")
 	}
