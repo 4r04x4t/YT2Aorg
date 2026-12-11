@@ -1562,6 +1562,41 @@ func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T
 	}
 }
 
+func TestDispatcherBlocksMembersOnlyEvenWhenConfigured(t *testing.T) {
+	for _, availability := range []string{"subscriber_only", "premium_only"} {
+		t.Run(availability, func(t *testing.T) {
+			store := openDispatchStore(t, time.Now)
+			job := mustDispatchEnqueue(t, store, domain.Job{
+				URL: videoURL, Options: domain.JobOptions{
+					IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookiesFile: "session.txt"},
+				},
+			})
+			e := newEnv()
+			setInfo(e, func(info *domain.Info) { info.Availability = availability })
+			archiver := e.archiver(t)
+			d := Dispatcher{
+				Store: store, Owner: "worker", LeaseTTL: time.Minute,
+				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
+					return archiver, nil
+				},
+			}
+			handled, err := d.DispatchNext(t.Context())
+			if err != nil || !handled {
+				t.Fatalf("dispatch: handled=%t err=%v", handled, err)
+			}
+			stored, err := store.Get(t.Context(), job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != domain.JobBlocked || stored.ErrorKind != "members_only" ||
+				len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
+				t.Fatalf("members-only job: %+v, downloads=%d uploads=%d",
+					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
+			}
+		})
+	}
+}
+
 func TestDispatcherRedactsJobErrors(t *testing.T) {
 	t.Parallel()
 

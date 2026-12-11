@@ -99,6 +99,12 @@ create another clone, worktree or directory**. Before editing:
   files when rechecks fail. Private, unlisted, missing and unknown availability is blocked, which
   can block otherwise accessible streams. It cannot detect access changes between probes or within
   a segment, and can block content that was public when captured. It is not complete publication safety.
+- #39 (`fix/restricted-video-publication`, `fd20c14c2e757874b1ae4d30419d53da7e148413`) was
+  open with CI pending and includes #38's history. It blocks ordinary videos marked private or
+  `needs_auth`, and prevents queued members-only publication even if globally configured.
+  Ordinary videos with missing or unlisted availability remain allowed, and direct CLI
+  `--include-members-only` does not verify per-channel ownership. These are not complete access
+  guarantees; do not imply otherwise.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.
