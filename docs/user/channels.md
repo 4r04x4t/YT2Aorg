@@ -55,6 +55,7 @@ separators and output-template characters; it does not rename them.
 Running streams are queued as live jobs. The recorder requests the platform's available beginning,
 stream-copies 45-minute segments, appends each verified segment to one item and deletes it before
 exposing the next checkpoint. A restart resumes with the first segment that has no upload marker.
+When waiting for a scheduled stream, yt-dlp checks its availability every 60 seconds.
 
 With `--chat messages`, the public chat is stored as `<id>.live_chat.json` and rendered to a
 self-contained `<id>.live_chat.html`. `--chat messages+avatars` additionally saves one bounded image

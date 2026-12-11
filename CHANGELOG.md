@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.
 - Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
