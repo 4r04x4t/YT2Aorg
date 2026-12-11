@@ -426,11 +426,7 @@ func (s *Store) List(ctx context.Context, filter domain.JobFilter, page domain.J
 	}
 	if filter.Query != "" {
 		query += ` AND (id LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\')`
-		needle := "%" + strings.NewReplacer(
-			`\`, `\\`,
-			`%`, `\%`,
-			`_`, `\_`,
-		).Replace(filter.Query) + "%"
+		needle := literalContainsPattern(filter.Query)
 		args = append(args, needle, needle)
 	}
 	query += " ORDER BY julianday(created_at) DESC, id DESC LIMIT ? OFFSET ?"
@@ -449,6 +445,14 @@ func (s *Store) List(ctx context.Context, filter domain.JobFilter, page domain.J
 		jobs = append(jobs, job)
 	}
 	return jobs, rows.Err()
+}
+
+func literalContainsPattern(query string) string {
+	return "%" + strings.NewReplacer(
+		`\`, `\\`,
+		`%`, `\%`,
+		`_`, `\_`,
+	).Replace(query) + "%"
 }
 
 // Stats summarizes all persisted jobs.

@@ -124,6 +124,33 @@ func testChannel(now time.Time) domain.Channel {
 	}
 }
 
+func TestListChannelsTreatsSearchMetacharactersLiterally(t *testing.T) {
+	t.Parallel()
+
+	store := openTestStore(t, time.Now)
+	literal := testChannel(time.Now())
+	literal.Collection = `set_one%two\three`
+	other := testChannel(time.Now())
+	other.ID = "UC0000000000000000000002"
+	other.Collection = "setXoneAtwoBthree"
+	for _, channel := range []domain.Channel{literal, other} {
+		if err := store.UpsertChannel(t.Context(), channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{"set_", "one%", `two\three`} {
+		t.Run(query, func(t *testing.T) {
+			channels, err := store.ListChannels(t.Context(), domain.ChannelFilter{Query: query}, domain.ChannelPage{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(channels) != 1 || channels[0].ID != literal.ID {
+				t.Fatalf("query %q returned %+v", query, channels)
+			}
+		})
+	}
+}
+
 func TestChannelObservationsDetectNewAndChangedVideo(t *testing.T) {
 	t.Parallel()
 
