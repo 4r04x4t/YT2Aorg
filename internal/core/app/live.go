@@ -124,8 +124,10 @@ func skipExistingLiveItem(segments []domain.LiveSegment, existing domain.Existin
 }
 
 func checkLiveAccess(info domain.Info, options Options) error {
-	if info.Availability == "needs_auth" {
-		return fmt.Errorf("%w (%s)", domain.ErrAccessUnverified, info.Availability)
+	switch info.Availability {
+	case "public", "subscriber_only", "premium_only":
+	default:
+		return domain.ErrAccessUnverified
 	}
 	// Live publication does not yet support per-channel authorization.
 	options.IncludeMembersOnly = false
