@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +17,56 @@ import (
 )
 
 const bulkURL = "https://www.youtube.com/playlist?list=PLbulk"
+
+func TestClaimsRejectArithmeticOverflow(t *testing.T) {
+	t.Run("transfer estimate", func(t *testing.T) {
+		a := &Archiver{WorkDir: "work", Disk: fakeDisk{free: math.MaxUint64}}
+		if _, err := a.claim(t.Context(), domain.Info{Filesize: math.MaxInt64}, domain.StreamsSeparate); err == nil {
+			t.Fatal("unrepresentable transfer estimate was accepted")
+		}
+	})
+	t.Run("storage limit", func(t *testing.T) {
+		a := &Archiver{MaxWorkBytes: 10}
+		if err := a.checkStorageCap(5, math.MaxUint64); err == nil {
+			t.Fatal("wrapped storage claim was accepted")
+		}
+	})
+	t.Run("reserve and disk", func(t *testing.T) {
+		a := &Archiver{WorkDir: "work", Disk: fakeDisk{free: math.MaxUint64}, ReserveBytes: 100}
+		if _, err := a.chooseDir(need{disk: math.MaxUint64 - 50}, nil); !errors.Is(err, domain.ErrNeedsSpace) {
+			t.Fatalf("chooseDir err = %v, want needs space", err)
+		}
+	})
+	t.Run("pending disk", func(t *testing.T) {
+		a := &Archiver{WorkDir: "work", Disk: fakeDisk{free: math.MaxUint64}}
+		if _, err := a.chooseDir(need{disk: 10}, map[string]uint64{"work": math.MaxUint64 - 5}); !errors.Is(err, errWait) {
+			t.Fatalf("chooseDir err = %v, want wait", err)
+		}
+	})
+	for _, tt := range []struct {
+		name    string
+		total   uint64
+		data    int64
+		request need
+	}{
+		{"total disk", math.MaxUint64 - 1, 0, need{disk: 2, data: 2}},
+		{"total data", 0, math.MaxInt64 - 1, need{disk: 1, data: 2}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &Archiver{WorkDir: "work", Disk: fakeDisk{free: math.MaxUint64}}
+			a.claims.disk = map[string]uint64{}
+			a.claims.changed = make(chan struct{})
+			a.claims.total, a.claims.data = tt.total, tt.data
+			_, _, err := a.tryClaim(t.Context(), tt.request)
+			if !errors.Is(err, errWait) {
+				t.Fatalf("tryClaim err = %v, want wait", err)
+			}
+			if a.claims.total != tt.total || a.claims.data != tt.data {
+				t.Fatalf("pending claims changed: disk=%d data=%d", a.claims.total, a.claims.data)
+			}
+		})
+	}
+}
 
 // bulkEnv returns an env whose bulkURL expands to n videos of 100 bytes.
 func bulkEnv(n int) *env {
