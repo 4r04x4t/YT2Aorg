@@ -24,9 +24,9 @@ type expectedFile struct {
 // Verify polls the Metadata API until every file of item is listed with its
 // size and, when archive.org has computed it, the same MD5 as the local file.
 // Every local file must remain readable and regular while it is hashed.
-// The verify timeout (WithVerifyPolling) includes local hashing. It gives up
-// when ctx ends or the timeout passes, wrapping ErrNotVerified and naming the
-// files still missing.
+// Local hashing follows ctx. Remote polling gives up when ctx ends or the
+// verify timeout (WithVerifyPolling) passes, wrapping ErrNotVerified and
+// naming the files still missing.
 func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	if item.Identifier == "" {
 		return errors.New("verify: empty identifier")
@@ -34,15 +34,12 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.verifyTimeout)
-	defer cancel()
 	want, err := expectedFiles(ctx, item.Files)
 	if err != nil {
-		if ctx.Err() != nil {
-			return notVerified(item.Identifier, []string{"local file hashing incomplete"}, ctx.Err())
-		}
 		return fmt.Errorf("verify %s: %w", item.Identifier, err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.verifyTimeout)
+	defer cancel()
 	missing := []string{"item not listed yet"}
 	for {
 		md, _, err := c.metadata(ctx, item.Identifier)
