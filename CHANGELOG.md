@@ -92,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Avoid overflow in the data-cap readiness warning for very large limits. Next: verify remaining
+  quota limitations and the independent roadmap blockers described in the continuation handoff.
 - Recheck and atomically charge the remaining data cap before an ordinary-video upload, blocking
   uploads when the preceding download used more budget than estimated. Retry deferrals whose reset
   boundary passed during the job instead of leaving them permanently blocked.
