@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prevent persistent data-cap usage from wrapping around and restoring spent budget.
 - Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
 - Persist terminal job state before sending completion notifications, avoiding false success
   messages when a job was cancelled or its lease was lost.

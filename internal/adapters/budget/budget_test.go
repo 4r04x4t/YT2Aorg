@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,6 +77,35 @@ func TestOverspendClampsToZero(t *testing.T) {
 	}
 	if rem, _, _ := b.Remaining(context.Background()); rem != 0 {
 		t.Errorf("remaining = %d, want 0", rem)
+	}
+}
+
+func TestUsageOverflowCannotRestoreBudget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	now := WithClock(clockAt("2026-12-10T10:00:00Z"))
+	b := New(path, 100, Day, now)
+	for range 2 {
+		if err := b.Record(context.Background(), math.MaxInt64); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened := New(path, 100, Day, now)
+	if rem, limited, err := reopened.Remaining(context.Background()); err != nil || !limited || rem != 0 {
+		t.Fatalf("remaining = %d, limited = %t, err = %v; want exhausted budget", rem, limited, err)
+	}
+}
+
+func TestNegativeStoredUsageIsRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	if err := os.WriteFile(path, []byte(`{"period":"2026-12-10","bytes":-1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := New(path, 100, Day, WithClock(clockAt("2026-12-10T10:00:00Z")))
+	if _, _, err := b.Remaining(context.Background()); err == nil {
+		t.Error("negative stored usage was accepted")
+	}
+	if err := b.Record(context.Background(), 1); err == nil {
+		t.Error("record succeeded with negative stored usage")
 	}
 }
 
