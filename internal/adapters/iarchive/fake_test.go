@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,7 @@ type fakeIA struct {
 	searchCode int
 	// searchBody, when set, is served with HTTP 200 instead of searchDocs.
 	searchBody string
+	searchHook func(http.ResponseWriter, *http.Request) bool
 
 	// puts records every successful IA-S3 PUT in order.
 	puts []put
@@ -85,10 +87,13 @@ func (f *fakeIA) serveSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f.mu.Lock()
 	f.queries = append(f.queries, q.Get("q"))
-	code, docs, body := f.searchCode, f.searchDocs, f.searchBody
+	code, docs, body, hook := f.searchCode, f.searchDocs, f.searchBody, f.searchHook
 	f.mu.Unlock()
-	if q.Get("output") != "json" || len(q["fl[]"]) == 0 {
+	if q.Get("output") != "json" || len(q["fl[]"]) == 0 || q.Get("sort[]") != "identifier asc" {
 		http.Error(w, "bad search parameters", http.StatusBadRequest)
+		return
+	}
+	if hook != nil && hook(w, r) {
 		return
 	}
 	if code != 0 {
@@ -103,7 +108,20 @@ func (f *fakeIA) serveSearch(w http.ResponseWriter, r *http.Request) {
 	if docs == nil {
 		docs = []map[string]any{}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"numFound": len(docs), "docs": docs}})
+	page := 1
+	if q.Get("page") != "" {
+		var err error
+		page, err = strconv.Atoi(q.Get("page"))
+		if err != nil || page < 1 {
+			http.Error(w, "bad search page", http.StatusBadRequest)
+			return
+		}
+	}
+	start := min((page-1)*searchRows, len(docs))
+	end := min(start+searchRows, len(docs))
+	_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{
+		"numFound": len(docs), "start": start, "docs": docs[start:end],
+	}})
 }
 
 func (f *fakeIA) servePut(w http.ResponseWriter, r *http.Request) {

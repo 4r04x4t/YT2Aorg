@@ -36,20 +36,24 @@ func TestSearchRejectsIncompleteOrMalformedResults(t *testing.T) {
 	for i := range docs {
 		docs[i] = map[string]any{"identifier": fmt.Sprintf("other-%d", i), "originalurl": "https://example.test/unrelated"}
 	}
-	truncated, err := json.Marshal(map[string]any{"response": map[string]any{"numFound": searchRows + 1, "docs": docs}})
+	truncated, err := json.Marshal(map[string]any{"response": map[string]any{"numFound": searchRows + 1, "start": 0, "docs": docs}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
 		"truncated results":   string(truncated),
-		"missing count":       `{"response":{"docs":[]}}`,
-		"missing docs":        `{"response":{"numFound":0}}`,
-		"null docs":           `{"response":{"numFound":0,"docs":null}}`,
-		"negative count":      `{"response":{"numFound":-1,"docs":[]}}`,
-		"contradictory count": `{"response":{"numFound":0,"docs":[{"identifier":"other"}]}}`,
-		"matching id missing": `{"response":{"numFound":1,"docs":[{"originalurl":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}]}}`,
-		"invalid url field":   `{"response":{"numFound":1,"docs":[{"identifier":"x","originalurl":42}]}}`,
-		"invalid url list":    `{"response":{"numFound":1,"docs":[{"identifier":"x","originalurl":["https://example.test",null]}]}}`,
+		"missing count":       `{"response":{"start":0,"docs":[]}}`,
+		"missing start":       `{"response":{"numFound":0,"docs":[]}}`,
+		"wrong start":         `{"response":{"numFound":0,"start":1,"docs":[]}}`,
+		"missing docs":        `{"response":{"numFound":0,"start":0}}`,
+		"null docs":           `{"response":{"numFound":0,"start":0,"docs":null}}`,
+		"negative count":      `{"response":{"numFound":-1,"start":0,"docs":[]}}`,
+		"short page":          `{"response":{"numFound":51,"start":0,"docs":[{"identifier":"x"}]}}`,
+		"contradictory count": `{"response":{"numFound":0,"start":0,"docs":[{"identifier":"other"}]}}`,
+		"duplicate id":        `{"response":{"numFound":2,"start":0,"docs":[{"identifier":"x"},{"identifier":"x"}]}}`,
+		"matching id missing": `{"response":{"numFound":1,"start":0,"docs":[{"originalurl":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}]}}`,
+		"invalid url field":   `{"response":{"numFound":1,"start":0,"docs":[{"identifier":"x","originalurl":42}]}}`,
+		"invalid url list":    `{"response":{"numFound":1,"start":0,"docs":[{"identifier":"x","originalurl":["https://example.test",null]}]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeIA(t)
@@ -65,11 +69,76 @@ func TestSearchRejectsIncompleteOrMalformedResults(t *testing.T) {
 
 func TestSearchAcceptsMatchInTruncatedResults(t *testing.T) {
 	fake := newFakeIA(t)
-	fake.searchBody = `{"response":{"numFound":51,"docs":[{"identifier":"existing","originalurl":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}]}}`
+	for i := range searchRows + 1 {
+		fake.searchDocs = append(fake.searchDocs, map[string]any{
+			"identifier": fmt.Sprintf("other-%03d", i), "originalurl": "https://example.test/unrelated",
+		})
+	}
+	fake.searchDocs[0] = map[string]any{"identifier": "existing", "originalurl": meInfo.WebpageURL}
 	c, _ := newTestClient(t, fake)
 	id, err := c.search(t.Context(), meInfo)
-	if err != nil || id != "existing" {
+	if err != nil || id != "existing" || len(fake.recordedQueries()) != 1 {
 		t.Fatalf("identifier=%q err=%v, want existing match", id, err)
+	}
+}
+
+func TestSearchChecksLaterPagesBeforeDeclaringAbsence(t *testing.T) {
+	for _, withMatch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("match=%t", withMatch), func(t *testing.T) {
+			fake := newFakeIA(t)
+			for i := range searchRows + 1 {
+				fake.searchDocs = append(fake.searchDocs, map[string]any{
+					"identifier": fmt.Sprintf("other-%03d", i), "originalurl": "https://example.test/unrelated",
+				})
+			}
+			if withMatch {
+				fake.searchDocs[searchRows]["originalurl"] = meInfo.WebpageURL
+			}
+			c, _ := newTestClient(t, fake)
+			id, err := c.search(t.Context(), meInfo)
+			want := ""
+			if withMatch {
+				want = fmt.Sprintf("other-%03d", searchRows)
+			}
+			if err != nil || id != want || len(fake.recordedQueries()) != 2 {
+				t.Fatalf("identifier=%q requests=%d err=%v, want %q after two pages",
+					id, len(fake.recordedQueries()), err, want)
+			}
+		})
+	}
+}
+
+func TestSearchStopsAtBoundWhenNoMatchIsFound(t *testing.T) {
+	fake := newFakeIA(t)
+	for i := range 1001 {
+		fake.searchDocs = append(fake.searchDocs, map[string]any{
+			"identifier": fmt.Sprintf("other-%04d", i), "originalurl": "https://example.test/unrelated",
+		})
+	}
+	c, _ := newTestClient(t, fake)
+	_, err := c.search(t.Context(), meInfo)
+	if !errors.Is(err, ErrSearch) || len(fake.recordedQueries()) != 20 {
+		t.Fatalf("requests=%d err=%v, want bounded search error", len(fake.recordedQueries()), err)
+	}
+}
+
+func TestSearchRejectsChangingResultCount(t *testing.T) {
+	fake := newFakeIA(t)
+	for i := range searchRows + 1 {
+		fake.searchDocs = append(fake.searchDocs, map[string]any{
+			"identifier": fmt.Sprintf("other-%03d", i), "originalurl": "https://example.test/unrelated",
+		})
+	}
+	fake.searchHook = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Query().Get("page") != "2" {
+			return false
+		}
+		fmt.Fprint(w, `{"response":{"numFound":52,"start":50,"docs":[{"identifier":"x"},{"identifier":"y"}]}}`)
+		return true
+	}
+	c, _ := newTestClient(t, fake)
+	if _, err := c.search(t.Context(), meInfo); !errors.Is(err, ErrSearch) {
+		t.Fatalf("changed count error = %v", err)
 	}
 }
 

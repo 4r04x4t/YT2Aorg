@@ -23,8 +23,10 @@ var ErrNoIdentifier = errors.New("iarchive: no identifier function configured")
 // error document or an unexpected body, so absence cannot be confirmed.
 var ErrSearch = errors.New("internet archive search failed")
 
-// searchRows is how many search hits Find inspects.
-const searchRows = 50
+const (
+	searchRows     = 50
+	searchMaxPages = 20
+)
 
 // itemMetadata is the part of a Metadata API document the client uses.
 type itemMetadata struct {
@@ -165,60 +167,93 @@ func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	q := url.Values{
 		"q":      {strings.Join(terms, " OR ")},
 		"fl[]":   {"identifier", "originalurl"},
+		"sort[]": {"identifier asc"},
 		"rows":   {strconv.Itoa(searchRows)},
 		"output": {"json"},
 	}
-	body, err := c.getJSON(ctx, c.archiveURL+"/advancedsearch.php?"+q.Encode())
-	if err != nil {
-		return "", err
+	seen := make(map[string]bool)
+	total := -1
+	for page := 0; page < searchMaxPages; page++ {
+		q.Set("page", strconv.Itoa(page+1))
+		body, err := c.getJSON(ctx, c.archiveURL+"/advancedsearch.php?"+q.Encode())
+		if err != nil {
+			return "", err
+		}
+		result, err := c.parseSearch(body, page*searchRows, total)
+		if err != nil {
+			return "", err
+		}
+		total = result.total
+		id, err := matchSearchPage(result.docs, info, seen)
+		if err != nil || id != "" {
+			return id, err
+		}
+		if page*searchRows+len(result.docs) == total {
+			return "", nil
+		}
 	}
-	return c.parseSearch(body, info)
+	return "", fmt.Errorf("%w: more than %d results; cannot confirm absence", ErrSearch, searchRows*searchMaxPages)
 }
 
-func (c *Client) parseSearch(body []byte, info domain.Info) (string, error) {
+type searchDocument struct {
+	Identifier  string          `json:"identifier"`
+	OriginalURL json.RawMessage `json:"originalurl"`
+}
+
+type searchPage struct {
+	total int
+	docs  []searchDocument
+}
+
+func (c *Client) parseSearch(body []byte, start, previousTotal int) (searchPage, error) {
 	// archive.org reports search failures (Elasticsearch outages, query
 	// syntax errors) with HTTP 200 and {"error": "..."} instead of a
 	// response; treating that as "no hits" would hide the failure.
 	var res struct {
 		Error    string `json:"error"`
 		Response *struct {
-			NumFound *int `json:"numFound"`
-			Docs     *[]struct {
-				Identifier  string          `json:"identifier"`
-				OriginalURL json.RawMessage `json:"originalurl"`
-			} `json:"docs"`
+			NumFound *int              `json:"numFound"`
+			Start    *int              `json:"start"`
+			Docs     *[]searchDocument `json:"docs"`
 		} `json:"response"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrSearch, err)
+		return searchPage{}, fmt.Errorf("%w: %w", ErrSearch, err)
 	}
 	if res.Error != "" {
-		return "", fmt.Errorf("%w: %s", ErrSearch, c.redact(res.Error))
+		return searchPage{}, fmt.Errorf("%w: %s", ErrSearch, c.redact(res.Error))
 	}
 	if res.Response == nil {
-		return "", fmt.Errorf("%w: answer has no response", ErrSearch)
+		return searchPage{}, fmt.Errorf("%w: answer has no response", ErrSearch)
 	}
-	if res.Response.NumFound == nil || res.Response.Docs == nil ||
-		*res.Response.NumFound < len(*res.Response.Docs) {
-		return "", fmt.Errorf("%w: inconsistent result count or missing documents", ErrSearch)
+	r := res.Response
+	if r.NumFound == nil || r.Start == nil || r.Docs == nil || *r.Start != start || *r.NumFound < start {
+		return searchPage{}, fmt.Errorf("%w: inconsistent result count, page or missing documents", ErrSearch)
 	}
-	for _, d := range *res.Response.Docs {
+	if previousTotal >= 0 && *r.NumFound != previousTotal {
+		return searchPage{}, fmt.Errorf("%w: result count changed during pagination", ErrSearch)
+	}
+	if len(*r.Docs) != min(searchRows, *r.NumFound-start) {
+		return searchPage{}, fmt.Errorf("%w: incomplete search page", ErrSearch)
+	}
+	return searchPage{total: *r.NumFound, docs: *r.Docs}, nil
+}
+
+func matchSearchPage(docs []searchDocument, info domain.Info, seen map[string]bool) (string, error) {
+	for _, d := range docs {
+		if strings.TrimSpace(d.Identifier) == "" || seen[d.Identifier] {
+			return "", fmt.Errorf("%w: missing or duplicate item identifier", ErrSearch)
+		}
+		seen[d.Identifier] = true
 		urls, err := stringOrList(d.OriginalURL)
 		if err != nil {
 			return "", fmt.Errorf("%w: invalid originalurl: %w", ErrSearch, err)
 		}
 		for _, u := range urls {
 			if matchesVideo(u, info) {
-				if strings.TrimSpace(d.Identifier) == "" {
-					return "", fmt.Errorf("%w: matching item has no identifier", ErrSearch)
-				}
 				return d.Identifier, nil
 			}
 		}
-	}
-	if *res.Response.NumFound > len(*res.Response.Docs) {
-		return "", fmt.Errorf("%w: search results truncated (%d of %d)", ErrSearch,
-			len(*res.Response.Docs), *res.Response.NumFound)
 	}
 	return "", nil
 }
