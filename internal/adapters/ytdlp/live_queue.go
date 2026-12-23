@@ -171,10 +171,10 @@ func (r *liveRecorder) check(ctx context.Context, part livePart) (_ livePart, wa
 		return r.settleAlone(part, content, lastEnd(pending))
 	case !content.lacks(part.liveStreams):
 		return r.settle(ctx, part, path, content, lastEnd(pending))
-	case part.Last && (part.Separate || content.longest() <= liveSkew):
+	case part.Last && (part.Separate || !longer(content.longest(), liveSkew)):
 		// The recording stopped just after this file was opened, or the other
 		// source had ended before.
-		return part, false, r.dropFrom(part, part.known(), lastEnd(pending)-part.known() > liveSkew)
+		return part, false, r.dropFrom(part, part.known(), longer(lastEnd(pending)-part.known(), liveSkew))
 	default:
 		return part, false, errors.Join(fmt.Errorf("%w: %s", errLiveNoStream, part.Name), r.reject(part, path))
 	}
@@ -198,18 +198,18 @@ func (r *liveRecorder) settle(ctx context.Context, part livePart, path string, c
 	if part.Separate {
 		end, rest = part.Start+content.shortest(), content.longest()-content.shortest()
 	}
-	uneven := rest > liveEven && until-end > liveSkew
+	uneven := longer(rest, liveEven) && longer(until-end, liveSkew)
 	if part.Known > 0 && end <= part.Known+liveSeam && (uneven || until <= max(part.Known, part.Reached)+liveSeam) {
 		return part, false, r.dropFrom(part, part.Known, uneven)
 	}
-	if rest > liveSkew {
+	if longer(rest, liveSkew) {
 		if err := r.runner.repairLive(ctx, path, content.shortest()); err != nil {
 			return part, false, fmt.Errorf("cut one-sided end of live segment: %w", err)
 		}
 		part.End = end
 	}
 	checked := part.checked(end, uneven, content.gap())
-	if rest > liveEven {
+	if longer(rest, liveEven) {
 		return part, true, r.dropAfter(part.Sequence, checked)
 	}
 	return part, true, r.ledger.update(checked)
@@ -220,7 +220,7 @@ func (r *liveRecorder) settle(ctx context.Context, part livePart, path string, c
 // segments of the round: the first one may only repeat what is known, while the
 // ones after it are new.
 func (r *liveRecorder) settleAlone(part livePart, content liveContent, until float64) (_ livePart, wanted bool, err error) {
-	missing := content.gap() || content.lacks(part.liveStreams) || content.longest()-content.shortest() > liveEven
+	missing := content.gap() || content.lacks(part.liveStreams) || longer(content.longest()-content.shortest(), liveEven)
 	if !part.Last {
 		return part, true, r.ledger.update(part.checked(part.End, false, missing))
 	}

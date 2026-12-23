@@ -56,6 +56,11 @@ func TestRecordGivesEveryProcessItsOwnEmptyDirectory(t *testing.T) {
 		setup.site.Probes[index].Chat = true
 	}
 	setup.mustRecord()
+	// The processes report their directory without symbolic links.
+	work, err := filepath.EvalSymlinks(setup.request.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]bool{}
 	for _, call := range setup.calls("yt-dlp") {
 		if seen[call.Dir] {
@@ -66,7 +71,7 @@ func TestRecordGivesEveryProcessItsOwnEmptyDirectory(t *testing.T) {
 		if want := map[bool]int{true: 2}[resumes]; call.Files != want {
 			t.Errorf("directory had %d files at the start, want %d: %q", call.Files, want, call.Args)
 		}
-		if !strings.HasPrefix(call.Dir, setup.request.Dir) {
+		if !strings.HasPrefix(call.Dir, work+string(filepath.Separator)) {
 			t.Errorf("process ran in %s, outside the work directory", call.Dir)
 		}
 	}

@@ -1,6 +1,7 @@
 package ytdlp
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -189,6 +190,29 @@ func TestLiveLinesSurviveAnything(t *testing.T) {
 	lines.flush()
 	if want := []string{"one", "two", "three", long[:liveLineLimit], "end"}; !slices.Equal(got, want) {
 		t.Errorf("lines = %.60q", got)
+	}
+}
+
+// Fragments of exactly three seconds are complete. The difference of two times
+// can come out a little larger than it is, depending on the times themselves and
+// on the processor, because some round the steps of a calculation together.
+func TestLiveContentAllowsPausesOfExactlyTheLimit(t *testing.T) {
+	t.Parallel()
+	for step, want := range map[int]bool{3000: false, 3001: false, 3002: true, 6000: true} {
+		for first := range 1000 {
+			output := "#tb 0: 1/1000\n#media_type 0: video\n"
+			for number := range 12 {
+				output += fmt.Sprintf("0, %d, %d, 40, 1, 0x0\n", first+number*step, first+number*step)
+			}
+			if got := parsePackets(output).gap(); got != want {
+				t.Fatalf("packets every %d ms from %d ms on: gap = %t, want %t", step, first, got, want)
+			}
+		}
+	}
+	for _, limit := range []float64{liveEven, liveGap, liveSkew} {
+		if longer(math.Nextafter(limit, math.Inf(1)), limit) || !longer(limit+0.002, limit) {
+			t.Errorf("the limit of %.0f s is not compared with the precision of the times", limit)
+		}
 	}
 }
 

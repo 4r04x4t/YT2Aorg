@@ -28,7 +28,15 @@ const (
 	// liveSeam is how exactly, in seconds, the end of one recording and the
 	// beginning of the next can be compared.
 	liveSeam = 0.1
+	// liveRounding is how much larger than it is, in seconds, a distance between
+	// two times of a segment can seem: Matroska rounds both to milliseconds. The
+	// half millisecond keeps every distance clear of the limit, because the last
+	// digit of a calculation depends on the processor.
+	liveRounding = 0.0015
 )
+
+// longer reports whether a distance in a segment is above one of the limits.
+func longer(distance, limit float64) bool { return distance > limit+liveRounding }
 
 var (
 	errLiveUnreadable = errors.New("live segment cannot be read")
@@ -222,7 +230,7 @@ func (p *framecrcParser) header(line string) {
 }
 
 func (s *framecrcStream) packet(start, duration float64) {
-	if s.seen && start-s.last > liveGap {
+	if s.seen && longer(start-s.last, liveGap) {
 		s.span.gap = true
 	}
 	s.seen = true

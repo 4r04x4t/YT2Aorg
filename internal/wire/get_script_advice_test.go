@@ -66,16 +66,26 @@ func TestGetSaysWhenThereIsNothingToRemove(t *testing.T) {
 func TestGetTellsHowToRemoveAProgramInAnotherDirectory(t *testing.T) {
 	t.Parallel()
 
-	box := newGetSandbox(t)
-	box.stub("go", fakeGo)
-	dir := box.path("home/my tools")
-	out, code := box.run("--yes", "--no-setup", "--bin-dir", "my tools")
-	if code != 0 || !strings.Contains(out, "sh -s -- --bin-dir '"+dir+"' --uninstall\n") {
-		t.Fatalf("code=%d\n%s", code, out)
-	}
-	out, code = box.run("--yes", "--bin-dir", dir, "--uninstall")
-	if _, err := os.Stat(dir + "/yt2aorg"); code != 0 || err == nil {
-		t.Errorf("code=%d err=%v\n%s", code, err, out)
+	for _, home := range []string{"home", "link to home"} {
+		box := newGetSandbox(t)
+		box.stub("go", fakeGo)
+		if err := os.Symlink("home", box.path("link to home")); err != nil {
+			t.Fatal(err)
+		}
+		box.env = []string{"PWD=" + box.path(home)} // what the user's shell calls the directory
+		dir := box.path(home + "/my tools")
+		out, code := box.run("--yes", "--no-setup", "--bin-dir", "my tools")
+		if code != 0 || !strings.Contains(out, "sh -s -- --bin-dir '"+dir+"' --uninstall\n") {
+			t.Fatalf("%s: code=%d\n%s", home, code, out)
+		}
+		program := box.path("home/my tools/yt2aorg")
+		if _, err := os.Stat(program); err != nil {
+			t.Fatalf("%s: %v\n%s", home, err, out)
+		}
+		out, code = box.run("--yes", "--bin-dir", dir, "--uninstall")
+		if _, err := os.Stat(program); code != 0 || err == nil {
+			t.Errorf("%s: code=%d err=%v\n%s", home, code, err, out)
+		}
 	}
 }
 

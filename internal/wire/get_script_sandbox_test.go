@@ -85,7 +85,13 @@ type getSandbox struct {
 
 func newGetSandbox(t *testing.T) *getSandbox {
 	t.Helper()
-	box := &getSandbox{t: t, root: t.TempDir(), answers: map[string]string{}}
+	// Shells name a directory without symbolic links, and on macOS the temporary
+	// directory is behind one.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := &getSandbox{t: t, root: root, answers: map[string]string{}}
 	for _, dir := range []string{"stub", "real", "home", "tmp", "etc/ssl/certs", "run/systemd/system", "proc"} {
 		if err := os.MkdirAll(box.path(dir), 0o700); err != nil {
 			t.Fatal(err)
