@@ -248,16 +248,21 @@ func TestVerifyErrors(t *testing.T) {
 			t.Errorf("metadata calls = %d, want 0", calls)
 		}
 	})
-	t.Run("metadata API error", func(t *testing.T) {
+	t.Run("metadata API error until the timeout", func(t *testing.T) {
 		fake := newFakeIA(t)
 		fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {
 			w.WriteHeader(http.StatusForbidden)
 			return true
 		}
-		c, _ := newTestClient(t, fake)
+		var sleeps []time.Duration
+		c, _ := newTestClient(t, fake, WithSleep(stopAfter(2, &sleeps)))
 		item := testItem(t, map[string]string{"a": "x"}, "a")
-		if err := c.Verify(context.Background(), item); err == nil || errors.Is(err, ErrNotVerified) {
-			t.Errorf("err = %v", err)
+		err := c.Verify(context.Background(), item)
+		if !errors.Is(err, ErrNotVerified) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "403") {
+			t.Errorf("err = %v, want ErrNotVerified with the timeout and the last answer", err)
+		}
+		if len(sleeps) != 3 {
+			t.Errorf("slept %d times, want 3", len(sleeps))
 		}
 	})
 	t.Run("timeout during request", func(t *testing.T) {
@@ -269,6 +274,66 @@ func TestVerifyErrors(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+// TestVerifyPollsThroughBadAnswers checks that one bad answer after a complete
+// upload does not fail it.
+func TestVerifyPollsThroughBadAnswers(t *testing.T) {
+	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+	complete := filesDoc([3]string{"a.webm", "5", md5hex("video")})
+	for name, bad := range map[string]func(http.ResponseWriter){
+		"forbidden":               status(http.StatusForbidden),
+		"maintenance page":        func(w http.ResponseWriter) { fmt.Fprint(w, "<html>back soon</html>") },
+		"error document":          func(w http.ResponseWriter) { fmt.Fprint(w, `{"error":"unavailable"}`) },
+		"document without files":  func(w http.ResponseWriter) { fmt.Fprint(w, `{"created":1}`) },
+		"outage beyond one retry": status(http.StatusServiceUnavailable),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.metadataHook = func(w http.ResponseWriter, _ string, call int) bool {
+				if call <= 5 { // one more than the retries of a single request
+					bad(w)
+					return true
+				}
+				fmt.Fprint(w, complete)
+				return true
+			}
+			c, _ := newTestClient(t, fake)
+			if err := c.Verify(t.Context(), item); err != nil {
+				t.Fatalf("complete upload not verified: %v", err)
+			}
+		})
+	}
+}
+
+// TestVerifyStopsOnPermanentFailures checks that a worker is not held until
+// the timeout by a failure that asking again cannot change.
+func TestVerifyStopsOnPermanentFailures(t *testing.T) {
+	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+	for name, answer := range map[string]func(http.ResponseWriter){
+		"oversized answer": func(w http.ResponseWriter) { fmt.Fprint(w, strings.Repeat(" ", 2048)) },
+		"insecure redirect": func(w http.ResponseWriter) {
+			w.Header().Set("Location", "http://archive.example/")
+			w.WriteHeader(http.StatusFound)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeIA(t)
+			fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {
+				answer(w)
+				return true
+			}
+			var sleeps []time.Duration
+			c, _ := newTestClient(t, fake, WithSleep(stopAfter(2, &sleeps)))
+			c.maxJSON = 1024
+			if err := c.Verify(t.Context(), item); err == nil || errors.Is(err, ErrNotVerified) {
+				t.Errorf("err = %v, want the permanent failure", err)
+			}
+			if len(sleeps) != 0 {
+				t.Errorf("polled again after %v", sleeps)
+			}
+		})
+	}
 }
 
 func TestPresentAsksOnceAndNeverGuesses(t *testing.T) {

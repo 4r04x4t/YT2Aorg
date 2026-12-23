@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -76,11 +77,14 @@ type Archiver struct {
 	// instead of WorkDir for videos of known size that fit in it with
 	// ReserveBytes to spare.
 	RAMDir string
-	// UnknownSize is assumed for videos whose size is not known in advance;
-	// 0 means DefaultUnknownSize.
+	// UnknownSize is the room a video of unknown size gets at first when
+	// Workers is more than 1, so that other videos keep running; a larger one
+	// is tried again with all the room. 0 means DefaultUnknownSize.
 	UnknownSize int64
 
 	claims     claims
+	keys       keyState
+	items      itemLocks
 	eventMu    sync.Mutex
 	uploadOnce sync.Once
 	uploadSem  chan struct{}
@@ -114,6 +118,12 @@ type Options struct {
 	ResumeIdentifier string
 	// UnverifiedItemIdentifier is a previous attempt's identifier, not proof of ownership.
 	UnverifiedItemIdentifier string
+
+	// link stands for the video across attempts, see linkOf.
+	link string
+	// maxDownload stops a download of unknown size when its directory grows
+	// beyond this many bytes; 0 means no limit.
+	maxDownload uint64
 }
 
 // Archive processes every video behind url and reports the outcome of each.
@@ -130,15 +140,17 @@ func (a *Archiver) Archive(ctx context.Context, url string, opts Options) (Repor
 	if len(entries) > 1 && opts.Collection == "" {
 		return Report{}, ErrCollectionRequired
 	}
-	return a.runAll(ctx, entries, opts)
+	opts.Meta = normalizeMeta(opts.Meta)
+	return a.runAll(ctx, url, entries, opts)
 }
 
 // ArchiveMany archives the videos behind every link as one run: the pause
 // between videos, the worker pool and the bot-check stop span all links, and
-// a video listed by several links is archived once. A link that cannot be
-// resolved gets a failed (or blocked) result and the run goes on; after a bot
-// check while resolving, the remaining links are not contacted. More than
-// one video in total requires a collection.
+// a video listed by several links is archived once. Every link is accounted
+// for: one that cannot be resolved gets a failed (or blocked) result and the
+// run goes on, and one that adds no video gets a result with the reason. After
+// a bot check while resolving, the remaining links are not contacted. More
+// than one video in total requires a collection.
 func (a *Archiver) ArchiveMany(ctx context.Context, urls []string, opts Options) (Report, error) {
 	jobs, videos, err := a.resolveAll(ctx, urls, opts)
 	if err != nil {
@@ -147,53 +159,8 @@ func (a *Archiver) ArchiveMany(ctx context.Context, urls []string, opts Options)
 	if videos > 1 && opts.Collection == "" {
 		return Report{}, ErrCollectionRequired
 	}
+	opts.Meta = normalizeMeta(opts.Meta)
 	return a.runJobs(ctx, jobs, opts)
-}
-
-// resolveAll lists the videos behind every link in order, without duplicates,
-// and counts them. Unresolvable links become finished jobs.
-func (a *Archiver) resolveAll(ctx context.Context, urls []string, opts Options) ([]job, int, error) {
-	var (
-		jobs    []job
-		videos  int
-		blocked bool
-		seen    = map[string]bool{}
-	)
-	for _, url := range urls {
-		if err := ctx.Err(); err != nil {
-			return nil, 0, err
-		}
-		if blocked {
-			jobs = append(jobs, job{done: notAttempted(url)})
-			continue
-		}
-		entries, err := a.Resolver.Entries(ctx, url, opts.Fetch)
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, 0, ctxErr
-			}
-			res := ResultFor(url, fmt.Errorf("resolve %s: %w", url, err))
-			jobs = append(jobs, job{done: &res})
-			blocked = errors.Is(err, domain.ErrBotCheck)
-			continue
-		}
-		for _, e := range entries {
-			if key := entryKey(e); !seen[key] {
-				seen[key] = true
-				jobs = append(jobs, job{entry: e})
-				videos++
-			}
-		}
-	}
-	return jobs, videos, nil
-}
-
-// entryKey identifies a video across links.
-func entryKey(e ports.Entry) string {
-	if e.ID == "" {
-		return e.URL
-	}
-	return e.Extractor + "\x00" + e.ID
 }
 
 // archiveOne runs the full pipeline for one video.
@@ -202,18 +169,20 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	a.emit(opts, EventChecking, &res)
 
 	quick := domain.Info{ID: entry.ID, Extractor: entry.Extractor, WebpageURL: entry.URL, Title: entry.Title}
-	var existingFiles []string
-	if existing, found, err := a.Store.Find(ctx, quick); err != nil {
-		return res.fail(fmt.Errorf("check archive: %w", err))
-	} else if found {
-		if err := checkExistingOwnership(existing, opts); err != nil {
+	first := firstLook{identifier: a.Items.Identifier(quick), uploads: a.items.count()}
+	var done bool
+	first.item, done = a.lookup(ctx, &res, quick, opts)
+	// The listing may name another extractor than the video's metadata, so
+	// only the full metadata settles whose identifier it is.
+	first.conflict = done && errors.Is(res.Err, domain.ErrIdentifierTaken)
+	if done && !first.conflict {
+		return res
+	}
+	res = Result{URL: entry.URL}
+	if !opts.DryRun {
+		if err := a.checkKeys(ctx); err != nil {
 			return res.fail(err)
 		}
-		files, skip := existingItemDecision(existing, opts)
-		if skip {
-			return res.skip(existing)
-		}
-		existingFiles = files
 	}
 
 	info, err := a.Resolver.Probe(ctx, entry.URL, opts.Fetch)
@@ -222,20 +191,11 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 	}
 	res.Identifier = a.Items.Identifier(info)
 	res.Title = info.Title
-	if res.Identifier != a.Items.Identifier(quick) {
-		if existing, found, err := a.Store.Find(ctx, info); err != nil {
-			return res.fail(fmt.Errorf("check archive: %w", err))
-		} else if found {
-			if err := checkExistingOwnership(existing, opts); err != nil {
-				return res.fail(err)
-			}
-			files, skip := existingItemDecision(existing, opts)
-			if skip {
-				return res.skip(existing)
-			}
-			existingFiles = files
-		}
+	item, free, ok := a.takeItem(ctx, &res, info, opts, first)
+	if !ok {
+		return res
 	}
+	defer free()
 	if err := checkPolicy(info, opts); err != nil {
 		return res.fail(err)
 	}
@@ -244,29 +204,9 @@ func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Optio
 		res.Metadata = a.Items.Metadata(info, opts.Collection, opts.Meta)
 		return res
 	}
-	claim, err := a.claim(ctx, info, opts.Fetch.Mode())
-	if err != nil {
-		return res.fail(err)
-	}
-	defer a.release(claim)
-	if claim.maxFilesize > 0 {
-		opts.Fetch.MaxFilesize = claim.maxFilesize
-	}
-	return a.transfer(ctx, &res, opts, claim.dir, existingFiles)
-}
-
-func checkExistingOwnership(existing domain.ExistingItem, opts Options) error {
-	if opts.UnverifiedItemIdentifier != "" && existing.Identifier == opts.UnverifiedItemIdentifier {
-		return domain.ErrItemOwnershipUnverified
-	}
-	return nil
-}
-
-func existingItemDecision(existing domain.ExistingItem, opts Options) ([]string, bool) {
-	if opts.ResumeIdentifier != "" && existing.Identifier == opts.ResumeIdentifier {
-		return append([]string(nil), existing.Files...), false
-	}
-	return nil, existing.HasMedia || !opts.FillIncomplete
+	out := a.transferInRoom(ctx, res, info, opts, item.files)
+	out.Err = a.noteRefusal(out.Err, !item.found)
+	return out
 }
 
 // checkPolicy applies the archiving rules that depend on the video's state.
@@ -313,7 +253,7 @@ func (a *Archiver) transfer(
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	a.emit(opts, EventDownloading, res)
-	dl, err := a.download(ctx, res.URL, dir, opts.Fetch)
+	dl, err := a.download(ctx, res.URL, dir, opts)
 	if err != nil {
 		return res.fail(err)
 	}
@@ -325,20 +265,21 @@ func (a *Archiver) transfer(
 	}
 	item := domain.Item{Identifier: res.Identifier, Metadata: a.Items.Metadata(dl.Info, opts.Collection, opts.Meta), Files: dl.Files}
 	res.Metadata = item.Metadata
+	return a.publish(ctx, res, opts, item, existingFiles, originOf(a.published(dl.Info, opts), opts.link))
+}
 
+// publish uploads the files of item that are not in existingFiles, and
+// verifies the item. video is what its content came from.
+func (a *Archiver) publish(
+	ctx context.Context,
+	res *Result,
+	opts Options,
+	item domain.Item,
+	existingFiles []string,
+	video origin,
+) Result {
 	uploadItem := item
-	if len(existingFiles) > 0 {
-		uploaded := make(map[string]bool, len(existingFiles))
-		for _, name := range existingFiles {
-			uploaded[name] = true
-		}
-		uploadItem.Files = make([]domain.File, 0, len(item.Files))
-		for _, file := range item.Files {
-			if !uploaded[file.Name] {
-				uploadItem.Files = append(uploadItem.Files, file)
-			}
-		}
-	}
+	uploadItem.Files = withoutNames(item.Files, existingFiles)
 	release, err := a.acquireUpload(ctx)
 	if err != nil {
 		return res.fail(err)
@@ -355,21 +296,33 @@ func (a *Archiver) transfer(
 	a.emit(opts, EventUploading, res)
 	if len(uploadItem.Files) > 0 {
 		err = a.upload(ctx, uploadItem)
-	} else {
-		err = nil
 	}
 	release()
 	if err != nil {
+		a.items.finished(res.Identifier, video, err)
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
 	a.emit(opts, EventVerifying, res)
-	if err := a.Store.Verify(ctx, item); err != nil {
+	err = a.Store.Verify(ctx, item)
+	a.items.finished(res.Identifier, video, err)
+	if err != nil {
 		return res.fail(fmt.Errorf("verify upload: %w", err))
 	}
 	res.Status = StatusDone
 	res.ItemURL = itemURL(res.Identifier)
 	a.emit(opts, EventDone, res)
 	return *res
+}
+
+// withoutNames returns the files whose names are not in uploaded.
+func withoutNames(files []domain.File, uploaded []string) []domain.File {
+	left := make([]domain.File, 0, len(files))
+	for _, file := range files {
+		if !slices.Contains(uploaded, file.Name) {
+			left = append(left, file)
+		}
+	}
+	return left
 }
 
 func (a *Archiver) upload(ctx context.Context, item domain.Item) error {
@@ -393,19 +346,6 @@ func createTransferDir(base string) (string, error) {
 		return "", err
 	}
 	return os.MkdirTemp(base, "yt2aorg-")
-}
-
-func (a *Archiver) download(ctx context.Context, url, dir string, fetch domain.FetchOptions) (ports.Download, error) {
-	dl, downloadErr := a.Downloader.Download(ctx, url, dir, fetch)
-	size, measureErr := dirSize(dir)
-	if measureErr != nil {
-		measureErr = fmt.Errorf("measure downloaded data: %w", measureErr)
-	}
-	chargeErr := a.charge(ctx, size, true, measureErr)
-	if downloadErr != nil {
-		downloadErr = fmt.Errorf("download: %w", downloadErr)
-	}
-	return dl, errors.Join(downloadErr, chargeErr)
 }
 
 func (a *Archiver) checkDownloadedPolicy(info domain.Info, identifier string, opts Options) error {
@@ -534,29 +474,6 @@ func filesSize(files []domain.File) (int64, error) {
 		total += f.Size
 	}
 	return total, nil
-}
-
-// dirSize returns the total size of the regular files under dir.
-func dirSize(dir string) (int64, error) {
-	var total int64
-	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if info.Size() < 0 || info.Size() > math.MaxInt64-total {
-			return errors.New("downloaded file sizes exceed supported range")
-		}
-		total += info.Size()
-		return nil
-	})
-	return total, err
 }
 
 // emit sends an event when a handler is set.

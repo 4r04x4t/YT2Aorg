@@ -142,7 +142,7 @@ func TestStalledMetadataRequestIsRetried(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"metadata":{"identifier":"x"}}`)
 	})
-	c, rec := newDefaultTransportClient(t, srv, timeouts{request: 100 * time.Millisecond})
+	c, rec := newDefaultTransportClient(t, srv, timeouts{request: 500 * time.Millisecond})
 	body, err := c.getJSON(context.Background(), c.archiveURL+"/metadata/x")
 	if err != nil {
 		t.Fatalf("getJSON: %v", err)
@@ -171,7 +171,7 @@ func TestStalledMetadataBodyIsRetried(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"metadata":{"identifier":"x"}}`)
 	})
-	c, _ := newDefaultTransportClient(t, srv, timeouts{request: 100 * time.Millisecond})
+	c, _ := newDefaultTransportClient(t, srv, timeouts{request: 500 * time.Millisecond})
 	body, err := c.getJSON(context.Background(), c.archiveURL+"/metadata/x")
 	if err != nil {
 		t.Fatalf("getJSON: %v", err)
@@ -188,7 +188,7 @@ func TestStalledFindGivesUpAfterRetries(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	srv, hits := stallingServer(t, func(_ http.ResponseWriter, _ *http.Request, _ int32) { <-release })
-	c, _ := newDefaultTransportClient(t, srv, timeouts{request: 50 * time.Millisecond})
+	c, _ := newDefaultTransportClient(t, srv, timeouts{request: 500 * time.Millisecond})
 	_, err := c.getJSON(context.Background(), c.archiveURL+"/metadata/x")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the attempt deadline in the chain", err)

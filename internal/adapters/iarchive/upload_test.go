@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,6 +145,53 @@ func TestAppendUploadsWithoutCreatingOrRewritingMetadata(t *testing.T) {
 	}
 }
 
+// TestAppendNeverReplacesOtherContent checks that nothing at all is sent when
+// one of the files would replace different or unknown content.
+func TestAppendNeverReplacesOtherContent(t *testing.T) {
+	size := fmt.Sprint(len("one"))
+	for _, tt := range []struct {
+		name string
+		doc  string
+		want error
+	}{
+		{"other size", filesDoc([3]string{"b.mp4", "99", ""}), domain.ErrRemoteFileDiffers},
+		{"other checksum", filesDoc([3]string{"b.mp4", size, md5hex("other")}), domain.ErrRemoteFileDiffers},
+		{"checksum not known yet", filesDoc([3]string{"b.mp4", size, ""}), ErrNotVerified},
+		{"listing unavailable", `{"error":"unavailable"}`, errAny},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			item := testItem(t, map[string]string{"a.mp4": "one", "b.mp4": "one"}, "a.mp4", "b.mp4")
+			fake := newFakeIA(t)
+			fake.setItem(item.Identifier, tt.doc)
+			c, _ := newTestClient(t, fake)
+			err := c.Append(t.Context(), item)
+			if err == nil || (tt.want != errAny && !errors.Is(err, tt.want)) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if n := len(fake.recordedPuts()); n != 0 {
+				t.Errorf("sent %d files", n)
+			}
+		})
+	}
+}
+
+// TestAppendSkipsFilesAlreadyThere checks that a repeated append, for example
+// after a crash, sends only what is missing and still queues the derive.
+func TestAppendSkipsFilesAlreadyThere(t *testing.T) {
+	item := testItem(t, map[string]string{"a.mp4": "one", "b.mp4": "two"}, "a.mp4", "b.mp4")
+	fake := newFakeIA(t)
+	fake.setItem(item.Identifier, filesDoc([3]string{"b.mp4", "3", md5hex("two")}))
+	c, _ := newTestClient(t, fake)
+	if err := c.Append(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	puts := fake.recordedPuts()
+	if len(puts) != 1 || !strings.HasSuffix(puts[0].path, "/a.mp4") {
+		t.Fatalf("puts = %+v, want only a.mp4", puts)
+	}
+	checkHeader(t, puts[0].header, "X-Archive-Queue-Derive", false, "")
+}
+
 func TestUploadRetries(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -151,6 +200,7 @@ func TestUploadRetries(t *testing.T) {
 		wantErr    error
 		wantPuts   int
 		wantSleeps int
+		refused    bool
 	}{
 		{name: "503 SlowDown with Retry-After", fail: func(w http.ResponseWriter) {
 			w.Header().Set("Retry-After", "7")
@@ -161,7 +211,8 @@ func TestUploadRetries(t *testing.T) {
 		{name: "400 is not retried", fail: status(400), failTimes: 99, wantErr: errAny},
 		{name: "invalid access key", fail: s3Error(403, "InvalidAccessKeyId", "The access key "+testAccess+" does not exist"), failTimes: 99, wantErr: ErrAuth},
 		{name: "bad signature", fail: s3Error(403, "SignatureDoesNotMatch", "check your secret "+testSecret), failTimes: 99, wantErr: ErrAuth},
-		{name: "access denied is not an auth error", fail: s3Error(403, "AccessDenied", "not your bucket"), failTimes: 99, wantErr: errAny},
+		{name: "access denied is not an auth error", fail: s3Error(403, "AccessDenied", "not your bucket"), failTimes: 99, wantErr: errAny, refused: true},
+		{name: "403 that is not from S3", fail: status(403), failTimes: 99, wantErr: errAny},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,6 +234,12 @@ func TestUploadRetries(t *testing.T) {
 				assertNoSecret(t, err.Error())
 				if errors.Is(err, ErrAuth) != (tt.wantErr == ErrAuth) {
 					t.Errorf("ErrAuth classification wrong: %v", err)
+				}
+				if errors.Is(err, domain.ErrArchiveKeys) != (tt.wantErr == ErrAuth) {
+					t.Errorf("rejected keys not visible to the core: %v", err)
+				}
+				if errors.Is(err, domain.ErrArchiveAccess) != (tt.wantErr == ErrAuth || tt.refused) {
+					t.Errorf("permanent refusal classification wrong: %v", err)
 				}
 			} else if err != nil {
 				t.Fatal(err)
@@ -412,6 +469,27 @@ func TestMetadataHeaders(t *testing.T) {
 	for k, v := range want {
 		if h.Get(k) != v {
 			t.Errorf("%s = %q, want %q", k, h.Get(k), v)
+		}
+	}
+}
+
+// TestMetadataHeadersDoNotDependOnMapOrder covers keys that differ only in a
+// way the archive ignores.
+func TestMetadataHeadersDoNotDependOnMapOrder(t *testing.T) {
+	want := http.Header{
+		"X-Archive-Meta-Title":        {"Mine"},
+		"X-Archive-Meta01-Collection": {"b"},
+		"X-Archive-Meta02-Collection": {"c"},
+		"X-Archive-Meta-External--Id": {"typed"},
+	}
+	for range 200 {
+		got := metadataHeaders(domain.Metadata{
+			"title": {"generated"}, "Title": {"Mine"},
+			"collection": {"a"}, "Collection": {"b", "c"},
+			"external_id": {"generated"}, "external--id": {"typed"},
+		})
+		if !maps.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("headers = %v, want %v", got, want)
 		}
 	}
 }
