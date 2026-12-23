@@ -19,6 +19,7 @@ To change a decision, add a new record that supersedes the old one; do not rewri
 | [0010](0010-job-state-machine.md) | Durable job states and renewable leases |
 | [0011](0011-sqlite-job-store.md) | Private SQLite job-store schema and migrations |
 | [0012](0012-telegram-authorization.md) | Telegram allowlist, roles and private-chat boundary |
+| [0013](0013-live-recording-pipeline.md) | Live recording pipeline, its state file and resume |
 
 ## Template
 

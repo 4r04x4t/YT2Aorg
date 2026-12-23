@@ -44,6 +44,24 @@ jobs:
       - name: Test with race detector
         run: go test -race ./...
 
+  # The recorder relies on details of yt-dlp and ffmpeg, so it also runs with
+  # the real tools. The media comes from a loopback server.
+  live-recorder:
+    name: Live recorder with real tools
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install ffmpeg and yt-dlp
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+          pipx install yt-dlp==2026.12.12
+      - name: Record from a loopback server
+        run: go test -tags integration -run 'IntegrationRecord|IntegrationLive' ./internal/adapters/ytdlp/
+
   coverage:
     name: Coverage gate
     runs-on: ubuntu-latest
