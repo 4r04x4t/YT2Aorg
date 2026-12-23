@@ -68,6 +68,31 @@ func TestScrubStrings(t *testing.T) {
 		{"two ipv6 after colons", "a:2001:db8::1 ip:2001:db8::2:", ":: ip:" + ":::"},
 		{"nine-group run scrubs the longest address", "1:2:3:4:5:6:7:8:9", ":::9"},
 		{"encoded colon before ipv6", "x%3A2001%3Adb8%3A%3A7", "x%3A%3A%3A"},
+		{"ipv4 after encoded quote", "%22user_ip%22%3A%22203.0.113.9%22%2C", "%22user_ip%22%3A%220.0.0.0%22%2C"},
+		{"ipv4 after encoded slash", "u=http%3A%2F%2F203.0.113.9%2Fv.mp4", "u=http%3A%2F%2F0.0.0.0%2Fv.mp4"},
+		{"two-digit octet after encoded quote", "%22ip%22%3A%2293.184.216.34%22", "%22ip%22%3A%220.0.0.0%22"},
+		{"three-digit run after escape", "%2212.33.44.55", "%220.0.0.0"},
+		{"ipv4 after double-encoded quote", "%2522203.0.113.9%2522", "%25220.0.0.0%2522"},
+		{"two-digit octet after double-encoded quote", "%252293.184.216.34%2522", "%25220.0.0.0%2522"},
+		{"ipv4 after three encodings", "%25252F203.0.113.9%25252F", "%25252F0.0.0.0%25252F"},
+		{"ipv4 with encoded dots", "a=203%2E0%2e113%252E9&b", "a=0.0.0.0&b"},
+		{"ip parameter with encoded dots", "ip=203%2E0%2E113%2E9&b", "ip=0.0.0.0&b"},
+		{"ip parameter three encodings", "ip%25253D203.0.113.9%252526", "ip%25253D0.0.0.0%252526"},
+		{"ip encoded path segment", "%2Fip%2F203.0.113.9%2Fx", "%2Fip%2F0.0.0.0%2Fx"},
+		{"plain percent sign before ipv4", "5%.203.0.113.9 or %12.34.56.78", "5%.203.0.113.9 or %0.0.0.0"},
+		{"scrubbed address after escape is stable", "%220.0.0.0%22", "%220.0.0.0%22"},
+		{"encoded browser version kept", "ua=Mozilla%2F5.0%20Chrome%2F146.0.0.0%20x", "ua=Mozilla%2F5.0%20Chrome%2F146.0.0.0%20x"},
+		{"encoded version kept", "v%2E1.2.3.4.5", "v%2E1.2.3.4.5"},
+		{"ipv6 after encoded quote", "%222001%3Adb8%3A85a3%3A%3A7%22", "%22%3A%3A%22"},
+		{"ipv6 after encoded slash", "%2F2001:db8::7%2F", "%2F::%2F"},
+		{"ipv6 in encoded brackets", "http%3A%2F%2F%5B2001%3Adb8%3A%3A7%5D%2F", "http%3A%2F%2F%5B%3A%3A%5D%2F"},
+		{"ipv6 after double-encoded quote", "%25222001%253Adb8%253A%253A7%2522", "%2522%253A%253A%2522"},
+		{"decimal ip parameter", "v?a=1&ip=3405803785&b=2", "v?a=1&ip=0.0.0.0&b=2"},
+		{"hexadecimal ip parameter", "client_ip=0xCB007109", "client_ip=0.0.0.0"},
+		{"decimal ip encoded", "%26oi%3D3405803785%26mid", "%26oi%3D0.0.0.0%26mid"},
+		{"decimal ip path segment", "/ip/3405803785/x", "/ip/0.0.0.0/x"},
+		{"number after other name kept", "clip=3405803785 zip/3405803785", "clip=3405803785 zip/3405803785"},
+		{"small or huge number kept", "ip=12345678 ip=9999999999", "ip=12345678 ip=9999999999"},
 		{"no ip", "plain text", "plain text"},
 	}
 	for _, tt := range tests {
@@ -309,14 +334,51 @@ func TestScrubIsStable(t *testing.T) {
 }
 
 func TestScrubUnusualShapes(t *testing.T) {
-	in := `{"http_headers":"Cookie: x 192.0.2.1","__files_to_move":true,"n":-0}`
+	in := `{"http_headers":"Cookie: x 192.0.2.1","formats":[{"http_headers":["Cookie: x"]}],"__files_to_move":true,"n":-0}`
 	out, err := Scrub([]byte(in))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"__files_to_move":true,"http_headers":"Cookie: x 0.0.0.0","n":-0}`
+	want := `{"__files_to_move":true,"formats":[{}],"n":-0}`
 	if string(out) != want {
 		t.Errorf("out = %s, want %s", out, want)
+	}
+}
+
+// Extractors send access tokens and passwords in headers of any name, so only
+// known harmless headers are published.
+func TestScrubRequestHeaders(t *testing.T) {
+	in := `{
+		"http_headers": {"User-Agent": "UA", "ACCEPT": "*/*", "Accept-Language": "en", "Accept-Encoding": "gzip",
+			"Sec-Fetch-Mode": "navigate", "authorization": "Bearer secret", "Proxy-Authorization": "secret",
+			"x-peertube-video-password": "secret", "Set-Cookie": "secret", "X-Forwarded-For": "secret",
+			"Referer": "https://example.com/?token=secret"},
+		"formats": [{"HTTP_Headers": {"USER-AGENT": "UA", "Accept": {"token": "secret"}, "X-Key": "secret"}}]
+	}`
+	out, err := Scrub([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"formats":[{"HTTP_Headers":{"USER-AGENT":"UA"}}],"http_headers":{"ACCEPT":"*/*",` +
+		`"Accept-Encoding":"gzip","Accept-Language":"en","Sec-Fetch-Mode":"navigate","User-Agent":"UA"}}`
+	if string(out) != want {
+		t.Errorf("out = %s\nwant  %s", out, want)
+	}
+}
+
+// Parts of a download request authorize it and are removed with the cookies.
+func TestScrubRequestParts(t *testing.T) {
+	in := `{"cookies":"a=secret","formats":[{"format_id":"1","Cookies":"a=secret","extra_param_to_segment_url":"hdntl=secret",
+		"extra_param_to_key_url":"k=secret","request_data":{"token":"secret"},"rtmp_conn":["S:secret"],
+		"hls_media_playlist_data":"#EXTM3U\nhttps://cdn.example/s.ts?t=secret","hls_aes":{"uri":"https://cdn.example/key?t=secret","iv":"0x1"},
+		"downloader_options":{"ws_url":"wss://a.example/?audience_token=secret","http_chunk_size":10485760}}]}`
+	out, err := Scrub([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"formats":[{"downloader_options":{"http_chunk_size":10485760},"format_id":"1","hls_aes":{"iv":"0x1","uri":""}}]}`
+	if string(out) != want {
+		t.Errorf("out = %s\nwant  %s", out, want)
 	}
 }
 
@@ -351,34 +413,13 @@ func TestScrubSignedMediaURLs(t *testing.T) {
 		"formats": []any{
 			map[string]any{"url": "", "manifest_url": "", "fragment_base_url": "",
 				"fragments": []any{map[string]any{"url": "", "path": "", "duration": 5.0}, map[string]any{"path": "sq/2"}, "x", map[string]any{"url": 3.0}}},
-			map[string]any{"url": "https://cdn.example/v.mp4?sig=only", "manifest_url": "https://cdn.example/m.m3u8?expire=1",
-				"fragments": []any{map[string]any{"url": "https://cdn.example/f1?nosig=1&expire=2"}}},
-			map[string]any{"url": "https://notgooglevideo.com/v", "fragment_base_url": "::bad url::", "path": "/x?expire=1&sig=y"},
+			map[string]any{"url": "", "manifest_url": "", "fragments": []any{map[string]any{"url": ""}}},
+			map[string]any{"url": "https://notgooglevideo.com/v", "fragment_base_url": "::bad url::", "path": ""},
 		},
 		"fragments": "not a list",
 		"subtitles": map[string]any{"en": []any{map[string]any{"url": "", "ext": "vtt"}}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scrub =\n%s\nwant\n%#v", out, want)
-	}
-}
-
-func TestIsSignedMediaURL(t *testing.T) {
-	tests := map[string]bool{
-		"https://googlevideo.com/x":                            true,
-		"https://RR1---SN-x.GoogleVideo.com:443/videoplayback": true,
-		"//rr1.googlevideo.com/videoplayback":                  true,
-		"https://evilgooglevideo.com/x":                        false,
-		"https://googlevideo.com.evil.example/x":               false,
-		"https://h/x?a=1&expire=2&lsig=3":                      true,
-		"https://h/x;expire=2;sig=3":                           true,
-		"https://h/x?myexpire=2&sig=3":                         false,
-		"https://h/x?expire=2&nosig=3":                         false,
-		"":                                                     false,
-	}
-	for in, want := range tests {
-		if got := isSignedMediaURL(in); got != want {
-			t.Errorf("isSignedMediaURL(%q) = %v, want %v", in, got, want)
-		}
 	}
 }

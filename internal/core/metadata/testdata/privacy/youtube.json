@@ -1,0 +1,181 @@
+{
+ "_type": "video",
+ "epoch": 1765000000,
+ "duration": 61.5,
+ "view_count": 12345678901234567890,
+ "average_rating": 4.1,
+ "chapters": null,
+ "availability": "public",
+ "_version": {
+  "version": "2026.12.12",
+  "release_git_head": null,
+  "repository": "yt-dlp/yt-dlp"
+ },
+ "id": "aBcDeFgHiJk",
+ "display_id": "aBcDeFgHiJk",
+ "extractor": "youtube",
+ "extractor_key": "Youtube",
+ "title": "Mountain – időjárás",
+ "description": "Line one line two\nMy page: https://shop.example/?ref=video&code=SPRING",
+ "webpage_url": "https://www.youtube.com/watch?v=aBcDeFgHiJk",
+ "webpage_url_domain": "youtube.com",
+ "webpage_url_basename": "watch",
+ "original_url": "https://youtu.be/aBcDeFgHiJk?si=TESTSECRET4fG7&t=5",
+ "uploader": "Uploader",
+ "uploader_url": "https://www.youtube.com/@uploader",
+ "channel_url": "https://www.youtube.com/channel/UC0123456789abcdefghijkl",
+ "upload_date": "20240102",
+ "tags": [
+  "mountain"
+ ],
+ "categories": [
+  "Film & Animation"
+ ],
+ "thumbnail": "https://i.ytimg.com/vi/aBcDeFgHiJk/hqdefault.jpg?sqp=-oaymwEmCOADEOgC8quKqQMa&rs=AOn4CLA9eLBatYv9WbkD4BbZ2Im",
+ "thumbnails": [
+  {
+   "url": "https://i.ytimg.com/vi/aBcDeFgHiJk/3.jpg",
+   "preference": -37,
+   "id": "0"
+  },
+  {
+   "url": "https://i.ytimg.com/vi/aBcDeFgHiJk/hqdefault.jpg?sqp=-oaymwEmCOADEOgC8quKqQMa&rs=AOn4CLA9eLBatYv9WbkD4BbZ2Im",
+   "height": 94,
+   "id": "1"
+  }
+ ],
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "Accept": "*/*",
+  "Accept-Language": "en-us,en;q=0.5",
+  "Sec-Fetch-Mode": "navigate",
+  "Authorization": "SAPISIDHASH 1765000000_TESTSECRET",
+  "Cookie": "SID=TESTSECRET",
+  "X-Goog-AuthUser": "987654321"
+ },
+ "cookies": "SID=TESTSECRET; Domain=.youtube.com; Path=/; Secure",
+ "formats": [
+  {
+   "format_id": "sb0",
+   "ext": "mhtml",
+   "fps": 0.1,
+   "url": "https://i.ytimg.com/sb/aBcDeFgHiJk/storyboard3_L2/M$M.jpg?sqp=-oay&sigh=rs%24TESTSECRET",
+   "fragments": [
+    {
+     "url": "https://i.ytimg.com/sb/aBcDeFgHiJk/storyboard3_L2/M0.jpg?sqp=-oay&sigh=rs%24TESTSECRET",
+     "duration": 61.5
+    }
+   ]
+  },
+  {
+   "format_id": "233",
+   "protocol": "m3u8_native",
+   "quality": -1,
+   "url": "https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1796918215/ei/TESTSECRET/ip/203.0.113.9/id/8cd417002f48551c/itag/233/sig/TESTSECRET/file/index.m3u8",
+   "manifest_url": "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1796918215/ei/TESTSECRET/ip/2001%3Adb8%3A85a3%3A%3A7/sig/TESTSECRET/file/index.m3u8"
+  },
+  {
+   "format_id": "137",
+   "tbr": 1500.0,
+   "filesize": 11534336,
+   "vcodec": "vp09.00.40.08",
+   "fragment_base_url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback/expire/1796918215/ip/203.0.113.9/sig/TESTSECRET/",
+   "fragments": [
+    {
+     "path": "sq/0/lmt/1700000000000001"
+    },
+    {
+     "path": "sq/1?pot=TESTSECRET",
+     "duration": 5.0
+    }
+   ],
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=TESTSECRET&ip=2001%3Adb8%3A85a3%3A%3A7&mn=sn-qpbpu8-91qe&itag=137&sig=TESTSECRET",
+   "http_headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+    "Accept": "*/*",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "Cookie": "SID=TESTSECRET"
+   },
+   "cookies": "SID=TESTSECRET; Domain=.youtube.com"
+  }
+ ],
+ "automatic_captions": {
+  "en": [
+   {
+    "ext": "vtt",
+    "url": "https://www.youtube.com/api/timedtext?v=aBcDeFgHiJk&ip=203.0.113.9&expire=1796921815&signature=TESTSECRET&key=yt8"
+   }
+  ]
+ },
+ "subtitles": {
+  "live_chat": [
+   {
+    "ext": "json",
+    "protocol": "youtube_live_chat",
+    "video_id": "aBcDeFgHiJk",
+    "url": "https://www.youtube.com/watch?v=aBcDeFgHiJk&bpctr=9999999999&has_verified=1"
+   }
+  ]
+ },
+ "requested_formats": [
+  {
+   "format_id": "137",
+   "tbr": 1500.0,
+   "filesize": 11534336,
+   "vcodec": "vp09.00.40.08",
+   "fragment_base_url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback/expire/1796918215/ip/203.0.113.9/sig/TESTSECRET/",
+   "fragments": [
+    {
+     "path": "sq/0/lmt/1700000000000001"
+    },
+    {
+     "path": "sq/1?pot=TESTSECRET",
+     "duration": 5.0
+    }
+   ],
+   "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=TESTSECRET&ip=2001%3Adb8%3A85a3%3A%3A7&mn=sn-qpbpu8-91qe&itag=137&sig=TESTSECRET",
+   "http_headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+    "Accept": "*/*",
+    "Accept-Language": "en-us,en;q=0.5",
+    "Sec-Fetch-Mode": "navigate",
+    "Cookie": "SID=TESTSECRET"
+   },
+   "cookies": "SID=TESTSECRET; Domain=.youtube.com"
+  }
+ ],
+ "requested_downloads": [
+  {
+   "requested_formats": [
+    {
+     "format_id": "137",
+     "tbr": 1500.0,
+     "filesize": 11534336,
+     "vcodec": "vp09.00.40.08",
+     "fragment_base_url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback/expire/1796918215/ip/203.0.113.9/sig/TESTSECRET/",
+     "fragments": [
+      {
+       "path": "sq/0/lmt/1700000000000001"
+      },
+      {
+       "path": "sq/1?pot=TESTSECRET",
+       "duration": 5.0
+      }
+     ],
+     "url": "https://rr2---sn-qpbpu8-91qe.googlevideo.com/videoplayback?expire=1796918215&ei=TESTSECRET&ip=2001%3Adb8%3A85a3%3A%3A7&mn=sn-qpbpu8-91qe&itag=137&sig=TESTSECRET",
+     "http_headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+      "Accept": "*/*",
+      "Accept-Language": "en-us,en;q=0.5",
+      "Sec-Fetch-Mode": "navigate",
+      "Cookie": "SID=TESTSECRET"
+     },
+     "cookies": "SID=TESTSECRET; Domain=.youtube.com"
+    }
+   ],
+   "filepath": "/home/alice/work/aBcDeFgHiJk.webm",
+   "__finaldir": "/home/alice/work"
+  }
+ ]
+}

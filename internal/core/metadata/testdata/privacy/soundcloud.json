@@ -1,0 +1,59 @@
+{
+ "_type": "video",
+ "epoch": 1765000000,
+ "duration": 61.5,
+ "view_count": 12345678901234567890,
+ "average_rating": 4.1,
+ "chapters": null,
+ "availability": "public",
+ "_version": {
+  "version": "2026.12.12",
+  "release_git_head": null,
+  "repository": "yt-dlp/yt-dlp"
+ },
+ "id": "62986583",
+ "display_id": "lostin-powers-she-so-heavy",
+ "extractor": "soundcloud",
+ "extractor_key": "Soundcloud",
+ "title": "Lostin Powers - She so Heavy (SneakPreview)",
+ "description": "No Downloads untill we record the finished version",
+ "webpage_url": "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy",
+ "original_url": "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy?si=TESTSECRET0123456789abcdef0123456789abcdef&utm_source=clipboard",
+ "uploader": "E.T. ExTerrestrial Music",
+ "uploader_id": "1571244",
+ "uploader_url": "https://soundcloud.com/ethmusic",
+ "upload_date": "20121011",
+ "license": "all-rights-reserved",
+ "tags": [
+  "test"
+ ],
+ "genres": [
+  "Electronic"
+ ],
+ "thumbnail": "https://i1.sndcdn.com/artworks-000031955188-rwb18x-original.jpg",
+ "url": "https://cf-media.sndcdn.com/abcDEF123.128.mp3?Policy=TESTSECRETeyJTdGF0ZW1lbnQiOlt7&Signature=TESTSECRET~aB-_&Key-Pair-Id=APKATESTSECRET",
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "Accept": "*/*",
+  "Accept-Language": "en-us,en;q=0.5",
+  "Sec-Fetch-Mode": "navigate",
+  "Authorization": "OAuth 2-987654321-TESTSECRET"
+ },
+ "formats": [
+  {
+   "format_id": "http_mp3_128k",
+   "filesize_approx": 2292416,
+   "url": "https://cf-media.sndcdn.com/abcDEF123.128.mp3?Policy=TESTSECRETeyJTdGF0ZW1lbnQiOlt7&Signature=TESTSECRET~aB-_&Key-Pair-Id=APKATESTSECRET"
+  },
+  {
+   "format_id": "hls_aac_160k",
+   "url": "https://playback.media-streaming.soundcloud.cloud/abcDEF123/aac_160k/0123456789abcdef0123456789abcdef/playlist.m3u8?expires=1796918215&Policy=TESTSECRETeyJTdGF0ZW1lbnQiOlt7&Signature=TESTSECRET~aB-_&Key-Pair-Id=APKATESTSECRET",
+   "manifest_url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:62986583/0123456789abcdef0123456789abcdef/stream/hls?client_id=TESTSECRET&track_authorization=TESTSECRET.eyJ1c2VyIjo5ODc2NTQzMjF9",
+   "extra_param_to_segment_url": "Policy=TESTSECRETeyJTdGF0ZW1lbnQiOlt7&Signature=TESTSECRET~aB-_&Key-Pair-Id=APKATESTSECRET"
+  },
+  {
+   "format_id": "download",
+   "url": "https://cf-media.sndcdn.com/abcDEF123.wav?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=TESTSECRET%2Fus-east-1&X-Amz-Expires=900&X-Amz-Signature=TESTSECRET"
+  }
+ ]
+}

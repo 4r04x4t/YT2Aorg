@@ -1,0 +1,72 @@
+{
+ "_type": "video",
+ "epoch": 1765000000,
+ "duration": 61.5,
+ "view_count": 12345678901234567890,
+ "average_rating": 4.1,
+ "chapters": null,
+ "availability": "public",
+ "_version": {
+  "version": "2026.12.12",
+  "release_git_head": null,
+  "repository": "yt-dlp/yt-dlp"
+ },
+ "id": "v2012345678",
+ "extractor": "twitch:vod",
+ "extractor_key": "TwitchVod",
+ "title": "Stream VOD",
+ "description": null,
+ "webpage_url": "https://www.twitch.tv/videos/2012345678",
+ "original_url": "https://www.twitch.tv/videos/2012345678?t=5m10s",
+ "uploader": "Streamer",
+ "uploader_id": "streamer",
+ "upload_date": "20231105",
+ "thumbnail": "https://static-cdn.jtvnw.net/cf_vods/d1m7jfoe9zdc1j/abc_streamer_40000000001_1700000000//thumb/thumb0-640x360.jpg",
+ "thumbnails": [
+  {
+   "url": "https://static-cdn.jtvnw.net/cf_vods/d1m7jfoe9zdc1j/abc_streamer_40000000001_1700000000//thumb/thumb0-640x360.jpg",
+   "id": "0"
+  }
+ ],
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "Accept": "*/*",
+  "Accept-Language": "en-us,en;q=0.5",
+  "Sec-Fetch-Mode": "navigate",
+  "Authorization": "OAuth TESTSECRET",
+  "Client-ID": "TESTSECRETclient",
+  "Device-ID": "TESTSECRETdevice"
+ },
+ "formats": [
+  {
+   "format_id": "sb0",
+   "url": "https://d1m7jfoe9zdc1j.cloudfront.net/abc_streamer_40000000001_1700000000/storyboards/2012345678-high-0.jpg",
+   "fragments": [
+    {
+     "url": "https://d1m7jfoe9zdc1j.cloudfront.net/abc_streamer_40000000001_1700000000/storyboards/2012345678-high-0.jpg",
+     "duration": 30.0
+    }
+   ]
+  },
+  {
+   "format_id": "1080p60",
+   "tbr": 6214.41,
+   "url": "https://d1m7jfoe9zdc1j.cloudfront.net/abc_streamer_40000000001_1700000000/chunked/index-dvr.m3u8",
+   "manifest_url": "https://usher.ttvnw.net/vod/2012345678.m3u8?allow_source=true&p=1234567&sig=TESTSECRET&token=%7B%22adblock%22%3Afalse%2C%22device_id%22%3A%22TESTSECRETdevice%22%2C%22user_id%22%3A%22987654321%22%2C%22user_ip%22%3A%22203.0.113.9%22%2C%22expires%22%3A1765000000%7D&supported_codecs=h264",
+   "cookies": "auth-token=TESTSECRET; Domain=.twitch.tv; Path=/"
+  },
+  {
+   "format_id": "audio_only",
+   "url": "https://usher.ttvnw.net/vod/2012345678.m3u8?allow_source=true&p=1234567&sig=TESTSECRET&token=%7B%22adblock%22%3Afalse%2C%22device_id%22%3A%22TESTSECRETdevice%22%2C%22user_id%22%3A%22987654321%22%2C%22user_ip%22%3A%222001%3Adb8%3A85a3%3A%3A7%22%2C%22expires%22%3A1765000000%7D&supported_codecs=h264",
+   "manifest_url": "https%3A%2F%2Fusher.ttvnw.net%2Fvod%2F2012345678.m3u8%3Fallow_source%3Dtrue%26p%3D1234567%26sig%3DTESTSECRET%26token%3D%257B%2522adblock%2522%253Afalse%252C%2522device_id%2522%253A%2522TESTSECRETdevice%2522%252C%2522user_id%2522%253A%2522987654321%2522%252C%2522user_ip%2522%253A%2522203.0.113.9%2522%252C%2522expires%2522%253A1765000000%257D%26supported_codecs%3Dh264"
+  }
+ ],
+ "subtitles": {
+  "rechat": [
+   {
+    "ext": "json",
+    "url": "https://gql.twitch.tv/gql"
+   }
+  ]
+ }
+}
