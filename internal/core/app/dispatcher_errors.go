@@ -1,0 +1,161 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+func (d *Dispatcher) logNotificationError(jobID string, err error) {
+	if d.Logger != nil {
+		d.Logger.Warn(
+			"job notification failed",
+			"job_id", jobID,
+			"error_type", fmt.Sprintf("%T", err),
+		)
+	}
+}
+
+func (d *Dispatcher) logJobState(job domain.Job, state domain.JobState) {
+	if d.Logger == nil {
+		return
+	}
+	site := "unknown"
+	parsed, err := url.Parse(job.URL)
+	if err == nil && parsed.Hostname() != "" {
+		site = strings.ToLower(parsed.Hostname())
+	}
+	d.Logger.Info(
+		"job state changed",
+		"job_id", job.ID,
+		"state", state,
+		"site", site,
+		"identifier", job.Identifier,
+	)
+}
+
+func (d *Dispatcher) logJobFailure(job domain.Job, err error) {
+	if d.Logger == nil {
+		return
+	}
+	site := "unknown"
+	parsed, parseErr := url.Parse(job.URL)
+	if parseErr == nil && parsed.Hostname() != "" {
+		site = strings.ToLower(parsed.Hostname())
+	}
+	d.Logger.Warn(
+		"job processing failed",
+		"job_id", job.ID,
+		"site", site,
+		"identifier", job.Identifier,
+		"error_type", fmt.Sprintf("%T", err),
+	)
+}
+
+// logStoreFailure reports trouble with the job store that the dispatcher is
+// going to retry. Only errors of the store may be passed: their text names the
+// database problem. The text of other errors can hold signed URLs (ADR-0012).
+func (d *Dispatcher) logStoreFailure(message string, err error, args ...any) {
+	if d.Logger != nil {
+		d.Logger.Error(message, append(args, "error", safeJobError(domain.Job{}, err, d.RuntimeFetch))...)
+	}
+}
+
+func jobErrorKind(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, domain.ErrAlreadyArchived):
+		return "already_archived"
+	case errors.Is(err, domain.ErrBotCheck):
+		return "bot_check"
+	case errors.Is(err, domain.ErrAgeRestricted):
+		return "age_restricted"
+	case errors.Is(err, domain.ErrAccessUnverified):
+		return "access_unverified"
+	case errors.Is(err, domain.ErrMembersOnly):
+		return "members_only"
+	case errors.Is(err, domain.ErrUnavailable):
+		return "unavailable"
+	case errors.Is(err, domain.ErrNeedsSpace):
+		return "needs_space"
+	case errors.Is(err, domain.ErrDataCap):
+		return "data_cap"
+	default:
+		return jobTransferErrorKind(err)
+	}
+}
+
+func jobTransferErrorKind(err error) string {
+	var notStarted *domain.StreamNotStartedError
+	switch {
+	case errors.As(err, &notStarted):
+		return streamNotStartedKind
+	case errors.Is(err, ErrLiveNotFinished):
+		return liveNotFinishedKind
+	case errors.Is(err, domain.ErrIncompleteDownload):
+		return "incomplete_download"
+	case errors.Is(err, domain.ErrIncompleteItem):
+		return "incomplete_item"
+	case errors.Is(err, domain.ErrItemOwnershipUnverified):
+		return "item_ownership_unverified"
+	case errors.Is(err, domain.ErrInvalidInfo):
+		return "invalid_info"
+	case errors.Is(err, domain.ErrUnsupportedURL):
+		return "unsupported_url"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	default:
+		return "unknown"
+	}
+}
+
+func safeJobError(job domain.Job, err error, runtimeFetch ...domain.FetchOptions) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	for _, secret := range jobSecrets(job.Options.Fetch) {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "****")
+		}
+	}
+	for _, fetch := range runtimeFetch {
+		for _, secret := range jobSecrets(fetch) {
+			if secret != "" {
+				message = strings.ReplaceAll(message, secret, "****")
+			}
+		}
+	}
+	message = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r == '\r' || (r < 0x20) || (r >= 0x7f && r <= 0x9f) {
+			return ' '
+		}
+		return r
+	}, message)
+	message = strings.Join(strings.Fields(message), " ")
+	const limit = 2000
+	runes := []rune(message)
+	if len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return message
+}
+
+func jobSecrets(fetch domain.FetchOptions) []string {
+	secrets := []string{fetch.Proxy, fetch.CookiesFile}
+	u, err := url.Parse(fetch.Proxy)
+	if err != nil || u.User == nil {
+		return secrets
+	}
+	userinfo := u.User.String()
+	secrets = append(secrets, userinfo, u.User.Username())
+	if password, ok := u.User.Password(); ok {
+		secrets = append(secrets, password)
+	}
+	return secrets
+}

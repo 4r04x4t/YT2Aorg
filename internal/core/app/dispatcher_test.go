@@ -221,6 +221,7 @@ func TestDispatcherDoesNotNotifyWhenCompletionPersistenceFails(t *testing.T) {
 	d := Dispatcher{
 		Store:    failingCompletionStore{JobStore: store, err: persistErr},
 		Owner:    "worker",
+		Wait:     noWait,
 		Notifier: notifier,
 		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
@@ -852,6 +853,7 @@ func TestDispatcherReportsCooldownDeferralFailure(t *testing.T) {
 	var logs bytes.Buffer
 	d := Dispatcher{
 		Store: &failingCooldownStore{JobStore: store, readErr: readErr, deferErr: deferErr}, Owner: "worker",
+		Wait:   noWait,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 			t.Fatal("runner must not start when cooldown is unknown")
@@ -938,7 +940,7 @@ func TestDispatcherHandlesHeartbeatFailure(t *testing.T) {
 			d := Dispatcher{
 				Store:          recording,
 				Owner:          "worker",
-				LeaseTTL:       time.Minute,
+				LeaseTTL:       50 * time.Millisecond,
 				HeartbeatEvery: time.Millisecond,
 				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 					return dispatchRunnerFunc(func(ctx context.Context, _ []string, _ Options) (Report, error) {
@@ -1643,6 +1645,8 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 		{domain.ErrItemOwnershipUnverified, "item_ownership_unverified"},
 		{domain.ErrInvalidInfo, "invalid_info"},
 		{domain.ErrUnsupportedURL, "unsupported_url"},
+		{&domain.StreamNotStartedError{}, "stream_not_started"},
+		{ErrLiveNotFinished, "live_not_finished"},
 		{context.Canceled, "cancelled"},
 		{errors.New("other"), "unknown"},
 	}
@@ -2054,6 +2058,9 @@ func openDispatchStore(t *testing.T, now func() time.Time) *sqlstore.Store {
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
+
+// noWait passes every pause at once.
+func noWait(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 func mustDispatchEnqueue(t *testing.T, store ports.JobStore, job domain.Job) domain.Job {
 	t.Helper()

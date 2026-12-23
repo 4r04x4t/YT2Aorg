@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,7 +129,7 @@ func TestJobsAddUsesArchiveLinkRules(t *testing.T) {
 		"--sections", "videos,streams",
 		"--proxy", "socks5://203.0.113.2:1080",
 	)
-	if code != ExitOK || errOut != "" || !strings.Contains(out, "1") {
+	if code != ExitOK || !strings.Contains(out, "Queued 1 job(s).") {
 		t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
 	}
 	if len(service.addURLs) != 2 ||
@@ -139,6 +140,153 @@ func TestJobsAddUsesArchiveLinkRules(t *testing.T) {
 	if service.addOpts.Collection != "preservation" ||
 		service.addOpts.Fetch.Proxy != "socks5://203.0.113.2:1080" {
 		t.Fatalf("options = %+v", service.addOpts)
+	}
+}
+
+func jobsDeps(lang string, service *fakeJobService) Deps {
+	return Deps{
+		Lang: lang,
+		NewJobs: func(context.Context, config.Config, config.Paths) (JobService, error) {
+			return service, nil
+		},
+	}
+}
+
+func TestJobsAddTellsWhatHappenedToEveryLink(t *testing.T) {
+	t.Parallel()
+
+	due := time.Date(2026, time.December, 24, 18, 0, 0, 0, time.UTC)
+	service := &fakeJobService{added: []domain.Job{
+		{ID: "new", URL: "https://example.test/new", State: domain.JobQueued, Kind: domain.JobVideo},
+		{ID: "live", URL: "https://example.test/live", State: domain.JobQueued, Kind: domain.JobLive},
+		{ID: "later", URL: "https://example.test/later", State: domain.JobQueued, Kind: domain.JobLive, NotBefore: due},
+		{ID: "waiting", URL: "https://example.test/waiting", State: domain.JobQueued, NotBefore: due, Existing: true},
+		{ID: "active", URL: "https://example.test/active", State: domain.JobUploading, Existing: true},
+		{ID: "stuck", URL: "https://example.test/stuck", State: domain.JobBlocked, Existing: true,
+			ErrorKind: "needs_space", ErrorMessage: "not enough free disk space\x1b[31m"},
+	}}
+	for lang, want := range map[string][]string{
+		"en": {
+			"Queued 3 job(s).",
+			"Live stream: job live records https://example.test/live",
+			"Scheduled stream: job later records https://example.test/later from 2026-12-24T18:00:00Z",
+			"Already queued as job waiting (next run: 2026-12-24T18:00:00Z): https://example.test/waiting",
+			"Already running as job active (uploading): https://example.test/active",
+			"Not queued: https://example.test/stuck already has job stuck, which is blocked",
+			"Reason: not enough free disk space",
+			"yt2aorg jobs retry stuck",
+		},
+		"hu": {
+			"3 feladat sorba állítva.",
+			"Már sorban áll, waiting feladat",
+			"Már fut, active feladat (uploading)",
+			"Nem került sorba: a(z) https://example.test/stuck",
+			"yt2aorg jobs retry stuck",
+		},
+	} {
+		code, out, errOut := runWith(t, jobsDeps(lang, service), "jobs", "add", "https://example.test/list", "--collection", "c")
+		if code != ExitOK || errOut != "" {
+			t.Fatalf("%s: code=%d stderr=%q", lang, code, errOut)
+		}
+		for _, line := range want {
+			if !strings.Contains(out, line) {
+				t.Errorf("%s: output lacks %q:\n%s", lang, line, out)
+			}
+		}
+		if strings.Contains(out, "\x1b") {
+			t.Errorf("%s: output contains terminal controls: %q", lang, out)
+		}
+	}
+}
+
+func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		lang, kind, message string
+		state               domain.JobState
+		want, unwanted      string
+	}{
+		{lang: "en", kind: "stream_not_started", message: "raw", want: "retry the job if it still takes place", unwanted: "raw"},
+		{lang: "hu", kind: "stream_not_started", message: "raw", want: "24 órán belül sem kezdődött el", unwanted: "raw"},
+		{lang: "en", kind: "live_not_finished", message: "raw", want: "when the video can be watched", unwanted: "raw"},
+		{lang: "hu", kind: "live_not_finished", message: "raw", want: "48 órán belül nem tette közzé", unwanted: "raw"},
+		{lang: "en", kind: "data_cap", want: "more than the whole data cap of 5.0 GB per period (about 6.0 GB)",
+			message: "data cap reached: the video needs about 6000000000 bytes for its download and upload, the whole cap is 5000000000 bytes per period"},
+		{lang: "hu", kind: "data_cap", want: "emelje meg a data_cap.limit értékét", unwanted: "whole cap",
+			message: "data cap reached: the video needs about 6000000000 bytes for its download and upload, the whole cap is 5000000000 bytes per period"},
+		{lang: "hu", kind: "data_cap", message: "data cap reached: need 9 bytes, 1 left", want: "need 9 bytes"},
+		{lang: "hu", kind: "needs_space", message: "disk is full", want: "disk is full"},
+		{lang: "hu", kind: "live_not_finished", state: domain.JobQueued, message: "network unreachable", want: "network unreachable"},
+	} {
+		t.Run(tt.lang+" "+tt.kind, func(t *testing.T) {
+			t.Parallel()
+			job := domain.Job{ID: "job-1", URL: "https://example.test/a", State: domain.JobBlocked, Existing: true,
+				ErrorKind: tt.kind, ErrorMessage: tt.message}
+			commands := [][]string{{"show", "job-1"}, {"add", job.URL}}
+			if tt.state != "" {
+				job.State, commands = tt.state, commands[:1]
+			}
+			service := &fakeJobService{jobs: []domain.Job{job}, added: []domain.Job{job}}
+			for _, command := range commands {
+				code, out, errOut := runWith(t, jobsDeps(tt.lang, service), append([]string{"jobs"}, command...)...)
+				if code != ExitOK || !strings.Contains(out, tt.want) || (tt.unwanted != "" && strings.Contains(out, tt.unwanted)) {
+					t.Errorf("%v: code=%d stderr=%q, output must contain %q and not %q:\n%s",
+						command, code, errOut, tt.want, tt.unwanted, out)
+				}
+			}
+		})
+	}
+}
+
+func TestJobsAddSaysThatAccessFlagsStayLocal(t *testing.T) {
+	t.Parallel()
+
+	cookies := filepath.Join(t.TempDir(), "cookies.txt")
+	if err := os.WriteFile(cookies, []byte("# Netscape HTTP Cookie File\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		lang string
+		args []string
+		want string
+	}{
+		"proxy":     {lang: "en", args: []string{"--proxy", "socks5://203.0.113.2:1080"}, want: "its own config.yaml"},
+		"cookies":   {lang: "hu", args: []string{"--cookies", cookies}, want: "a saját config.yaml"},
+		"not given": {lang: "en"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"jobs", "add", "https://example.test/video"}, tt.args...)
+			code, _, errOut := runWith(t, jobsDeps(tt.lang, &fakeJobService{}), args...)
+			if code != ExitOK || !strings.Contains(errOut, tt.want) || (tt.want == "" && errOut != "") {
+				t.Fatalf("code=%d stderr=%q, want %q", code, errOut, tt.want)
+			}
+		})
+	}
+	_, help, _ := runWith(t, Deps{Lang: "en"}, "jobs", "add", "--help")
+	if strings.Count(help, "only to look up the links") != 2 {
+		t.Errorf("help does not explain --cookies and --proxy:\n%s", help)
+	}
+}
+
+func TestJobsRetryAndCancelNameTheStateThatRefusesThem(t *testing.T) {
+	t.Parallel()
+
+	refused := fmt.Errorf("update job: %w", domain.ErrJobNotFound)
+	for _, tt := range []struct {
+		command, id string
+		state       domain.JobState
+		want        string
+	}{
+		{command: "retry", id: "job-1", state: domain.JobQueued, want: "Job job-1 is queued."},
+		{command: "cancel", id: "job-1", state: domain.JobDone, want: "Job job-1 is already done"},
+		{command: "retry", id: "unknown", want: "job not found"},
+	} {
+		service := &fakeJobService{jobs: []domain.Job{{ID: "job-1", State: tt.state}}, errRetry: refused, errCancel: refused}
+		code, _, errOut := runWith(t, jobsDeps("en", service), "jobs", tt.command, tt.id)
+		if code != ExitError || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%s %s: code=%d stderr=%q, want %q", tt.command, tt.id, code, errOut, tt.want)
+		}
 	}
 }
 

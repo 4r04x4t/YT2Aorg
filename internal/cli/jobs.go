@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
@@ -70,21 +74,98 @@ func newJobsAddCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(),
-					u.t("cli.jobs.added", "count", strconv.Itoa(len(jobs))))
-				return err
+				if cmd.Flags().Changed("cookies") || cmd.Flags().Changed("proxy") {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), u.t("cli.jobs.local_access"))
+				}
+				return u.printAddedJobs(cmd.OutOrStdout(), jobs)
 			})
 		},
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&flags.collection, "collection", "", "Internet Archive collection")
-	fl.StringVar(&flags.cookies, "cookies", "", "Netscape cookies.txt of your own logged-in session")
-	fl.StringVar(&flags.proxy, "proxy", "", "proxy URL")
+	fl.StringVar(&flags.cookies, "cookies", "", "Netscape cookies.txt used only to look up the links; the server downloads with the cookies of its own config.yaml")
+	fl.StringVar(&flags.proxy, "proxy", "", "proxy URL used only to look up the links; the server downloads with the proxy of its own config.yaml")
 	fl.StringVar(&flags.streams, "streams", "", "mux or separate")
 	fl.StringVar(&flags.batchFile, "batch-file", "", "file with one URL per line")
 	fl.StringArrayVar(&flags.meta, "meta", nil, "custom metadata key=value (repeatable)")
 	fl.StringVar(&flags.sections, "sections", "", "channel sections: "+sectionNames()+" or all")
 	return cmd
+}
+
+// printAddedJobs tells what happened to every link: how many jobs are new,
+// which of them record a stream, and which links already had a job.
+func (u *ui) printAddedJobs(out io.Writer, jobs []domain.Job) error {
+	var added int
+	var lines []string
+	for _, job := range jobs {
+		if job.Existing {
+			lines = append(lines, u.existingJob(job))
+			continue
+		}
+		added++
+		if job.Kind != domain.JobLive {
+			continue
+		}
+		key := "cli.jobs.added_live"
+		if !job.NotBefore.IsZero() {
+			key = "cli.jobs.added_scheduled"
+		}
+		lines = append(lines, u.t(key, "id", sanitize(job.ID), "url", sanitize(job.URL),
+			"time", formatJobTime(job.NotBefore)))
+	}
+	lines = append([]string{u.t("cli.jobs.added", "count", strconv.Itoa(added))}, lines...)
+	_, err := fmt.Fprintln(out, strings.Join(lines, "\n"))
+	return err
+}
+
+// existingJob says in which state the earlier job of a link is and what the
+// user has to do. A blocked job does not run again by itself.
+func (u *ui) existingJob(job domain.Job) string {
+	key := "cli.jobs.exists_running"
+	switch job.State {
+	case domain.JobQueued:
+		key = "cli.jobs.exists_queued"
+	case domain.JobBlocked:
+		key = "cli.jobs.exists_blocked"
+	}
+	reason := u.jobProblem(job)
+	if reason == "" {
+		reason = job.ErrorKind
+	}
+	return u.t(key, "id", sanitize(job.ID), "url", sanitize(job.URL), "state", sanitize(string(job.State)),
+		"time", formatJobTime(job.NotBefore), "reason", sanitize(reason))
+}
+
+// jobProblem says in the user's language why a blocked job stopped and what to
+// do. For every other job, and for reasons without a text, it is the stored
+// message.
+func (u *ui) jobProblem(job domain.Job) string {
+	if job.State != domain.JobBlocked {
+		return job.ErrorMessage
+	}
+	switch job.ErrorKind {
+	case "stream_not_started", "live_not_finished":
+		return u.t("cli.jobs.reason." + job.ErrorKind)
+	case "data_cap":
+		if need, dataCap, ok := app.DataCapNeed(job.ErrorMessage); ok {
+			return u.t("cli.jobs.reason.data_cap",
+				"need", config.ByteSize(max(need, 0)).String(), "cap", config.ByteSize(max(dataCap, 0)).String())
+		}
+	}
+	return job.ErrorMessage
+}
+
+// refusedJob names the state of a job that cannot be retried or cancelled now;
+// the store reports such a job like an unknown one.
+func (u *ui) refusedJob(ctx context.Context, service JobService, id, key string, err error) error {
+	if !errors.Is(err, domain.ErrJobNotFound) {
+		return err
+	}
+	job, getErr := service.Get(ctx, id)
+	if getErr != nil || job.ID == "" {
+		return err
+	}
+	return errors.New(u.t(key, "id", sanitize(id), "state", sanitize(string(job.State))))
 }
 
 func newJobsListCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
@@ -134,7 +215,7 @@ func newJobsRetryCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runJobs(cmd, deps, parent.configPath, func(service JobService) error {
 				if err := service.Retry(cmd.Context(), args[0], time.Now().UTC()); err != nil {
-					return err
+					return u.refusedJob(cmd.Context(), service, args[0], "cli.jobs.not_retryable", err)
 				}
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.jobs.retried", "id", sanitize(args[0])))
 				return err
@@ -151,7 +232,7 @@ func newJobsCancelCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runJobs(cmd, deps, parent.configPath, func(service JobService) error {
 				if err := service.Cancel(cmd.Context(), args[0]); err != nil {
-					return err
+					return u.refusedJob(cmd.Context(), service, args[0], "cli.jobs.not_cancellable", err)
 				}
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.jobs.cancelled", "id", sanitize(args[0])))
 				return err
@@ -248,7 +329,7 @@ func formatJobDetail(u *ui, job domain.Job) string {
 		"identifier", sanitize(job.Identifier),
 		"item_url", sanitize(job.ItemURL),
 		"error_kind", sanitize(job.ErrorKind),
-		"error", sanitize(job.ErrorMessage),
+		"error", sanitize(u.jobProblem(job)),
 		"user_id", strconv.FormatInt(job.UserID, 10),
 		"chat_id", strconv.FormatInt(job.ChatID, 10),
 		"created_at", formatJobTime(job.CreatedAt),

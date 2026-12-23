@@ -44,22 +44,25 @@ func runServe(cmd *cobra.Command, deps Deps, u *ui, flags serveFlags) error {
 	if err != nil {
 		return err
 	}
-	u.printServerStatus(cmd.OutOrStdout(), status)
+	u.printServerStatus(cmd.OutOrStdout(), status, max(cfg.Threads.Live, 1))
 	if !status.Ready {
 		return errors.New(u.t("cli.serve.not_ready"))
 	}
 	err = deps.Serve(cmd.Context(), cfg, paths)
-	if errors.Is(err, context.Canceled) {
+	// Only the stop signal makes a cancellation a normal end.
+	if errors.Is(err, context.Canceled) && cmd.Context().Err() != nil {
 		return nil
 	}
 	return err
 }
 
-func (u *ui) printServerStatus(out io.Writer, status ServerStatus) {
+func (u *ui) printServerStatus(out io.Writer, status ServerStatus, liveWorkers int) {
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.start"))
+	u.printBotStatus(out, status)
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.version", "version", status.Version))
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.storage",
-		"data", status.DataDir, "database", status.Database, "workers", strconv.Itoa(status.Workers)))
+		"data", status.DataDir, "database", status.Database,
+		"workers", strconv.Itoa(status.Workers), "live", strconv.Itoa(liveWorkers)))
 	for _, check := range status.Checks {
 		state := u.t("cli.serve.check_failed")
 		if check.OK {
@@ -70,6 +73,11 @@ func (u *ui) printServerStatus(out io.Writer, status ServerStatus) {
 			_, _ = fmt.Fprintln(out, u.t("cli.serve.check_fix", "hint", check.Hint))
 		}
 	}
+}
+
+// printBotStatus comes first: without Telegram the user must know at once how
+// else to give the server work.
+func (u *ui) printBotStatus(out io.Writer, status ServerStatus) {
 	if status.BotEnabled {
 		_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_on", "users", strconv.Itoa(status.BotUsers)))
 		return
@@ -79,4 +87,5 @@ func (u *ui) printServerStatus(out io.Writer, status ServerStatus) {
 		reason = u.t("cli.serve.bot_reason." + reason)
 	}
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off", "reason", reason))
+	_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off_hint"))
 }

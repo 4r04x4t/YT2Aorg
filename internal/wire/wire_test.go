@@ -778,8 +778,8 @@ func TestServeRunsEveryInjectedComponentAndClosesIt(t *testing.T) {
 }
 
 func TestDefaultServerUsesConfiguredWorkerCount(t *testing.T) {
-	for _, workers := range []int{1, 3} {
-		t.Run(fmt.Sprintf("%d workers", workers), func(t *testing.T) {
+	for _, threads := range []config.Threads{{Downloads: 1, Live: 1}, {Downloads: 3, Live: 2}} {
+		t.Run(fmt.Sprintf("%d workers", threads.Downloads), func(t *testing.T) {
 			sys, _ := testSystem(t)
 			w := &wiring{sys: sys}
 			paths, err := w.paths()
@@ -787,15 +787,15 @@ func TestDefaultServerUsesConfiguredWorkerCount(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.Default()
-			cfg.Threads.Downloads = workers
+			cfg.Threads.Downloads, cfg.Threads.Live = threads.Downloads, threads.Live
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			components, closer, err := w.buildDefaultServer(t.Context(), cfg, paths, logger)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = closer.Close() })
-			if len(components) != workers+1 {
-				t.Fatalf("got %d components; want %d workers and one observer", len(components), workers)
+			if want := threads.Downloads + threads.Live + 1; len(components) != want {
+				t.Fatalf("got %d components; want %+v workers and one observer", len(components), threads)
 			}
 		})
 	}
@@ -1141,7 +1141,7 @@ func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	service, transport, err := w.telegram(
-		t.Context(), cfg, paths, store,
+		t.Context(), cfg, paths, store, store,
 		&sharedArchiver{w: w, cfg: cfg, paths: paths}, nil)
 	if err != nil {
 		t.Fatalf("telegram wiring: %v", err)
@@ -1171,7 +1171,7 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	service, transport, err := w.telegram(
-		t.Context(), cfg, paths, store,
+		t.Context(), cfg, paths, store, store,
 		&sharedArchiver{w: w, cfg: cfg, paths: paths}, nil)
 	if err != nil || service != nil || transport != nil {
 		t.Fatalf("disabled Telegram bot = service %v transport %v err %v",
