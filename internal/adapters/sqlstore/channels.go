@@ -20,21 +20,11 @@ const channelColumns = `id, url, collection, options, auto, paused, user_id,
 const observationColumns = `channel_id, video_id, url, title, availability,
 	published_at, created_at, updated_at`
 
-// UpsertChannel creates or updates one watched source without changing its
-// original creation timestamp.
-func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error {
-	if strings.TrimSpace(channel.ID) == "" || strings.TrimSpace(channel.URL) == "" ||
-		strings.TrimSpace(channel.Collection) == "" {
-		return errors.New("upsert channel: id, url and collection are required")
-	}
-	options, err := json.Marshal(channel.Options)
-	if err != nil {
-		return fmt.Errorf("upsert channel: encode options: %w", err)
-	}
-	now := s.now().UTC()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO channels (`+channelColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
+const (
+	insertChannelSQL = `INSERT INTO channels (` + channelColumns + `)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	createChannelSQL = insertChannelSQL + ` ON CONFLICT(id) DO NOTHING`
+	upsertChannelSQL = insertChannelSQL + ` ON CONFLICT(id) DO UPDATE SET
 			url = excluded.url,
 			collection = excluded.collection,
 			options = excluded.options,
@@ -49,7 +39,36 @@ func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error
 			daily_date = excluded.daily_date,
 			daily_video_count = excluded.daily_video_count,
 			daily_byte_count = excluded.daily_byte_count,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at`
+)
+
+// UpsertChannel creates or updates one watched source without changing its
+// original creation timestamp.
+func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error {
+	return s.writeChannel(ctx, channel, true)
+}
+
+// CreateChannel registers a source without replacing an existing owner, policy
+// or scan state.
+func (s *Store) CreateChannel(ctx context.Context, channel domain.Channel) error {
+	return s.writeChannel(ctx, channel, false)
+}
+
+func (s *Store) writeChannel(ctx context.Context, channel domain.Channel, upsert bool) error {
+	if strings.TrimSpace(channel.ID) == "" || strings.TrimSpace(channel.URL) == "" ||
+		strings.TrimSpace(channel.Collection) == "" {
+		return errors.New("upsert channel: id, url and collection are required")
+	}
+	options, err := json.Marshal(channel.Options)
+	if err != nil {
+		return fmt.Errorf("upsert channel: encode options: %w", err)
+	}
+	now := s.now().UTC()
+	query := createChannelSQL
+	if upsert {
+		query = upsertChannelSQL
+	}
+	result, err := s.db.ExecContext(ctx, query,
 		channel.ID, channel.URL, channel.Collection, string(options),
 		boolValue(channel.Auto), boolValue(channel.Paused), channel.UserID, channel.ChatID,
 		channel.FeedETag, channel.FeedLastModified, timeValue(channel.NextCheck),
@@ -58,7 +77,10 @@ func (s *Store) UpsertChannel(ctx context.Context, channel domain.Channel) error
 	if err != nil {
 		return fmt.Errorf("upsert channel: %w", err)
 	}
-	return nil
+	if upsert {
+		return nil
+	}
+	return requireRows("create channel", result, ports.ErrChannelExists)
 }
 
 // GetChannel returns one channel or ErrChannelNotFound.
@@ -128,11 +150,35 @@ func (s *Store) DeleteChannel(ctx context.Context, id string) error {
 	return requireRows("delete channel", result, domain.ErrChannelNotFound)
 }
 
-// UpsertObservation records a public video state. It reports whether the
-// video is new or any user-visible metadata changed.
+// UpsertObservation records one look at a video. It reports whether the video is
+// new or any user-visible metadata changed; updated_at is the time of the last
+// look, so it moves in any case.
 func (s *Store) UpsertObservation(
 	ctx context.Context,
 	observation domain.ChannelObservation,
+) (bool, error) {
+	return s.writeLook(ctx, observation, func(tx *sql.Tx) error {
+		return requireChannel(ctx, tx, observation.ChannelID)
+	})
+}
+
+// UpsertChannelObservation is UpsertObservation for a scan: it writes nothing
+// when the channel was removed or registered again since channel was read.
+func (s *Store) UpsertChannelObservation(
+	ctx context.Context,
+	channel domain.Channel,
+	observation domain.ChannelObservation,
+) (bool, error) {
+	observation.ChannelID = channel.ID
+	return s.writeLook(ctx, observation, func(tx *sql.Tx) error {
+		return requireRegistration(ctx, tx, channel)
+	})
+}
+
+func (s *Store) writeLook(
+	ctx context.Context,
+	observation domain.ChannelObservation,
+	require func(*sql.Tx) error,
 ) (bool, error) {
 	if observation.ChannelID == "" || observation.VideoID == "" || observation.URL == "" {
 		return false, errors.New("upsert observation: channel, video and URL are required")
@@ -143,7 +189,7 @@ func (s *Store) UpsertObservation(
 		return false, fmt.Errorf("upsert observation: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireChannel(ctx, tx, observation.ChannelID); err != nil {
+	if err := require(tx); err != nil {
 		return false, err
 	}
 	previous, found, err := findObservation(ctx, tx, observation)
@@ -151,10 +197,8 @@ func (s *Store) UpsertObservation(
 		return false, err
 	}
 	changed := !found || observationChanged(previous, observation)
-	if changed {
-		if err := writeObservation(ctx, tx, observation, now, found); err != nil {
-			return false, err
-		}
+	if err := writeObservation(ctx, tx, observation, now, found); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("upsert observation: commit: %w", err)
@@ -163,15 +207,29 @@ func (s *Store) UpsertObservation(
 }
 
 func requireChannel(ctx context.Context, tx *sql.Tx, id string) error {
-	var exists int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM channels WHERE id = ?`, id).Scan(&exists)
+	_, err := registeredAt(ctx, tx, id)
+	return err
+}
+
+// requireRegistration checks that channel was not removed, or registered again,
+// since it was read. A new registration is another channel to an old scan.
+func requireRegistration(ctx context.Context, tx *sql.Tx, channel domain.Channel) error {
+	created, err := registeredAt(ctx, tx, channel.ID)
+	if err == nil && created != timeValue(channel.CreatedAt) {
+		return domain.ErrChannelNotFound
+	}
+	return err
+}
+
+func registeredAt(ctx context.Context, tx *sql.Tx, id string) (created string, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT created_at FROM channels WHERE id = ?`, id).Scan(&created)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return domain.ErrChannelNotFound
+		return "", domain.ErrChannelNotFound
 	case err != nil:
-		return fmt.Errorf("upsert observation: find channel: %w", err)
+		return "", fmt.Errorf("upsert observation: find channel: %w", err)
 	default:
-		return nil
+		return created, nil
 	}
 }
 
@@ -264,16 +322,7 @@ func (s *Store) ListObservations(
 	if err != nil {
 		return nil, fmt.Errorf("list observations: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var observations []domain.ChannelObservation
-	for rows.Next() {
-		observation, err := scanObservation(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list observations: %w", err)
-		}
-		observations = append(observations, observation)
-	}
-	return observations, rows.Err()
+	return collectObservations("list observations", rows)
 }
 
 func scanChannel(row rowScanner) (domain.Channel, error) {

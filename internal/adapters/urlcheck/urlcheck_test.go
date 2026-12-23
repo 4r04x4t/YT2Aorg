@@ -28,6 +28,7 @@ func TestCheckerAllowsKnownVideoHostsWithoutPreflight(t *testing.T) {
 	)
 	for _, raw := range []string{
 		"https://youtu.be/jNQXAC9IVZw",
+		"https://www.youtube.com/@example/live",
 		"https://player.vimeo.com/video/123",
 	} {
 		if err := checker.Validate(t.Context(), raw, false); err != nil {
@@ -66,6 +67,24 @@ func TestCheckerRejectsNonPublicTargets(t *testing.T) {
 	} {
 		if err := checker.Validate(t.Context(), raw, true); !errors.Is(err, domain.ErrUnsafeLink) {
 			t.Errorf("%s: err = %v, want ErrUnsafeLink", raw, err)
+		}
+	}
+}
+
+func TestIsPublicSeesThroughAddressTranslation(t *testing.T) {
+	t.Parallel()
+
+	for raw, want := range map[string]bool{
+		"8.8.8.8": true, "2606:4700::1111": true, "::ffff:8.8.8.8": true,
+		// NAT64 and 6to4 lead to the IPv4 address inside.
+		"64:ff9b::808:808": true, "64:ff9b::a9fe:a9fe": false, "64:ff9b::7f00:1": false, "64:ff9b::a00:1": false,
+		"2002:808:808::1": true, "2002:7f00:1::": false, "2002:a9fe:a9fe::1": false,
+		"::ffff:127.0.0.1": false, "::127.0.0.1": false, "::ffff:0:127.0.0.1": false, "0.1.2.3": false,
+		"64:ff9b:1::a00:1": false, "2001::1": false, "100::1": false, "3fff::1": false, "fec0::1": false,
+		"192.88.99.1": false, "fd00::1": false,
+	} {
+		if got := isPublic(netip.MustParseAddr(raw)); got != want {
+			t.Errorf("isPublic(%s) = %t, want %t", raw, got, want)
 		}
 	}
 }
