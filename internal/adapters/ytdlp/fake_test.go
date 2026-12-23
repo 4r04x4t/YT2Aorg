@@ -77,6 +77,9 @@ func fakeFFmpegMain(cfgPath string, args []string) int {
 	if err := fakeLog(cfg.Log, args); err != nil {
 		return 99
 	}
+	if err := fakeLogEnvironment(cfg.Log); err != nil {
+		return 99
+	}
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	if len(args) > 0 && cfg.Segments > 0 {
 		pattern := args[len(args)-1]
@@ -113,6 +116,10 @@ func fakeMain(cfgPath string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
 	}
+	if err := fakeLogEnvironment(cfg.Log); err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
 	if err := fakeLogConfig(cfg.Log, argValue(args, "--config-locations")); err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
@@ -145,6 +152,14 @@ func fakeLog(path string, args []string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// fakeLogEnvironment records the environment the fake process received.
+func fakeLogEnvironment(log string) error {
+	if log == "" {
+		return nil
+	}
+	return fakeLog(log+".env", os.Environ())
 }
 
 // fakeConfigFile is a yt-dlp config file the fake was given, as it was while
