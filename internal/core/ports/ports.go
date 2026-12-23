@@ -5,6 +5,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -146,15 +147,89 @@ type JobStore interface {
 	Stats(ctx context.Context) (domain.JobStats, error)
 }
 
+// ErrChannelExists reports that a channel is already watched. Adding it again
+// changes nothing.
+var ErrChannelExists = errors.New("channel is already watched")
+
+// States of a video in the observer's ledger. They share the Availability of a
+// domain.ChannelObservation with yt-dlp's own values such as "public" or
+// "subscriber_only", which mark a video the observer has dealt with.
+const (
+	// ObservationPending marks a discovered video without a decision. It stays
+	// until the video has a job, is archived or turns out to be unavailable.
+	ObservationPending = "pending"
+	// ObservationUpcoming and ObservationLive mark a stream with a live job. The
+	// job's own state says whether the recording is still to come, running, done
+	// or lost.
+	ObservationUpcoming = "upcoming"
+	ObservationLive     = "live"
+	// ObservationPostLive marks an ended stream whose video is not ready yet.
+	ObservationPostLive = "post_live"
+	// ObservationUnavailable marks a removed, private or blocked video.
+	ObservationUnavailable = "unavailable"
+	// ObservationUnselected marks a video outside the selected sections.
+	ObservationUnselected = "unselected"
+	// ObservationOlder marks a video that was already there when a section was
+	// listed for the first time and older videos were not asked for.
+	ObservationOlder = "older"
+	// ObservationOverLimit marks a waiting video that the channel's daily byte
+	// limit never lets through: it is larger than a whole day's limit, or its
+	// size stays unknown.
+	ObservationOverLimit = "over_limit"
+)
+
 // ChannelStore persists watched sources and their public feed observations.
+// The user's commands own the policy (collection, options, owner, auto and
+// paused); the observer owns the scan state (feed validators, check times and
+// daily counters). Each side writes only its own columns, so that neither can
+// undo a change of the other.
 type ChannelStore interface {
+	// UpsertChannel replaces a whole row, whoever owns its columns.
 	UpsertChannel(ctx context.Context, channel domain.Channel) error
+	// CreateChannel registers a source. It fails with ErrChannelExists and
+	// changes nothing when the source is already watched.
+	CreateChannel(ctx context.Context, channel domain.Channel) error
+	// UpdateChannelPolicy replaces the policy and the next check time.
+	UpdateChannelPolicy(ctx context.Context, channel domain.Channel) error
+	// SetChannelPaused changes only the pause.
+	SetChannelPaused(ctx context.Context, id string, paused bool) error
+	// UpdateChannelScan replaces the scan state of the registration that channel
+	// was read from; ErrChannelNotFound means it was removed. The next check time
+	// is kept when it is no longer seen, the value the scan knew, because then a
+	// command has changed the schedule.
+	UpdateChannelScan(ctx context.Context, channel domain.Channel, seen time.Time) error
 	GetChannel(ctx context.Context, id string) (domain.Channel, error)
 	ListChannels(ctx context.Context, filter domain.ChannelFilter, page domain.ChannelPage) ([]domain.Channel, error)
 	DeleteChannel(ctx context.Context, id string) error
+
+	// UpsertObservation records one look at a video: UpdatedAt becomes the time
+	// of the look even when nothing changed.
 	UpsertObservation(ctx context.Context, observation domain.ChannelObservation) (changed bool, err error)
+	// UpsertChannelObservation does the same for the registration that channel was
+	// read from. ErrChannelNotFound means that it was removed, even when the
+	// source was registered again since.
+	UpsertChannelObservation(ctx context.Context, channel domain.Channel, observation domain.ChannelObservation) (changed bool, err error)
 	GetObservation(ctx context.Context, channelID, videoID string) (domain.ChannelObservation, error)
 	ListObservations(ctx context.Context, channelID string, page domain.ChannelPage) ([]domain.ChannelObservation, error)
+	// AddPendingChannelItems stores every unknown item as pending, all or
+	// nothing, so that a feed or listing can be forgotten afterwards. Known items
+	// stay as they are, except that those in a reopen state become pending
+	// again, and that a publication date is added to a video that has none.
+	// settled counts the items that need nothing. Like all writes of a scan, it
+	// fails with ErrChannelNotFound when channel is no longer registered.
+	AddPendingChannelItems(ctx context.Context, channel domain.Channel, items []ChannelFeedItem, reopen ...string) (settled int, err error)
+	// ListOpenObservations returns the videos that may need another look: all
+	// without a final state, and the others when they were published, or first
+	// seen as not public, after since.
+	ListOpenObservations(ctx context.Context, channelID string, since time.Time) ([]domain.ChannelObservation, error)
+	// CountObservations returns the number of videos per Availability.
+	CountObservations(ctx context.Context, channelID string) (map[string]int, error)
+
+	// ListChannelBackfillChecks returns when each section that was listed once
+	// is due to be listed again.
+	ListChannelBackfillChecks(ctx context.Context, channelID string) (map[string]time.Time, error)
+	// SetChannelBackfillCheck records that a section was listed and stored.
+	SetChannelBackfillCheck(ctx context.Context, channel domain.Channel, section string, next time.Time) error
 }
 
 // ChannelFeedItem is one public feed entry.

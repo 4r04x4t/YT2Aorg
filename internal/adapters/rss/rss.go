@@ -17,7 +17,10 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
-const maxFeedBytes = 2 << 20
+const (
+	maxFeedBytes = 2 << 20
+	shortsURL    = "https://www.youtube.com/shorts/"
+)
 
 // ErrFeedTooLarge reports a feed body above the defensive byte bound.
 var ErrFeedTooLarge = errors.New("channel feed is too large")
@@ -98,6 +101,10 @@ func (c *Client) Fetch(
 		}
 		result.NotModified = true
 		return result, nil
+	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		return ports.ChannelFeedResult{}, fmt.Errorf(
+			"fetch channel feed: %w: HTTP status %d", domain.ErrBotCheck, response.StatusCode)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return ports.ChannelFeedResult{}, fmt.Errorf(
@@ -194,8 +201,14 @@ func parseFeed(data []byte) ([]ports.ChannelFeedItem, error) {
 		if err != nil || target.Kind != links.KindVideo || target.VideoID != entry.VideoID {
 			return nil, errors.New("parse channel feed: invalid video ID")
 		}
+		// The address is built from the checked ID. Only its form is taken from
+		// the feed, because nothing else there tells a Short from a video.
+		address := target.Canonical
+		if strings.HasPrefix(link, shortsURL) {
+			address = shortsURL + target.VideoID
+		}
 		items = append(items, ports.ChannelFeedItem{
-			ID: target.VideoID, URL: target.Canonical, Title: entry.Title,
+			ID: target.VideoID, URL: address, Title: entry.Title,
 			PublishedAt: published, UpdatedAt: updated,
 		})
 	}

@@ -183,6 +183,40 @@ func TestFeedBuildsCanonicalURLsFromValidatedVideoIDs(t *testing.T) {
 	}
 }
 
+func TestFeedTellsShortsFromVideos(t *testing.T) {
+	t.Parallel()
+
+	for link, want := range map[string]string{
+		"https://www.youtube.com/shorts/abcdefghijk":       "https://www.youtube.com/shorts/abcdefghijk",
+		"https://www.youtube.com/shorts/../../private?x=1": "https://www.youtube.com/shorts/abcdefghijk",
+		"https://www.youtube.com.example.test/shorts/abc":  "https://www.youtube.com/watch?v=abcdefghijk",
+	} {
+		items, err := parseFeed([]byte(strings.Replace(atomFixture, "https://www.youtube.com/watch?v=abcdefghijk", link, 1)))
+		if err != nil || items[0].URL != want {
+			t.Errorf("%s became %q, %v; want %q", link, items[0].URL, err, want)
+		}
+	}
+}
+
+// A rate limit must pause the whole site, which only a bot check does. Other
+// errors, such as the 404 of a removed channel, must not.
+func TestClientReportsARateLimitAsBotCheck(t *testing.T) {
+	t.Parallel()
+
+	for code, want := range map[int]bool{
+		http.StatusTooManyRequests: true, http.StatusForbidden: false,
+		http.StatusNotFound: false, http.StatusInternalServerError: false,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		client := New(server.URL, WithHTTPClient(server.Client()))
+		_, err := client.Fetch(t.Context(), domain.Channel{ID: "UC0000000000000000000001"}, "", "")
+		server.Close()
+		if err == nil || errors.Is(err, domain.ErrBotCheck) != want {
+			t.Errorf("status %d = %v", code, err)
+		}
+	}
+}
+
 func TestClientRejectsMalformedChannelIDs(t *testing.T) {
 	t.Parallel()
 
