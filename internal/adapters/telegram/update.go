@@ -15,17 +15,17 @@ func telegramUpdate(update *models.Update) (ports.TelegramUpdate, bool) {
 	}
 	if update.CallbackQuery != nil {
 		callback := update.CallbackQuery
-		message := callback.Message.Message
-		if message == nil || !isPrivateUserChat(message.Chat, callback.From.ID) {
+		chat, messageID, ok := callbackMessage(callback.Message)
+		if !ok || !isPrivateUserChat(chat, callback.From.ID) {
 			return ports.TelegramUpdate{}, false
 		}
 		converted := ports.TelegramUpdate{
 			UserID:            callback.From.ID,
-			ChatID:            message.Chat.ID,
+			ChatID:            chat.ID,
 			LanguageCode:      callback.From.LanguageCode,
 			CallbackID:        callback.ID,
 			CallbackData:      callback.Data,
-			CallbackMessageID: int64(message.ID),
+			CallbackMessageID: int64(messageID),
 		}
 		return converted, true
 	}
@@ -51,6 +51,19 @@ func telegramUpdate(update *models.Update) (ports.TelegramUpdate, bool) {
 		}
 	}
 	return converted, true
+}
+
+// callbackMessage finds the message a button belongs to. Telegram sends only
+// its chat and ID when the message is old.
+func callbackMessage(message models.MaybeInaccessibleMessage) (chat models.Chat, id int, ok bool) {
+	switch {
+	case message.Message != nil:
+		return message.Message.Chat, message.Message.ID, true
+	case message.InaccessibleMessage != nil:
+		return message.InaccessibleMessage.Chat, message.InaccessibleMessage.MessageID, true
+	default:
+		return models.Chat{}, 0, false
+	}
 }
 
 func isPrivateUserChat(chat models.Chat, userID int64) bool {

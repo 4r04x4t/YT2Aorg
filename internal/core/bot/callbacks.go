@@ -2,8 +2,6 @@ package bot
 
 import (
 	"context"
-	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -35,9 +33,37 @@ func (b *Bot) handleCallback(
 		return b.callbackCollection(ctx, user, update, strings.TrimPrefix(data, "collection:"), lang)
 	case strings.HasPrefix(data, "cancel:"):
 		return b.callbackCancel(ctx, user, update, strings.TrimPrefix(data, "cancel:"), lang)
+	case strings.HasPrefix(data, retryCallback):
+		return b.callbackRetry(ctx, user, update, strings.TrimPrefix(data, retryCallback), lang)
 	default:
-		return nil
+		return b.previewExpired(ctx, update, lang)
 	}
+}
+
+// buttonPreview returns the preview a button belongs to. When there is none it
+// tells the user why nothing happens and returns ok false.
+func (b *Bot) buttonPreview(
+	ctx context.Context,
+	user User,
+	update ports.TelegramUpdate,
+	token string,
+	lang string,
+) (preview *telegramPreview, ok bool, err error) {
+	if preview, ok = b.previewFor(user.ID, token); ok {
+		return preview, true, nil
+	}
+	if b.previewFinished(token) {
+		// A second tap on Archive or Cancel; the message already shows the result.
+		return nil, false, nil
+	}
+	return nil, false, b.previewExpired(ctx, update, lang)
+}
+
+// previewExpired replaces a message whose buttons no longer work. It is the
+// same for expired, unknown and other users' previews.
+func (b *Bot) previewExpired(ctx context.Context, update ports.TelegramUpdate, lang string) error {
+	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID,
+		ports.TelegramMessage{Text: b.t(lang, "bot.preview_expired")})
 }
 
 func (b *Bot) callbackArchive(
@@ -47,23 +73,42 @@ func (b *Bot) callbackArchive(
 	token string,
 	lang string,
 ) error {
-	preview, ok := b.previewFor(user.ID, token)
+	preview, ok, err := b.buttonPreview(ctx, user, update, token, lang)
 	if !ok {
-		return nil
+		return err
 	}
 	if len(preview.Entries) > 1 && preview.Options.Collection == "" {
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.collection_required"))
 	}
-	queued, err := b.enqueuePreview(ctx, user.ID, update.ChatID, preview)
-	if errors.Is(err, errTelegramQueueLimit) {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.queue_limit"))
+	if !b.claimArchiving(token) {
+		return nil // the first tap answers
 	}
+	result, err := b.enqueuePreview(ctx, user.ID, update.ChatID, preview)
+	if err != nil {
+		b.releaseArchiving(token)
+		return err
+	}
+	if len(result.queued)+len(result.existing) == 0 {
+		b.releaseArchiving(token)
+		return b.sendText(ctx, update.ChatID, b.queueLimitText(lang))
+	}
+	b.finishPreview(token)
+	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID,
+		b.archiveReply(lang, user, result))
+}
+
+func (b *Bot) callbackRetry(
+	ctx context.Context,
+	user User,
+	update ports.TelegramUpdate,
+	id string,
+	lang string,
+) error {
+	text, err := b.retryJob(ctx, user, id, lang)
 	if err != nil {
 		return err
 	}
-	b.deletePreview(token)
-	text := b.t(lang, "bot.queued", map[string]string{"count": strconv.Itoa(queued)})
-	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID,
+	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID,
 		ports.TelegramMessage{Text: text})
 }
 
@@ -74,9 +119,9 @@ func (b *Bot) callbackQuality(
 	token string,
 	lang string,
 ) error {
-	preview, ok := b.previewFor(user.ID, token)
+	preview, ok, err := b.buttonPreview(ctx, user, update, token, lang)
 	if !ok {
-		return nil
+		return err
 	}
 	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID, ports.TelegramMessage{
 		Text: b.t(lang, "bot.quality"),
@@ -87,54 +132,6 @@ func (b *Bot) callbackQuality(
 	})
 }
 
-func (b *Bot) enqueuePreview(
-	ctx context.Context,
-	userID, chatID int64,
-	preview *telegramPreview,
-) (int, error) {
-	b.queueMu.Lock()
-	defer b.queueMu.Unlock()
-	pending, err := b.store.List(ctx, domain.JobFilter{
-		UserID: userID,
-		States: []domain.JobState{
-			domain.JobQueued, domain.JobLeased, domain.JobDownloading,
-			domain.JobUploading, domain.JobVerifying, domain.JobBlocked,
-		},
-	}, domain.JobPage{Limit: b.maxQueued})
-	if err != nil {
-		return 0, err
-	}
-	urls := make(map[string]bool, len(pending)+len(preview.Entries))
-	for _, job := range pending {
-		urls[job.URL] = true
-	}
-	additions := 0
-	for _, entry := range preview.Entries {
-		if urls[entry.URL] {
-			continue
-		}
-		urls[entry.URL] = true
-		additions++
-	}
-	if len(pending)+additions > b.maxQueued {
-		return 0, errTelegramQueueLimit
-	}
-	queued := 0
-	for _, entry := range preview.Entries {
-		_, err := b.store.Enqueue(ctx, domain.Job{
-			URL:     entry.URL,
-			Options: cloneJobOptions(preview.Options),
-			UserID:  userID,
-			ChatID:  chatID,
-		})
-		if err != nil {
-			return queued, err
-		}
-		queued++
-	}
-	return queued, nil
-}
-
 func (b *Bot) callbackStreams(
 	ctx context.Context,
 	user User,
@@ -143,9 +140,9 @@ func (b *Bot) callbackStreams(
 	mode domain.StreamMode,
 	lang string,
 ) error {
-	preview, ok := b.previewFor(user.ID, token)
+	preview, ok, err := b.buttonPreview(ctx, user, update, token, lang)
 	if !ok {
-		return nil
+		return err
 	}
 	b.mu.Lock()
 	stored := b.previews[token]
@@ -164,9 +161,9 @@ func (b *Bot) callbackCollection(
 	token string,
 	lang string,
 ) error {
-	preview, ok := b.previewFor(user.ID, token)
+	preview, ok, err := b.buttonPreview(ctx, user, update, token, lang)
 	if !ok {
-		return nil
+		return err
 	}
 	b.mu.Lock()
 	b.awaiting[telegramUserChat(user.ID, update.ChatID)] = preview.Token
@@ -181,12 +178,12 @@ func (b *Bot) callbackCancel(
 	token string,
 	lang string,
 ) error {
-	preview, ok := b.previewFor(user.ID, token)
+	preview, ok, err := b.buttonPreview(ctx, user, update, token, lang)
 	if !ok {
-		return nil
+		return err
 	}
-	b.deletePreview(preview.Token)
-	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID,
+	b.finishPreview(preview.Token)
+	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID,
 		ports.TelegramMessage{Text: b.t(lang, "bot.cancelled")})
 }
 
@@ -200,8 +197,7 @@ func (b *Bot) handleCollectionReply(
 	collection := strings.TrimSpace(update.Text)
 	preview, ok := b.previewFor(user.ID, token)
 	if !ok {
-		b.clearAwaiting(user.ID, update.ChatID)
-		return nil
+		return b.previewExpired(ctx, update, lang)
 	}
 	if !validTelegramCollection(collection) {
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.collection_invalid"))
@@ -214,8 +210,5 @@ func (b *Bot) handleCollectionReply(
 	delete(b.awaiting, telegramUserChat(user.ID, update.ChatID))
 	b.mu.Unlock()
 	preview.Options.Collection = collection
-	return b.editMessage(ctx, update.ChatID, preview.MessageID, b.previewMessage(lang, preview))
+	return b.replaceMessage(ctx, update.ChatID, preview.MessageID, b.previewMessage(lang, preview))
 }
-
-// Progress implements ports.Notifier and sends or throttles one editable
-// progress message for a bot-created job.

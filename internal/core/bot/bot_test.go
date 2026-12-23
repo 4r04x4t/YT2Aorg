@@ -318,10 +318,10 @@ func TestBotCollectionQualityAndCancelCallbacks(t *testing.T) {
 	}
 }
 
-func TestBotTextDocumentCreatesPreviews(t *testing.T) {
+func TestBotTextDocumentIsArchivedWithOneTap(t *testing.T) {
 	t.Parallel()
 
-	bot, client, _ := newTestBot(t)
+	bot, client, store := newTestBot(t)
 	client.download = []byte(videoURL + "\n# comment\n" + video2URL + "\n")
 	err := bot.Handle(t.Context(), ports.TelegramUpdate{
 		UserID: 1, ChatID: 100, LanguageCode: "en",
@@ -330,9 +330,13 @@ func TestBotTextDocumentCreatesPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent, _, _ := client.snapshot()
-	if len(sent) != 2 {
-		t.Fatalf("sent = %d previews, want 2", len(sent))
+	sent, edited, _ := client.snapshot()
+	if len(sent) != 1 || len(edited) != 1 {
+		t.Fatalf("list was shown with %d messages and %d edits, want 1 and 1", len(sent), len(edited))
+	}
+	tap(t, bot, edited[0], "archive:")
+	if jobs := storedJobs(t, store); len(jobs) != 2 {
+		t.Fatalf("one tap queued %d jobs, want 2", len(jobs))
 	}
 }
 
@@ -454,7 +458,7 @@ func TestBotPreviewAndDocumentFailures(t *testing.T) {
 	t.Run("preview resolver", func(t *testing.T) {
 		store := openDispatchStore(t, time.Now)
 		client := &fakeTelegramClient{}
-		resolver := &fakeResolver{entriesErr: domain.ErrBotCheck}
+		resolver := &fakeResolver{probeErr: map[string]error{videoURL: domain.ErrBotCheck}}
 		bot := mustBot(t, store, resolver, client, nil)
 		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
 			t.Fatal(err)
@@ -702,14 +706,13 @@ func TestBotLimitsAbuse(t *testing.T) {
 	})
 
 	t.Run("entries per link", func(t *testing.T) {
+		const list = "https://www.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaa"
 		resolver := previewResolver()
-		resolver.entries[videoURL] = append(resolver.entries[videoURL], ports.Entry{
-			ID: "second", URL: video2URL, Extractor: "youtube",
-		})
+		resolver.entries[list] = append(resolver.entries[videoURL], resolver.entries[video2URL]...)
 		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *Options) {
 			options.MaxEntriesPerLink = 1
 		})
-		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
+		if err := bot.Handle(t.Context(), telegramUserUpdate(list)); err != nil {
 			t.Fatal(err)
 		}
 		sent, _, _ := client.snapshot()
@@ -1194,7 +1197,7 @@ func TestBotHelpers(t *testing.T) {
 	if got := telegramSite("not a URL", "fallback"); got != "fallback" {
 		t.Fatalf("site = %q", got)
 	}
-	links := extractTelegramLinks(videoURL + " and " + video2URL + " and " + videoURL)
+	links := messageLinks(videoURL + " and " + video2URL + " and " + videoURL).links
 	if len(links) != 2 {
 		t.Fatalf("links = %v", links)
 	}
