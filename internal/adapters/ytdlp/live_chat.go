@@ -144,7 +144,7 @@ func (r *liveRecorder) replaceChat(replay string) error {
 	if info, err := os.Stat(replay); err != nil || info.Size() == 0 {
 		return nil // the site has no replay
 	}
-	if err := os.Rename(replay, filepath.Join(r.dir, chatName(r.request.ID))); err != nil {
+	if err := moveFile(replay, filepath.Join(r.dir, chatName(r.request.ID))); err != nil {
 		return fmt.Errorf("save live chat replay: %w", err)
 	}
 	return nil
@@ -169,7 +169,7 @@ func (r *liveRecorder) keepChat(captured string) error {
 	err = copyChat(merged, target, source)
 	err = errors.Join(err, merged.Close())
 	if err == nil {
-		err = os.Rename(merged.Name(), target)
+		err = moveFile(merged.Name(), target)
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("save live chat: %w", err), removeIfExists(merged.Name()))

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -100,7 +99,7 @@ func (r *Runner) repairLive(ctx context.Context, path string, length float64) er
 	if err := r.runLiveFFmpeg(ctx, liveRepairArgs(path, repaired, length), nil); err != nil {
 		return errors.Join(err, removeIfExists(repaired))
 	}
-	if err := os.Rename(repaired, path); err != nil {
+	if err := moveFile(repaired, path); err != nil {
 		return fmt.Errorf("replace live segment: %w", err)
 	}
 	return nil

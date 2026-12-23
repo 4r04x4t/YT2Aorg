@@ -207,7 +207,7 @@ func (r *liveRecorder) moveSegment(path, name string) error {
 			return err
 		}
 	}
-	if err := os.Rename(path, target); err != nil {
+	if err := moveFile(path, target); err != nil {
 		return fmt.Errorf("renumber live segment: %w", err)
 	}
 	return nil
@@ -216,7 +216,7 @@ func (r *liveRecorder) moveSegment(path, name string) error {
 // setAside renames a file so that it no longer counts as a segment.
 func (r *liveRecorder) setAside(path, reason string) error {
 	aside := fmt.Sprintf("%s.%s-%d", path, reason, time.Now().UnixNano())
-	if err := os.Rename(path, aside); err != nil {
+	if err := moveFile(path, aside); err != nil {
 		return fmt.Errorf("set live segment aside: %w", err)
 	}
 	return nil

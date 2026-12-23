@@ -218,7 +218,7 @@ func writeLiveState(dir string, state liveState) error {
 	}
 	err = errors.Join(err, file.Close())
 	if err == nil {
-		err = os.Rename(file.Name(), filepath.Join(dir, liveStateName))
+		err = moveFile(file.Name(), filepath.Join(dir, liveStateName))
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("write live state: %w", err), removeIfExists(file.Name()))

@@ -282,7 +282,11 @@ func (r *spoolRun) path(number int) string {
 }
 
 func (r *spoolRun) hand(ctx context.Context, w io.Writer, number int) error {
-	data, err := os.ReadFile(r.path(number)) //nolint:gosec // G304: a fragment in this process's private directory
+	var data []byte
+	err := whenFree(func() (err error) {
+		data, err = os.ReadFile(r.path(number)) //nolint:gosec // G304: a fragment in this process's private directory
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("read live fragment: %w", err)
 	}
