@@ -258,12 +258,23 @@ type ChannelFeed interface {
 	) (ChannelFeedResult, error)
 }
 
-// LiveSegmentStore persists upload checkpoints for segmented live jobs.
+// LiveSegmentStore persists upload checkpoints for segmented live jobs. An
+// uploaded segment proves that the job created its Internet Archive item or
+// was allowed to fill it.
 type LiveSegmentStore interface {
+	// SaveLiveSegment records or updates a segment that is not uploaded yet.
+	// An uploaded segment is left as it is, without an error, so callers look
+	// at the stored one before they delete a file.
 	SaveLiveSegment(ctx context.Context, segment domain.LiveSegment) error
+	// GetLiveSegment returns one segment or domain.ErrLiveSegmentNotFound.
 	GetLiveSegment(ctx context.Context, jobID string, sequence int) (domain.LiveSegment, error)
+	// ListLiveSegments returns the segments of a job in stream order.
 	ListLiveSegments(ctx context.Context, jobID string) ([]domain.LiveSegment, error)
+	// MarkLiveSegmentUploaded records that the archive holds the segment.
 	MarkLiveSegmentUploaded(ctx context.Context, jobID string, sequence int, uploadedAt time.Time) error
+	// NextLiveSegmentSequence returns the lowest number that is not uploaded:
+	// that of a waiting segment, or a new one when none waits. A recording
+	// must not continue with it while segments wait.
 	NextLiveSegmentSequence(ctx context.Context, jobID string) (int, error)
 }
 
@@ -289,10 +300,31 @@ type LiveRecordResult struct {
 	Files           []domain.File
 }
 
-// LiveRecorder records a stream and calls onSegment for each closed fragment.
-// The callback must finish upload/delete work before the recorder exposes the
-// next closed fragment.
+// LiveRecorder records a stream and calls onSegment for each closed segment.
 type LiveRecorder interface {
+	// Record first delivers the complete segments that an earlier call left in
+	// the request's directory, in stream order, and then records. A sequence
+	// number that was delivered is never used again.
+	//
+	// onSegment may run in another goroutine, but never concurrently, and has
+	// returned when Record returns. It may take as long as one segment lasts,
+	// because it waits for the archive. When it returns nil it has removed the
+	// segment's file or moved it away. When it fails, Record stops recording,
+	// keeps the file, returns that error, and delivers the segment again in
+	// the next call. StartedAt and EndedAt of a segment are the times of the
+	// broadcast, not of the recording.
+	//
+	// Ended is true only when the stream is really over and every segment was
+	// accepted. An interruption gives an error or Ended false. A scheduled
+	// stream that has not begun gives a *domain.StreamNotStartedError. When
+	// the site stops serving the stream, Record delivers every complete
+	// segment and returns the site's error (domain.ErrUnavailable,
+	// ErrMembersOnly or ErrAgeRestricted); a captured chat stays in the
+	// request's directory as <ID>.live_chat.json.
+	//
+	// A call for a stream that is over may only be meant to deliver what an
+	// earlier call left. Then ctx ends after the last of these files, so they
+	// must all be delivered before anything new is recorded.
 	Record(
 		ctx context.Context,
 		request LiveRecordRequest,

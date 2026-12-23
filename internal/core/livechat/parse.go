@@ -2,9 +2,12 @@ package livechat
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -25,16 +28,65 @@ type Message struct {
 
 // Parse reads yt-dlp's newline-delimited public live-chat JSON.
 func Parse(data []byte) ([]Message, error) {
-	return parseReader(strings.NewReader(string(data)))
+	var messages []Message
+	_, err := scan(bytes.NewReader(data), time.Time{}, func(message Message) bool {
+		messages = append(messages, message)
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return messages, nil
 }
 
+// recording is a chat file written by the recorder.
+type recording struct {
+	path        string
+	streamStart time.Time
+}
+
+// each passes the messages to yield in file order until it returns false. See
+// scan for cutOff.
+func (r recording) each(yield func(Message) bool) (cutOff bool, err error) {
+	f, err := os.Open(r.path) // #nosec G304 -- recorder-owned private file
+	if err != nil {
+		return false, fmt.Errorf("open live chat: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	return scan(f, r.streamStart, yield)
+}
+
+// avatarURLs returns the first picture URL of every author who has one. It
+// reads the whole file, so it also proves that the chat can be rendered.
+func (r recording) avatarURLs() (urls map[string]string, warnings []error, err error) {
+	urls = make(map[string]string)
+	cutOff, err := r.each(func(message Message) bool {
+		if author := authorKey(message); message.AvatarURL != "" && urls[author] == "" {
+			urls[author] = message.AvatarURL
+		}
+		return true
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if cutOff {
+		warnings = append(warnings, errors.New("live chat ends with an incomplete line, which the replay leaves out"))
+	}
+	return urls, warnings, nil
+}
+
+// chatLine is one line of the file. In a chat replay the time is part of the
+// action; in chat captured live it stands next to it and counts from the
+// moment the chat was joined.
 type chatLine struct {
 	Replay chatReplay `json:"replayChatItemAction"`
 	Offset string     `json:"videoOffsetTimeMsec"`
+	Live   bool       `json:"isLive"`
 }
 
 type chatReplay struct {
 	Actions []chatAction `json:"actions"`
+	Offset  string       `json:"videoOffsetTimeMsec"`
 }
 
 type chatAction struct {
@@ -98,33 +150,52 @@ type badgeRenderer struct {
 	} `json:"icon"`
 }
 
-func parseReader(reader io.Reader) ([]Message, error) {
+// scan reads one JSON document per line. An unreadable line is an error,
+// except at the end of a file that has readable lines: there it was cut off,
+// which happens when the recorder is stopped.
+func scan(reader io.Reader, streamStart time.Time, yield func(Message) bool) (cutOff bool, err error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), maxScanLine)
-	var messages []Message
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	var unreadable error
+	for lines := 0; scanner.Scan(); {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
-		parsed, err := parseLine([]byte(line))
-		if err != nil {
-			return nil, err
+		if unreadable != nil {
+			return false, unreadable
 		}
-		messages = append(messages, parsed...)
+		messages, err := parseLine(line, streamStart)
+		if err != nil {
+			if lines == 0 {
+				return false, err
+			}
+			unreadable = err
+			continue
+		}
+		lines++
+		for _, message := range messages {
+			if !yield(message) {
+				return false, nil
+			}
+		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("parse live chat: %w", err)
+		return false, fmt.Errorf("parse live chat: %w", err)
 	}
-	return messages, nil
+	return unreadable != nil, nil
 }
 
-func parseLine(data []byte) ([]Message, error) {
+func parseLine(data []byte, streamStart time.Time) ([]Message, error) {
 	var line chatLine
 	if err := json.Unmarshal(data, &line); err != nil {
 		return nil, fmt.Errorf("parse live chat line: %w", err)
 	}
-	offset, err := parseOffset(line.Offset)
+	raw := line.Replay.Offset
+	if raw == "" {
+		raw = line.Offset
+	}
+	offset, err := parseOffset(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +225,22 @@ func parseLine(data []byte) ([]Message, error) {
 			Offset:     offset,
 			AvatarURL:  lastThumbnail(renderer.AuthorPhoto.Thumbnails),
 		}
+		if line.Live && !streamStart.IsZero() {
+			message.Offset = sinceStart(renderer.TimestampUsec, streamStart, offset)
+		}
 		messages = append(messages, message)
 	}
 	return messages, nil
+}
+
+// sinceStart returns the time of a message in the stream, or fallback when the
+// message has no time of its own.
+func sinceStart(timestampUsec string, streamStart time.Time, fallback time.Duration) time.Duration {
+	sent, err := strconv.ParseInt(timestampUsec, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return time.UnixMicro(sent).Sub(streamStart)
 }
 
 func parseOffset(raw string) (time.Duration, error) {
