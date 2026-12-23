@@ -8,21 +8,33 @@ format as [tubeup](https://github.com/bibanon/tubeup). It is a modern replacemen
 tubeup + docker-tubeup workflow: one Go binary, a Telegram bot, a web dashboard, channel watching,
 live-stream recording, and deployment on any 24/7 computer or fully serverless.
 
-> **Status: pre-alpha.** The command line (`archive`, `check`, `setup`) works; the Telegram bot,
-> dashboard and channel watcher are next.
+> **Status: pre-alpha, no release yet.** Install it from source for now. The command line, the
+> self-hosted server with its job queue, the Telegram bot, the channel watcher and the live recorder
+> exist; the web dashboard is planned.
 > See the [plan](PLAN.md) for what is being built and in which order.
 
-## Build and run
+## Quick start
 
-Requires [Go](https://go.dev/dl/) 1.27 or newer.
+You need [Go](https://go.dev/dl/) 1.27 or newer, ffmpeg, and an
+[Internet Archive](https://archive.org) account.
 
 ```bash
-make build
+go install github.com/4r04x4t/YT2Aorg/cmd/yt2aorg@main
+```
+
+This puts `yt2aorg` into `~/go/bin` (`%USERPROFILE%\go\bin` on Windows); that directory must be on
+your `PATH`. Use `@main`: `@latest` selects the old `v0.1.0` tag.
+
+```bash
+yt2aorg setup
 ```
 
 ```bash
-./bin/yt2aorg version
+yt2aorg archive --dry-run "https://www.youtube.com/watch?v=WhWc3b3KhnY"
 ```
+
+[Getting started](docs/user/getting-started.md) explains every step, building from a checkout, and
+how to run the server, the bot and the channel watcher as a service.
 
 ## Roadmap
 
