@@ -31,7 +31,7 @@ create another clone, worktree or directory**. Before editing:
 
 **Status snapshot (2026-12-11; re-verify before acting):**
 
-- `origin/main` was at `f654bf5`, including M1 PR #1, M2 PR #2, #29–#34, #36–#51 and earlier fixes.
+- `origin/main` was at `b543e1b`, including M1 PR #1, M2 PR #2, #29–#34, #36–#60 and earlier fixes.
   Only `v0.1.0` existed in `git tag --list 'v0.*'`; M2's required `v0.2.0` tag was absent,
   so do not report M2's release acceptance as complete.
 - The parked `wip/m9-resumable-uploads` branch remains at `1eeff72` and is incomplete. The root
@@ -129,6 +129,26 @@ create another clone, worktree or directory**. Before editing:
   does not prevent concurrent attempts from racing to modify a remote item. Both passed local
   checks, repeated race tests and 10/10 CI checks. The first #51 CI run timed out waiting for a macOS
   runner; its rerun passed.
+- #53 accounts for upload retries and file growth when charging capped ordinary-video transfers.
+  Live traffic and unmeasured network traffic still prevent a hard cap. #54 requires readable,
+  regular local files for verification and rejects short reads; remote checksums can be absent.
+  #55 makes local checksums cancellable while preserving the remote verification timeout.
+- #56 searches bounded pages instead of treating truncated results as complete. #57 compares source
+  identities conservatively; alternate URL forms can be rejected rather than risk a false match.
+  #58 treats an indexed hit whose metadata has disappeared as an error. #59 rejects empty
+  verification sets, and #60 rejects duplicate upload filenames before they can overwrite each
+  other. Other server-side filename aliases are not ruled out.
+- Further archive safeguards were prepared sequentially on `fix/reject-invalid-item-metadata`
+  (`40474ce`), `fix/reject-ambiguous-remote-files` (`3831df9`),
+  `fix/verify-unknown-remote-size` (`9c4dac2`) and
+  `fix/reject-search-hits-without-urls` (`c89b08b`). Recheck their current PR and merge status;
+  each passed local checks and repeated race tests at that snapshot. Search indexing is not atomic:
+  no search result or absence proves ownership or prevents a concurrent creator.
+- Internet Archive's documented S3-like API describes PUTs for creating items and adding files,
+  and warns that overwrites do not preserve old versions. It does not document atomic
+  create-if-absent semantics: do not infer them from AWS S3 behavior. A pre-upload existence
+  check still has a race, and the explicit resume helper and live checkpoints do not establish
+  authoritative ownership.
 - Recheck each PR's exact head, CI, mergeability and current main before integration. Combined
   local tests, lint and repeated race tests passed for these branch snapshots. Do not merge on stale
   checks; reconcile any concurrent changes and obtain fresh evidence.
