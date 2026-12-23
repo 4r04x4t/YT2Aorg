@@ -1,11 +1,137 @@
-# Install script
+# Install scripts
 
-The install scripts download a yt2aorg release, verify its SHA-256 checksum against the release's
-`checksums.txt`, and install the binary. They never run a download they have not verified. With
-`--binary` / `-Binary` they install a program you built yourself instead.
+| Script | For whom |
+|---|---|
+| [`get.sh`](#one-command) | Everybody on Linux, macOS and FreeBSD: one command installs everything |
+| [`install.sh`](#linux-macos-freebsd) | You have a release or your own build and want to place only that; `get.sh` uses it too |
+| [`install.ps1`](#windows) | Windows |
 
-> **No release has been published yet.** Until then the scripts stop without changing anything and
-> print how to [build from source](#from-source), which works today.
+## One command
+
+For yourself:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sh
+```
+
+As a background service on Linux (systemd or OpenRC) and FreeBSD; on macOS write `sh` instead of
+`sudo sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service
+```
+
+Without `curl`, use `wget -qO- URL | sh`, or `fetch -o - URL | sh` on FreeBSD.
+
+The script first looks up which version there is; for that it downloads the source (about 0.5 MB) into
+a private temporary directory. Then it shows its plan and asks once before it installs or changes
+anything. After that it:
+
+1. **Installs missing system packages** with apt-get, dnf, apk, pacman, zypper, pkg or Homebrew:
+   ffmpeg, and tar, gzip, curl and ca-certificates if they are not there; on Alpine and FreeBSD also
+   Deno, on FreeBSD also Python. It never removes packages and does not upgrade others, except where
+   the package manager needs a newer library for a new package. When another program is installing
+   packages, it waits up to 10 minutes in all. Without administrator rights it prints the command for you
+   and goes on where it can.
+2. **Gets the program.** If there is a published release, `install.sh` of that release downloads and
+   verifies it. If not, the script downloads the source of `main` and builds it, with an installed Go
+   that is new enough or with the current Go from <https://go.dev/dl/>, whose SHA-256 checksum it
+   verifies. Go, its caches and the source are in a private temporary directory, usually below
+   `/var/tmp`, and are removed at the end, after an error and after Ctrl+C.
+3. **Runs `install.sh`** of the same source: it places the program, sets up the service and starts
+   the guided setup (see [After installing](#after-installing)).
+4. **Shows a summary:** the version, what is still missing, and how to start, update and remove it.
+
+A build needs 1.5 GB of free disk space and 900 MB of free memory including swap, and takes 5 to 15
+minutes on a small server. It downloads about 130 MB. Supported: amd64 and arm64.
+
+| Option | Meaning |
+|---|---|
+| `--service` | Also install and start the background service |
+| `--yes` | Accept the plan and ask nothing. Needed without a terminal. Setup then does not ask for your archive.org keys either; the summary shows the command to enter them |
+| `--dry-run` | Show the plan, and what would stop the real run, and change nothing |
+| `--bin-dir DIR` | Install directory (default: `/usr/local/bin` as root, otherwise `~/.local/bin`) |
+| `--no-setup` | Do not install yt-dlp and Deno and do not ask for keys |
+| `--version vX.Y.Z` | Install this published release |
+| `--ref REF` | Build this branch, tag or commit from source, even when there is a release. It must not be older than this script |
+| `--source DIR` | Build the source tree in `DIR`, for example your checkout |
+| `--uninstall` | Remove the program and its service |
+
+Write options after `sh -s --`. The exit status is 0 when the program was installed, also when keys are
+still missing, and 1 after an error, also when a completely configured server stops right after its
+start.
+
+**Your keys.** Do not write keys into the command. The script does not pass `IA_ACCESS_KEY_ID`,
+`IA_SECRET_ACCESS_KEY` and `YT2AORG_TELEGRAM_TOKEN` from your environment to any program it starts.
+
+**Update** by running the same command again. It keeps settings, keys, queue and downloads, updates
+yt-dlp and Deno, and builds only when the source has changed. A new program that does not start on your
+computer never replaces the old one.
+
+With the rights that installed the service, the command also updates the service, even without
+`--service`. A new version restarts the server, which interrupts running downloads and live recordings;
+the plan says so before it asks. When only yt-dlp and Deno are updated, a running server goes on
+without a restart and uses them from the next video. Without those rights it updates only your own
+program and tells you that the service was left alone.
+
+**Remove** it with the option `--uninstall`, with `sudo` if you installed it that way, and with the
+same `--bin-dir` if you used one. The summary after the installation shows the exact command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --uninstall
+```
+
+When there is nothing to remove in that place, the script says so and ends with status 1. Your data
+stays, and the script says where it is. ffmpeg and other system packages stay too, and so
+does the system account `yt2aorg` of the service.
+
+### Read the script first
+
+Piping a script into a shell means that you trust this repository, GitHub and the connection to it:
+the script runs with your rights, or with administrator rights after `sudo`. The source it builds
+comes from GitHub over HTTPS; there is no separate signature to check. If you prefer to look first,
+download it, read it and then run it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh -o get.sh
+less get.sh
+sh get.sh --dry-run
+sh get.sh
+```
+
+`get.sh` fetches the rest of the same repository, above all `deploy/install.sh`. To run only code you
+have read, use a checkout: `sh deploy/get.sh --source .`. The build still downloads the Go modules that
+`go.sum` lists by checksum.
+
+### When it stops
+
+| Message | What to do |
+|---|---|
+| `there is no terminal to ask you on` | Add `--yes`, for example in a script or with `ssh host 'command'` |
+| `this account cannot manage the service` | Linux, FreeBSD: use `sudo sh -s -- --service`. macOS: leave out `sudo` |
+| `there is no yt2aorg in ...` | The program is in another directory: add `--bin-dir DIR`, or use `sudo` when an administrator installed it |
+| `is not a YT2Aorg source tree, or it is older than this script` | Choose a newer branch, tag or commit with `--ref` |
+| `the new yt2aorg does not start on this computer` | Nothing was replaced. The line above names the reason. Wait for a fix, or choose another version with `--ref` |
+| `but the server stops` | Read the last messages of the server above it, then see [Commands for the service](#commands-for-the-service) |
+| `refuses more requests ... (rate limit)` | GitHub counts requests per address. Wait an hour, or add `--ref main` |
+| `the download from ... failed` | Check the connection, DNS, the clock and the proxy (`https_proxy`), then repeat the command |
+| `building needs ... free disk space` | Free some space, or point to a larger disk: `curl -fsSL URL \| TMPDIR=/data/tmp sh`. A directory in memory (tmpfs) or one that forbids programs (`noexec`) is not used |
+| `building needs ... free memory` | Stop other programs or add swap space |
+| `does not match its published SHA-256 checksum` | Repeat it. If it happens again, something between you and go.dev changes downloads |
+| `ffmpeg-free is not installed` on RHEL, AlmaLinux or Rocky Linux | These systems do not ship ffmpeg. Enable the EPEL repository with `dnf install epel-release && crb enable`, then `dnf install ffmpeg-free` |
+
+The build uses `GOPROXY` and the other Go variables that say where modules come from. It ignores all
+other Go variables, such as `GOFLAGS` or `GOAMD64`, and the settings saved with `go env -w`.
+
+## What the other scripts do
+
+`install.sh` and `install.ps1` download a yt2aorg release, verify its SHA-256 checksum against the
+release's `checksums.txt`, and install the binary. They never run a download they have not verified.
+With `--binary` / `-Binary` they install a program you built yourself instead.
+
+> **No release has been published yet.** Until then these two scripts stop without changing anything
+> and print how to [build from source](#from-source). On Linux, macOS and FreeBSD, `get.sh` does that
+> for you.
 
 ## From source
 
@@ -49,6 +175,7 @@ sh install.sh
 | `--service` | Install and start the native systemd, OpenRC, FreeBSD `rc.d` or launchd service |
 | `--dry-run` | Print what would happen |
 | `--uninstall` | Remove the binary (configuration and data stay) |
+| `--check` | Show what the installed program still lacks; with `--service`, as the service's account with its keys and tools. Exit status: 0 ready, 3 something is missing, 1 any other error, for example a configured server that does not run |
 
 Requirements for a release: `curl` or `wget`, `tar`, and one of `sha256sum`, `shasum` or `sha256`.
 Supported: amd64 and arm64. Exit status: 0 installed, 3 no published release found (GitHub answered
@@ -105,14 +232,17 @@ keys. It then stops and is started again every 10 seconds (on Windows after 10, 
 60 seconds), so it begins to work by itself once the setup is complete. The scripts print the command
 that finishes it; on Windows, run the installer again in an elevated console.
 
-When setup finished, the Windows installer watches the service for 15 seconds and ends with an error
-if the server stops, for example because `config.yaml` in the service home has a mistake.
+After the start, the installer watches the server for 15 seconds, on Windows only when setup finished.
+It ends with an error if everything is configured but the server stops, for example because a newer
+version has already changed the job database. A mistake in the `config.yaml` of the service home is
+shown as a failed check; on Windows it ends the installer with an error, too.
 [Commands for the service](#commands-for-the-service) shows how to see the reason.
 
 **Updating.** Run the installer with `--service` / `-Service` again. It replaces the program only
 after the download is verified, updates yt-dlp and Deno, and restarts the service. The restart
-interrupts running downloads and live recordings, so choose a quiet moment. Repeat it when a site
-stops working: yt-dlp needs updates often.
+interrupts running downloads and live recordings, so choose a quiet moment. On Linux, macOS and
+FreeBSD, `install.sh` leaves a running server alone when the program, the service definition and the
+keys are still the same. Repeat it when a site stops working: yt-dlp needs updates often.
 
 **Files you add** to the service home as root, such as `telegram-token`, must belong to the service
 account: `sudo chown yt2aorg:yt2aorg FILE`. The installer names files that do not, and never changes
@@ -136,8 +266,9 @@ Service data is not deleted.
 ### Commands for the service
 
 `check`, `jobs` and `channels` work on the home of the account that runs them. To reach the service,
-give them its home and, on Linux and FreeBSD, its account. A server that does not start says why with
-`check`:
+give them its home and, on Linux and FreeBSD, its account. When the server does not start, `check`
+finds missing tools and keys. For any other reason see its log: `sudo journalctl -u yt2aorg` with
+systemd, `/var/log/yt2aorg.log` on FreeBSD, `~/Library/Logs/yt2aorg.log` on macOS.
 
 Linux:
 

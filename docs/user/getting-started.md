@@ -2,8 +2,31 @@
 
 ## 1. Install
 
-**No release has been published yet**, so install from source. You need
-[Go](https://go.dev/dl/) 1.27 or newer; `go version` shows yours.
+On Linux, macOS and FreeBSD, run this one command in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sh
+```
+
+It shows what it will do and asks once before it installs or changes anything. Then it
+
+1. installs missing system packages such as ffmpeg (it may ask for your password),
+2. gets the program. No release has been published yet, so it builds the program from source; this
+   takes 5 to 15 minutes on a small server and needs 1.5 GB of free disk space, which it frees again,
+3. installs yt-dlp and Deno and asks for your archive.org keys, as described in [Set up](#2-set-up),
+4. ends with a list of what is ready and what is missing.
+
+The program is then in `~/.local/bin`, or in `/usr/local/bin` when you are root. Run the same command
+again to update; your settings, keys, queue and downloads stay. A restart of the server cuts off live
+recordings, so a running one restarts only for a new version or new keys, and the plan tells you before.
+
+You trust this repository when you pipe its script into a shell. To look at it first, see
+[Read the script first](../deploy/install-script.md#read-the-script-first). That page also lists all
+options and explains error messages.
+
+### Windows, or with your own Go
+
+You need [Go](https://go.dev/dl/) 1.27 or newer; `go version` shows yours.
 
 ```bash
 go install github.com/4r04x4t/YT2Aorg/cmd/yt2aorg@main
@@ -21,27 +44,23 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 yt2aorg version
 ```
 
-A build from source calls itself `dev`. Repeat `go install` to update.
+A build made this way calls itself `dev`. Repeat `go install` to update.
 
-To install it as a [service](#run-as-a-service), build it in a checkout instead, which also needs
-Git:
+To install it as a [service](#run-as-a-service) on Windows, build it in a checkout instead, which also
+needs Git:
 
-```bash
+```powershell
 git clone https://github.com/4r04x4t/YT2Aorg.git
 cd YT2Aorg
-go build -o bin/yt2aorg ./cmd/yt2aorg
+go build -o bin\yt2aorg.exe ./cmd/yt2aorg
 ```
 
-On Windows the last line is `go build -o bin\yt2aorg.exe ./cmd/yt2aorg`. The program is then in
-`bin`. On Linux, macOS and FreeBSD, `sh deploy/install.sh --binary bin/yt2aorg` copies it to
-`~/.local/bin` and starts the guided setup below.
-
-Once there is a release on the
-[releases page](https://github.com/4r04x4t/YT2Aorg/releases), the
-[install script](../deploy/install-script.md) downloads and verifies it, and you no longer need Go.
-Without a release it stops, changes nothing and prints the commands above.
+The program is then in `bin`.
 
 ## 2. Set up
+
+The one-command installer has already done this, unless you left out the keys. Otherwise, or to change
+the keys later:
 
 ```bash
 yt2aorg setup
@@ -167,20 +186,20 @@ It prints what is ready and why the bot is off when it is. In a second terminal,
 yt2aorg jobs add --collection my_collection "https://www.youtube.com/watch?v=WhWc3b3KhnY"
 ```
 
-To keep it running and start it with the computer, install the native service from your checkout.
-Linux (systemd or OpenRC) and FreeBSD:
+To keep it running and start it with the computer, install the native service. Linux (systemd or
+OpenRC) and FreeBSD:
 
 ```bash
-sudo sh deploy/install.sh --binary bin/yt2aorg --service
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service
 ```
 
 macOS, as yourself and without `sudo`:
 
 ```bash
-sh deploy/install.sh --binary bin/yt2aorg --service
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sh -s -- --service
 ```
 
-Windows, in an elevated PowerShell:
+Windows, in an elevated PowerShell in your checkout:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Binary bin\yt2aorg.exe -Service

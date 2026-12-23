@@ -283,9 +283,7 @@ func (d *liveRound) sourceEnded(ctx context.Context, end sourceEnd) {
 	case notes.nothing() && (end.err == nil && !d.plan.live || errors.Is(end.err, errLiveSilent)):
 		// On a live stream yt-dlp would have waited for more. When it ends there
 		// without media, the media server did not answer.
-		d.out.empty = true
-		d.out.failure = &liveSourceError{err: errLiveSilent, hint: errLiveSilent}
-		d.halt()
+		d.withoutMedia(notes)
 	case errors.As(end.err, &failure):
 		d.out.failure = failure
 		d.halt()
@@ -311,6 +309,14 @@ func (d *liveRound) sourceEnded(ctx context.Context, end sourceEnd) {
 	d.closeInputs()
 }
 
+// withoutMedia ends a round in which a source had nothing. ffmpeg cannot open an
+// empty input, so what the other source has is of no use either.
+func (d *liveRound) withoutMedia(notes *liveNotes) {
+	d.out.empty = notes.nothing()
+	d.out.failure = &liveSourceError{err: errLiveSilent, hint: errLiveSilent}
+	d.halt()
+}
+
 // siteAnswered continues or ends a round of which one source has ended.
 func (d *liveRound) siteAnswered(end probeEnd) {
 	d.probing = false
@@ -333,6 +339,12 @@ func (d *liveRound) siteAnswered(end probeEnd) {
 		return
 	}
 	d.over = true
+	for _, index := range d.ready {
+		if notes := &d.sources[index].notes; !notes.delivered.Load() {
+			d.withoutMedia(notes) // the next round asks an ended stream
+			return
+		}
+	}
 	d.closeInputs()
 	d.gate.hold(false)
 }

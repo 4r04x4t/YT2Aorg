@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func (s fakeSite) ffmpeg(args []string) int {
 	case "matroska":
 		return fakeRepair(argValue(args, "-i"), args[len(args)-1], argValue(args, "-t"))
 	default:
-		return s.FFmpeg.segment(args)
+		return s.FFmpeg.segment(args, s.Dir)
 	}
 }
 
@@ -104,18 +105,44 @@ func fakeRepair(from, to, length string) int {
 	return 0
 }
 
-// fakeInput is one input of the fake ffmpeg with its next packet.
+// fakeInput is one input of the fake ffmpeg with its next packet. Like the real
+// one it reads ahead, here by one packet, while it waits for the other input.
 type fakeInput struct {
-	lines *bufio.Reader
-	next  *fakePacket
+	packets chan fakePacket // closed at the end of the input
+	next    *fakePacket
 }
 
-func openFakeInput(address string) (*fakeInput, error) {
+func newFakeInput(media io.Reader, dir string) *fakeInput {
+	input := &fakeInput{packets: make(chan fakePacket)}
+	go input.read(bufio.NewReader(media), dir)
+	return input
+}
+
+// read passes the packets on and creates the files that they name in dir.
+func (i *fakeInput) read(lines *bufio.Reader, dir string) {
+	defer close(i.packets)
+	for {
+		line, err := lines.ReadString('\n')
+		if err != nil {
+			return
+		}
+		packet, ok := parseFakePacket(line)
+		if !ok {
+			continue
+		}
+		if _, name, found := strings.Cut(line, " "+fakeArrival); found {
+			_ = os.WriteFile(filepath.Join(dir, fakeArrival+strings.TrimSpace(name)), nil, 0o600)
+		}
+		i.packets <- packet
+	}
+}
+
+func openFakeInput(address, dir string) (*fakeInput, error) {
 	switch {
 	case address == "pipe:0":
-		return &fakeInput{lines: bufio.NewReader(os.Stdin)}, nil
+		return newFakeInput(os.Stdin, dir), nil
 	case strings.HasPrefix(address, "pipe:"):
-		return &fakeInput{lines: bufio.NewReader(os.NewFile(3, "input"))}, nil
+		return newFakeInput(os.NewFile(3, "input"), dir), nil
 	default:
 		response, err := http.Get(address) //nolint:gosec,bodyclose // test helper; the process ends with the input
 		if err != nil {
@@ -124,21 +151,14 @@ func openFakeInput(address string) (*fakeInput, error) {
 		if response.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("input: %s", response.Status)
 		}
-		return &fakeInput{lines: bufio.NewReader(response.Body)}, nil
+		return newFakeInput(response.Body, dir), nil
 	}
 }
 
 func (i *fakeInput) advance() {
 	i.next = nil
-	for {
-		line, err := i.lines.ReadString('\n')
-		if err != nil {
-			return
-		}
-		if packet, ok := parseFakePacket(line); ok {
-			i.next = &packet
-			return
-		}
+	if packet, ok := <-i.packets; ok {
+		i.next = &packet
 	}
 }
 
@@ -216,13 +236,13 @@ func (o *fakeOutput) add(packet fakePacket) error {
 }
 
 // openFakeInputs opens the inputs one after the other, like the real ffmpeg.
-func openFakeInputs(args []string) ([]*fakeInput, error) {
+func openFakeInputs(args []string, dir string) ([]*fakeInput, error) {
 	var inputs []*fakeInput
 	for index, arg := range args {
 		if arg != "-i" {
 			continue
 		}
-		input, err := openFakeInput(args[index+1])
+		input, err := openFakeInput(args[index+1], dir)
 		if err != nil {
 			return nil, err
 		}
@@ -237,8 +257,8 @@ func openFakeInputs(args []string) ([]*fakeInput, error) {
 	return inputs, nil
 }
 
-func (s fakeSegmenter) segment(args []string) int {
-	inputs, err := openFakeInputs(args)
+func (s fakeSegmenter) segment(args []string, dir string) int {
+	inputs, err := openFakeInputs(args, dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "[error]", err)
 		return 183

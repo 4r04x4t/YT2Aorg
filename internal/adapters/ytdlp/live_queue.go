@@ -168,7 +168,7 @@ func (r *liveRecorder) check(ctx context.Context, part livePart) (_ livePart, wa
 	case err != nil:
 		return part, false, err
 	case part.Alone:
-		return r.settleAlone(part, content)
+		return r.settleAlone(part, content, lastEnd(pending))
 	case !content.lacks(part.liveStreams):
 		return r.settle(ctx, part, path, content, lastEnd(pending))
 	case part.Last && (part.Separate || content.longest() <= liveSkew):
@@ -216,14 +216,16 @@ func (r *liveRecorder) settle(ctx context.Context, part livePart, path string, c
 }
 
 // settleAlone publishes what only one of two sources still had at the end of
-// the stream, unless even that is no longer there.
-func (r *liveRecorder) settleAlone(part livePart, content liveContent) (_ livePart, wanted bool, err error) {
+// the stream, unless even that is no longer there. until is the end of all
+// segments of the round: the first one may only repeat what is known, while the
+// ones after it are new.
+func (r *liveRecorder) settleAlone(part livePart, content liveContent, until float64) (_ livePart, wanted bool, err error) {
 	missing := content.gap() || content.lacks(part.liveStreams) || content.longest()-content.shortest() > liveEven
 	if !part.Last {
 		return part, true, r.ledger.update(part.checked(part.End, false, missing))
 	}
 	part.End = part.contentEnd(content)
-	if part.Known > 0 && part.End <= max(part.Known, part.Reached)+liveSeam {
+	if part.Known > 0 && max(until, part.End) <= max(part.Known, part.Reached)+liveSeam {
 		return part, false, r.dropFrom(part, part.Known, false)
 	}
 	return part, true, r.ledger.update(part.checked(part.End, false, missing))

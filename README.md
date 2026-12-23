@@ -8,32 +8,39 @@ format as [tubeup](https://github.com/bibanon/tubeup). It is a modern replacemen
 tubeup + docker-tubeup workflow: one Go binary, a Telegram bot, a web dashboard, channel watching,
 live-stream recording, and deployment on any 24/7 computer or fully serverless.
 
-> **Status: pre-alpha, no release yet.** Install it from source for now. The command line, the
-> self-hosted server with its job queue, the Telegram bot, the channel watcher and the live recorder
-> exist; the web dashboard is planned.
+> **Status: pre-alpha, no release yet.** The installer builds it from source for now. The command
+> line, the self-hosted server with its job queue, the Telegram bot, the channel watcher and the live
+> recorder exist; the web dashboard is planned.
 > See the [plan](PLAN.md) for what is being built and in which order.
 
 ## Quick start
 
-You need [Go](https://go.dev/dl/) 1.27 or newer, ffmpeg, and an
-[Internet Archive](https://archive.org) account.
+One command installs everything on Linux, macOS and FreeBSD:
 
 ```bash
-go install github.com/4r04x4t/YT2Aorg/cmd/yt2aorg@main
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sh
 ```
 
-This puts `yt2aorg` into `~/go/bin` (`%USERPROFILE%\go\bin` on Windows); that directory must be on
-your `PATH`. Use `@main`: `@latest` selects the old `v0.1.0` tag.
+To run it around the clock as a background service (on macOS, write `sh` instead of `sudo sh`):
 
 ```bash
-yt2aorg setup
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service
 ```
+
+The script first shows what it will do and asks. It installs missing system packages such as ffmpeg,
+gets the program, yt-dlp and Deno, and asks for the keys of your
+[Internet Archive](https://archive.org) account. While there is no release, it builds the program from
+source, which takes 5 to 15 minutes on a small server. Piping a script into a shell means trusting
+this repository; you can also
+[download it, read it and then run it](docs/deploy/install-script.md#read-the-script-first).
+
+Try it without uploading anything:
 
 ```bash
 yt2aorg archive --dry-run "https://www.youtube.com/watch?v=WhWc3b3KhnY"
 ```
 
-[Getting started](docs/user/getting-started.md) explains every step, building from a checkout, and
+[Getting started](docs/user/getting-started.md) explains every step, Windows, installing with Go, and
 how to run the server, the bot and the channel watcher as a service.
 
 ## Roadmap

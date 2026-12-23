@@ -126,7 +126,7 @@ jobs:
           args: release --snapshot --clean --skip=publish
       - name: Lint the installer, the service scripts and the release check
         if: runner.os == 'Linux'
-        run: shellcheck -s sh deploy/install.sh deploy/freebsd/yt2aorg deploy/openrc/yt2aorg scripts/release-check.sh
+        run: shellcheck -s sh deploy/get.sh deploy/install.sh deploy/freebsd/yt2aorg deploy/openrc/yt2aorg scripts/release-check.sh
       - name: Install, run and uninstall (sh)
         if: runner.os != 'Windows'
         shell: bash
@@ -170,13 +170,48 @@ jobs:
           printf '[s3]\naccess = placeholder\nsecret = placeholder\n' |
             sudo install -o yt2aorg -g yt2aorg -m 0600 /dev/stdin /var/lib/yt2aorg/ia.ini
           expect_running
+          # The new keys are a reason to restart the server. Without a reason
+          # it goes on, because a restart cuts off live recordings.
           first=$pid
           install_service
           expect_running
           test "$first" != "$pid"
+          second=$pid
+          install_service
+          expect_running
+          test "$second" = "$pid"
           sudo sh deploy/install.sh --uninstall --service
           test ! -e /etc/systemd/system/yt2aorg.service
           test ! -e /usr/local/bin/yt2aorg
+      # As a new user does it: from a pipe, with real packages, a real build,
+      # yt-dlp and Deno. --source takes this commit instead of main.
+      - name: Install and remove everything with one command (get.sh)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          get() { cat deploy/get.sh | sh -s -- --source "$PWD" --bin-dir "$RUNNER_TEMP/get" --yes "$@"; }
+          get --dry-run
+          test ! -e "$RUNNER_TEMP/get"
+          get
+          "$RUNNER_TEMP/get/yt2aorg" version | grep "local-$(git rev-parse HEAD | cut -c 1-7)"
+          ffmpeg -version >/dev/null
+          get --uninstall
+          test ! -e "$RUNNER_TEMP/get/yt2aorg"
+          test -z "$(find /var/tmp/ /tmp/ "${TMPDIR:-/tmp}/" -maxdepth 1 -name 'yt2aorg-get.*')"
+      # sudo hides the Go of setup-go, so this can also download and verify Go.
+      # The second run leaves out --service: an installed service is removed too.
+      - name: Install and remove the service with one command (get.sh)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cat deploy/get.sh | sudo sh -s -- --source "$PWD" --yes --service
+          test -e /etc/systemd/system/yt2aorg.service
+          sudo test -x /var/lib/yt2aorg/bin/yt-dlp
+          cat deploy/get.sh | sudo sh -s -- --source "$PWD" --yes --uninstall
+          test ! -e /etc/systemd/system/yt2aorg.service
+          test ! -e /usr/local/bin/yt2aorg
+          sudo test -d /var/lib/yt2aorg
+          test -z "$(sudo find /var/tmp/ /tmp/ -maxdepth 1 -name 'yt2aorg-get.*')"
       - name: Install, run and uninstall (PowerShell)
         if: runner.os == 'Windows'
         shell: pwsh

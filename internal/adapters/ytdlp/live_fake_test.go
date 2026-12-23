@@ -63,8 +63,8 @@ type fakeRun struct {
 	Before    string `json:"before"`
 	After     string `json:"after"` // stderr text at the end
 	Stall     string `json:"stall"` // silence before the end
-	// Together makes the process wait until the one for the other stream has
-	// written everything too.
+	// Together makes the process wait until ffmpeg has everything that this
+	// process and the one for the other stream have written.
 	Together bool `json:"together"`
 	Exit     int  `json:"exit"`
 	Restart  bool `json:"restart"` // ignores the resume files
@@ -170,21 +170,53 @@ func (s fakeSite) ytdlp(args []string) int {
 		name := filepath.Join(s.Dir, fmt.Sprintf("begun-%s-%d", format.name(), turn))
 		_ = os.WriteFile(name, []byte(strconv.Itoa(done)), 0o600)
 	}
-	return run.download(format, argValue(args, "-o"), begun, func() { s.meet(format.name(), turn) })
+	meeting, err := s.meeting(format)
+	if err != nil {
+		return fakeFailure(err)
+	}
+	return run.download(format, argValue(args, "-o"), begun, meeting)
 }
 
-// meet waits for the process that downloads the other stream in the same round.
-func (s fakeSite) meet(name string, turn int) {
-	mark := func(name string) string { return filepath.Join(s.Dir, fmt.Sprintf("written-%s-%d", name, turn)) }
-	_ = os.WriteFile(mark(name), nil, 0o600)
-	for range 1000 {
-		_, errV := os.Stat(mark("video"))
-		_, errA := os.Stat(mark("audio"))
-		if errV == nil && errA == nil {
-			return
+// fakeArrival begins the name of a file that the fake ffmpeg creates when it has
+// read the last fragment of a process. That fragment carries the name.
+const fakeArrival = "arrived-"
+
+// fakeMeeting lets the processes of one round wait for these files. How long the
+// recorder needs to pass media on depends on the load of the machine, on the
+// caller and on the size of the pipes, so a pause cannot take its place.
+type fakeMeeting struct {
+	dir    string
+	own    string   // the file for this process
+	others []string // the files of all processes of the round
+}
+
+// meeting recognizes the round by the directory that its processes share.
+func (s fakeSite) meeting(format fakeFormat) (fakeMeeting, error) {
+	cwd, err := os.Getwd()
+	round := fakeArrival + filepath.Base(filepath.Dir(filepath.Dir(cwd))) + "-"
+	m := fakeMeeting{dir: s.Dir, own: round + format.name(), others: []string{round + "video", round + "audio"}}
+	if len(format.Kinds) > 1 {
+		m.others = []string{m.own}
+	}
+	return m, err
+}
+
+func (m fakeMeeting) arrived(name string) error {
+	return os.WriteFile(filepath.Join(m.dir, name), nil, 0o600)
+}
+
+func (m fakeMeeting) wait() error {
+	missing := func(name string) bool {
+		_, err := os.Stat(filepath.Join(m.dir, name))
+		return err != nil
+	}
+	for range 6000 {
+		if !slices.ContainsFunc(m.others, missing) {
+			return nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	return errors.New("the recorder did not pass the last fragments on within a minute")
 }
 
 // name tells the formats of a test apart in file names.
@@ -239,7 +271,7 @@ func fakeSleep(text string) {
 
 // download writes the fragments to stdout or, like the real yt-dlp, as files
 // after the ones that media.ytdl calls done.
-func (r fakeRun) download(format fakeFormat, output string, begun func(done int), meet func()) int {
+func (r fakeRun) download(format fakeFormat, output string, begun func(done int), meeting fakeMeeting) int {
 	done, err := 0, error(nil)
 	switch {
 	case output == "-":
@@ -253,24 +285,51 @@ func (r fakeRun) download(format fakeFormat, output string, begun func(done int)
 	}
 	begun(done)
 	fmt.Fprint(os.Stderr, r.Before)
+	last := r.last(done)
+	if last == 0 {
+		err = meeting.arrived(meeting.own) // there is nothing to wait for
+	}
 	for number := done + 1; number <= r.Fragments; number++ {
 		fakeSleep(r.Delay)
-		if slices.Contains(r.Missing, number) && (r.Served == 0 || number < r.Served) {
+		if r.misses(number) {
 			fakeSleep(r.Retry)
 			fmt.Fprintf(os.Stderr, "[download] Got error: HTTP Error %d: No. Retrying fragment %d (1/1)...\n", cmp.Or(r.Status, 404), number)
 			fmt.Fprintf(os.Stderr, "[download] fragment not found; Skipping fragment %d ...\n", number)
 			continue
 		}
-		if err := r.write(format, number, output); err != nil {
+		note := ""
+		if number == last {
+			note = meeting.own
+		}
+		if err := r.write(format, number, output, note); err != nil {
 			return fakeFailure(err)
 		}
 	}
-	if r.Together {
-		meet()
+	if r.Together && err == nil {
+		err = meeting.wait()
+	}
+	if err != nil {
+		return fakeFailure(err)
 	}
 	fakeSleep(r.Stall)
 	fmt.Fprint(os.Stderr, r.After)
 	return r.Exit
+}
+
+// misses reports whether the site refuses a fragment.
+func (r fakeRun) misses(number int) bool {
+	return slices.Contains(r.Missing, number) && (r.Served == 0 || number < r.Served)
+}
+
+// last is the number of the last fragment after done that this process gets, or
+// 0 if there is none.
+func (r fakeRun) last(done int) int {
+	for number := r.Fragments; number > done; number-- {
+		if !r.misses(number) {
+			return number
+		}
+	}
+	return 0
 }
 
 func fakeResumeIndex() (int, error) {
@@ -297,14 +356,19 @@ func requirePartial() error {
 	return err
 }
 
-func (r fakeRun) write(format fakeFormat, number int, output string) error {
+// write writes one fragment. The note ends up in its last packet.
+func (r fakeRun) write(format fakeFormat, number int, output, note string) error {
 	var text strings.Builder
 	// Without filling, the pipes between the processes would hold a whole
 	// stream and hide how the recorder stops and starts them.
 	pad := cmp.Or(r.Pad, 40<<10) / len(format.Kinds)
 	start := format.Begin + float64(number-1)*format.Fragment
-	for _, kind := range format.Kinds {
-		fmt.Fprintf(&text, "%s %.3f %.3f %s\n", kind, start, format.Fragment, strings.Repeat("x", pad))
+	for index, kind := range format.Kinds {
+		fmt.Fprintf(&text, "%s %.3f %.3f %s", kind, start, format.Fragment, strings.Repeat("x", pad))
+		if index == len(format.Kinds)-1 {
+			text.WriteString(" " + note)
+		}
+		text.WriteString("\n")
 	}
 	if output == "-" {
 		_, err := io.WriteString(os.Stdout, text.String())

@@ -142,6 +142,7 @@ func TestRecordForgetsARoundThatWasNotConfirmed(t *testing.T) {
 	rec.close()
 	setup.writeSegment(2, fakeMedia("video", 8)+fakeMedia("audio", 8))
 
+	setup.site.Dir = t.TempDir() // a new log for the call after the crash
 	if result := setup.mustRecord(); !result.Ended || !result.CoverageKnown {
 		t.Errorf("result = %+v", result)
 	}
@@ -149,8 +150,7 @@ func TestRecordForgetsARoundThatWasNotConfirmed(t *testing.T) {
 	if second := setup.taken[1]; packetEnd(second.packets, "video") != 8 || len(setup.taken) < 5 {
 		t.Errorf("segments = %+v", setup.taken)
 	}
-	calls := setup.recordings()
-	if from := argValue(calls[len(calls)-1].Args, "-ss"); from != "56" {
+	if from := argValue(setup.recordings()[0].Args, "-ss"); from != "56" {
 		t.Errorf("the recording went on at %s instead of 56", from)
 	}
 }

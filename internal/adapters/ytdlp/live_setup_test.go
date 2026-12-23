@@ -78,7 +78,7 @@ func separateFormats() []liveFormat {
 // quiet is a download that ends the way a live one does: some time after the
 // last fragment of both streams, when everything was handed over.
 func quiet(fragments int) fakeRun {
-	return fakeRun{Fragments: fragments, Together: true, Stall: "1s"}
+	return fakeRun{Fragments: fragments, Together: true}
 }
 
 func liveProbe(status string) fakeProbe {

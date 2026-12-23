@@ -71,7 +71,7 @@ func installerCall(t *testing.T, goos, body string, stubs map[string]string) (st
 	if !ok {
 		t.Fatal("install.sh does not end with its main call")
 	}
-	all := map[string]string{"id": "echo 0"}
+	all := map[string]string{"id": "echo 0", "sleep": ":"}
 	for name, stub := range stubs {
 		all[name] = stub
 	}
@@ -81,6 +81,7 @@ chown() { echo "chown $*"; }
 chmod() { :; }
 ensure_yt2aorg_user() { :; }
 render_service() { echo "render $2"; }
+server_runs() { :; }
 install_service=1 bin_dir=/opt/bin os=`+goos+` service_files=/nowhere
 `+body, all)
 }
@@ -220,6 +221,42 @@ func TestInstallerInstallsALocalBuild(t *testing.T) {
 	}
 }
 
+// An interrupted installation must not go on without its temporary files.
+func TestInstallerStopsWhenInterrupted(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	build := filepath.Join(dir, "yt2aorg")
+	if err := os.WriteFile(build, []byte("#!/bin/sh\n[ \"$*\" != 'setup --non-interactive --skip-keys' ] || kill -INT $PPID\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runShell(t, deployFile(t, "install.sh"), nil, "--binary", build, "--bin-dir", filepath.Join(dir, "bin"))
+	if code != 130 {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+}
+
+func TestInstallerChecksAnInstallation(t *testing.T) {
+	t.Parallel()
+
+	program := map[string]string{"yt2aorg": `[ "$*" = check ] && echo "result $RESULT" && exit "$RESULT"`}
+	const plain = "\ninstall_service=0 bin_dir=$HOME; check_installation"
+	if out, code := installerCall(t, "linux", "export RESULT=0"+plain, program); code != 0 || out != "result 0\n" {
+		t.Errorf("ready: code=%d\n%s", code, out)
+	}
+	if out, code := installerCall(t, "linux", "export RESULT=3"+plain, program); code != 3 || !strings.Contains(out, "/yt2aorg setup") {
+		t.Errorf("incomplete: code=%d\n%s", code, out)
+	}
+
+	// The service has its own account, keys and tools.
+	runuser := map[string]string{"uname": "echo Linux", "runuser": `for a; do printf ' [%s]' "$a"; done; echo; exit 3`}
+	out, code := installerCall(t, "linux", "bin_dir=$HOME; check_service_support() { :; }; check_installation", runuser)
+	if code != 3 {
+		t.Errorf("service: code=%d\n%s", code, out)
+	}
+	assertInOrder(t, out, "[-u] [yt2aorg]", "YT2AORG_HOME='/var/lib/yt2aorg'", "/yt2aorg' check]", "(as root)", "runuser -u yt2aorg", "/yt2aorg' setup\"")
+}
+
 func TestInstallerChecksServiceSupportBeforeItChangesAnything(t *testing.T) {
 	t.Parallel()
 
@@ -315,6 +352,7 @@ func TestInstallerRunsSetupAsTheServiceAccount(t *testing.T) {
 	} {
 		out, code := installerCall(t, test.goos, `mkdir() { :; }
 setup_available() { :; }
+server_runs() { false; }
 prepare_service_home
 run_setup_command </dev/null
 report_service "test service"`, test.stubs)

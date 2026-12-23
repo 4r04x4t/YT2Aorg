@@ -72,6 +72,23 @@ func TestLiveWatchCountsMissingFragments(t *testing.T) {
 	}
 }
 
+// While the caller is behind, fragments wait on disk and nobody reports them as
+// delivered. Single missing ones between them are still not in a row.
+func TestLiveWatchKnowsWhatIsInARow(t *testing.T) {
+	t.Parallel()
+	w := newTestWatch()
+	for number := 10; number < 100; number += 10 {
+		w.miss(number, number, 404)
+	}
+	if w.refused || w.notes.hole.Load() != 90 {
+		t.Errorf("refused = %t, missing from %d, want only fragment 90", w.refused, w.notes.hole.Load())
+	}
+	w.miss(91, 94, 404)
+	if !w.refused || w.notes.hole.Load() != 90 {
+		t.Errorf("refused = %t, missing from %d, want five from 90 on", w.refused, w.notes.hole.Load())
+	}
+}
+
 // yt-dlp ends normally after missing fragments, whatever the reason was.
 func TestLiveWatchDoesNotTrustAnEndWithMissingFragments(t *testing.T) {
 	t.Parallel()

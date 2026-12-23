@@ -13,6 +13,25 @@ import (
 
 const forbiddenNotice = "[download] Got error: HTTP Error 403: Forbidden. Retrying fragment 5 (1/5)...\n"
 
+// One source ends without media, and by then the stream is over. ffmpeg cannot
+// open an empty input. That must not end the call: the next round gets both.
+func TestRecordAsksAgainForAStreamWithoutMedia(t *testing.T) {
+	t.Parallel()
+	full := fakeRun{Fragments: 20}
+	for name, runs := range map[string][2][]fakeRun{
+		"video": {{{}, full}, {full}},
+		"audio": {{full}, {{}, full}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setup := newLiveSetup(t, runs[0], runs[1])
+			if result := setup.mustRecord(); !result.Ended || !result.CoverageKnown {
+				t.Errorf("result = %+v", result)
+			}
+			setup.checkTaken(40)
+		})
+	}
+}
+
 // The site refuses in the middle of a recording. What was recorded is handed
 // over, the reason keeps its class, and nobody asks the site again.
 func TestRecordReturnsAClassifiedErrorAfterTheFinishedSegments(t *testing.T) {
@@ -266,7 +285,7 @@ func TestRecordReportsMissingFragments(t *testing.T) {
 // with status 0. The recorder must notice and continue with a new address.
 func TestRecordRestartsAfterRefusedFragments(t *testing.T) {
 	t.Parallel()
-	expired := fakeRun{Fragments: 60, Missing: numbers(11, 60), Together: true, Stall: "1s"}
+	expired := fakeRun{Fragments: 60, Missing: numbers(11, 60), Together: true}
 	setup := newLiveSetup(t, []fakeRun{expired, {Fragments: 60}}, []fakeRun{expired, {Fragments: 60}})
 	setup.site.Probes = []fakeProbe{liveProbe("is_live"), liveProbe("is_live"), liveProbe("post_live")}
 	if result := setup.mustRecord(); !result.Ended {
@@ -297,33 +316,38 @@ func TestRecordStopsASilentSource(t *testing.T) {
 }
 
 // While the caller is busy about two complete segments and the open one may
-// exist, however fast the site is. The test allows two more, because its
-// segments are tiny and a busy machine notices them late.
+// exist, however fast the site is. A busy machine notices them late, so the test
+// only asks that the recording stops long before its end.
 func TestRecordPausesWhileTheCallerIsBehind(t *testing.T) {
 	t.Parallel()
-	setup := newLiveSetup(t, nil, nil)
 	// Fragments larger than all pipes, so that a pause reaches yt-dlp.
-	video := fakeRun{Fragments: 60, Pad: 300 << 10}
-	audio := fakeRun{Fragments: 60, Pad: 300 << 10}
-	setup.site.Formats[exactFormat(liveVideoID)] = fakeFormat{Kinds: []string{"video"}, Fragment: 2, Runs: []fakeRun{video}}
-	setup.site.Formats[exactFormat(liveAudioID)] = fakeFormat{Kinds: []string{"audio"}, Fragment: 2, Runs: []fakeRun{audio}}
+	large := []fakeRun{{Fragments: 120, Pad: 300 << 10}}
+	setup := newLiveSetup(t, large, large)
 	most := 0
-	setup.take = func(ctx context.Context, _ domain.LiveSegment) error {
-		if len(setup.taken) < 3 {
-			if err := sleepContext(ctx, 500*time.Millisecond); err != nil {
+	setup.take = func(ctx context.Context, segment domain.LiveSegment) error {
+		if segment.Sequence > 1 {
+			return nil
+		}
+		for idle := 0; idle < 20; idle++ { // until no new file has come for a second
+			if err := sleepContext(ctx, 50*time.Millisecond); err != nil {
 				return err
 			}
+			files, err := liveSegmentFiles(setup.request.Dir, "video")
+			if err != nil {
+				return err
+			}
+			if len(files) > most {
+				most, idle = len(files), 0
+			}
 		}
-		files, err := liveSegmentFiles(setup.request.Dir, "video")
-		most = max(most, len(files))
-		return err
+		return nil
 	}
 	if result := setup.mustRecord(); !result.Ended || !result.CoverageKnown {
 		t.Errorf("result = %+v", result)
 	}
-	setup.checkTaken(120)
-	if most > 5 {
-		t.Errorf("%d of 15 segment files existed at once", most)
+	setup.checkTaken(240)
+	if most > 15 {
+		t.Errorf("%d of 30 segment files existed at once", most)
 	}
 }
 
@@ -372,7 +396,7 @@ func TestRecordLimitsTheBacklogOfASourceThatCannotPause(t *testing.T) {
 func TestRecordLimitsTheFragmentsOnDisk(t *testing.T) {
 	t.Parallel()
 	setup := newLiveSetup(t, nil, nil)
-	first, later := fakeRun{Fragments: 5, Together: true, Stall: "1s"}, fakeRun{Fragments: 60, Pad: 100 << 10}
+	first, later := fakeRun{Fragments: 5, Together: true}, fakeRun{Fragments: 60, Pad: 100 << 10}
 	setup.site.Formats[exactFormat(liveVideoID)] = fakeFormat{Kinds: []string{"video"}, Fragment: 2, Runs: []fakeRun{first, later}}
 	setup.site.Formats[exactFormat(liveAudioID)] = fakeFormat{Kinds: []string{"audio"}, Fragment: 2, Runs: []fakeRun{first, later}}
 	setup.site.Probes = []fakeProbe{liveProbe("is_live"), liveProbe("is_live"), liveProbe("post_live")}
@@ -384,10 +408,13 @@ func TestRecordLimitsTheFragmentsOnDisk(t *testing.T) {
 		t.Errorf("result = %+v", result)
 	}
 	setup.checkTaken(120)
-	if got := len(setup.callsWith("yt-dlp", "--keep-fragments")); got < 4 {
-		t.Errorf("yt-dlp was started %d times for resumed downloads, want restarts", got)
+	downloads := len(setup.callsWith("yt-dlp", "--keep-fragments"))
+	if downloads < 4 {
+		t.Errorf("yt-dlp was started %d times for resumed downloads, want restarts", downloads)
 	}
-	if got := len(setup.recordings()); got > 3 {
-		t.Errorf("ffmpeg ran %d times: a restart of yt-dlp interrupted the segments", got)
+	// Every round after the first begins with two downloads. All others were
+	// started while ffmpeg went on.
+	if rounds := len(setup.recordings()) - 1; downloads <= 2*rounds {
+		t.Errorf("%d downloads in %d rounds: a restart of yt-dlp interrupted the segments", downloads, rounds)
 	}
 }

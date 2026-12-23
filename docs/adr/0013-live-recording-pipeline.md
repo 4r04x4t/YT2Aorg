@@ -63,6 +63,11 @@ yt-dlp gets a one-byte `media.part` and a `media.ytdl` with the number of finish
 new fragments as files (`--keep-fragments`), and YT2Aorg passes them on and deletes them. ffmpeg drops
 everything before the wanted time, so a start that is too early only costs time.
 
+A directory listing is no snapshot: on ext4, for example, it can show a fragment and leave out the one
+before it, when both are finished while a large directory is read. So a number that the listing lacks is
+looked up by name before it counts as missing. yt-dlp finishes the fragments in order, which makes that
+answer certain.
+
 The number of the first fragment is a guess: recorded time divided by the announced fragment length. A
 stream older than 120 hours is counted from the oldest fragment that YouTube still has, so its age is
 taken into account at every resume. The guess can still be too late.
@@ -77,12 +82,13 @@ taken into account at every resume. The guess can still be too late.
 A round that found the right place corrects the numbers for the rounds after it.
 
 **Missing fragments.** Five in a row that yt-dlp cannot get end the round, because the media address may
-have expired. If they are also missing with a new address, the next rounds go past them: up to 50, 500
-and then 5000 fragments, with fewer and shorter retries. When a later fragment arrives, the missing ones
-are asked for once more before they are given up, because the site may have refused everything until
-then. After that every fragment gets the usual five retries again. When everything up to the end of a
-finished stream is missing, that is its end only if the site answers 404 or 410 or if it is five
-fragments or less. Otherwise the call returns an error and the next one tries again.
+have expired. Whatever yt-dlp still delivers before it is gone is not used, or the missing ones would
+never be asked for again. If they are also missing with a new address, the next rounds go past them: up
+to 50, 500 and then 5000 fragments, with fewer and shorter retries. When a later fragment arrives, the
+missing ones are asked for once more before they are given up, because the site may have refused
+everything until then. After that every fragment gets the usual five retries again. When everything up
+to the end of a finished stream is missing, that is its end only if the site answers 404 or 410 or if it
+is five fragments or less. Otherwise the call returns an error and the next one tries again.
 
 **Coverage.** `CoverageKnown` becomes false as soon as something may be missing: a skipped fragment, a
 gap in the packets, a part with one of two streams, an interruption of a source that cannot be rewound,
@@ -145,7 +151,7 @@ The rule "no secret in arguments" has one exception and one refusal:
 ## Not verified
 
 Nothing here was run against YouTube or any other real site, and nothing was run on Windows, macOS or
-FreeBSD by hand. The integration tests use the real yt-dlp 2026.12.12 and ffmpeg 9.1 with yt-dlp's own
+FreeBSD by hand. The integration tests use the real yt-dlp 2026.12.12 and ffmpeg 8.0.1 and 9.1 with yt-dlp's own
 YouTube fragment generator, but with synthetic media from a loopback server. Before live recording is
 called reliable, somebody has to check on a real public stream:
 

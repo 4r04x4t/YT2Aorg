@@ -228,19 +228,7 @@ func TestUploadRetries(t *testing.T) {
 			c, rec := newTestClient(t, fake)
 			err := c.Upload(context.Background(), item)
 			if tt.wantErr != nil {
-				if err == nil || (tt.wantErr != errAny && !errors.Is(err, tt.wantErr)) {
-					t.Fatalf("err = %v, want %v", err, tt.wantErr)
-				}
-				assertNoSecret(t, err.Error())
-				if errors.Is(err, ErrAuth) != (tt.wantErr == ErrAuth) {
-					t.Errorf("ErrAuth classification wrong: %v", err)
-				}
-				if errors.Is(err, domain.ErrArchiveKeys) != (tt.wantErr == ErrAuth) {
-					t.Errorf("rejected keys not visible to the core: %v", err)
-				}
-				if errors.Is(err, domain.ErrArchiveAccess) != (tt.wantErr == ErrAuth || tt.refused) {
-					t.Errorf("permanent refusal classification wrong: %v", err)
-				}
+				checkUploadError(t, err, tt.wantErr, tt.refused)
 			} else if err != nil {
 				t.Fatal(err)
 			}
@@ -256,6 +244,25 @@ func TestUploadRetries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// checkUploadError verifies the class of a failed upload. refused means that
+// the archive denied access although the keys are good.
+func checkUploadError(t *testing.T, err, want error, refused bool) {
+	t.Helper()
+	if err == nil || (want != errAny && !errors.Is(err, want)) {
+		t.Fatalf("err = %v, want %v", err, want)
+	}
+	assertNoSecret(t, err.Error())
+	if errors.Is(err, ErrAuth) != (want == ErrAuth) {
+		t.Errorf("ErrAuth classification wrong: %v", err)
+	}
+	if errors.Is(err, domain.ErrArchiveKeys) != (want == ErrAuth) {
+		t.Errorf("rejected keys not visible to the core: %v", err)
+	}
+	if errors.Is(err, domain.ErrArchiveAccess) != (want == ErrAuth || refused) {
+		t.Errorf("permanent refusal classification wrong: %v", err)
 	}
 }
 

@@ -288,7 +288,7 @@ func TestRecordStreamThatLostItsBeginning(t *testing.T) {
 	t.Parallel()
 	const warning = "WARNING: [youtube] Starting download from the last 120 hours of the live stream\n"
 	run := func(fragments int) fakeRun {
-		return fakeRun{Fragments: fragments, Before: warning, Together: true, Stall: "1s"}
+		return fakeRun{Fragments: fragments, Before: warning, Together: true}
 	}
 	setup := newLiveSetup(t, []fakeRun{run(10), run(20)}, []fakeRun{run(10), run(20)})
 	for id, format := range setup.site.Formats {

@@ -82,7 +82,11 @@ func (s *liveSite) head() int {
 	return min(s.total, s.backlog+int(elapsed.Seconds())/siteFragment)
 }
 
-func (s *liveSite) live() bool { return !s.over && s.head() < s.total }
+// live also holds the end back until the chat was read a few times, because the
+// tools may need longer to start than the stream lasts.
+func (s *liveSite) live() bool {
+	return !s.over && (s.head() < s.total || s.chat && s.chats < 3)
+}
 
 func (s *liveSite) serveState(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()

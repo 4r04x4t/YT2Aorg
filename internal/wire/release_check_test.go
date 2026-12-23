@@ -69,11 +69,15 @@ func newReleaseRepo(t *testing.T) *releaseRepo {
 
 func (r *releaseRepo) write(name, content string) {
 	r.t.Helper()
-	path := filepath.Join(r.dir, name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	root, err := os.OpenRoot(r.dir)
+	if err != nil {
 		r.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := root.WriteFile(name, []byte(content), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
 }

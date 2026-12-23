@@ -9,6 +9,7 @@
 #   sh install.sh [--version vX.Y.Z | --binary FILE] [--bin-dir DIR] [--no-setup]
 #                 [--service] [--dry-run]
 #   sh install.sh --uninstall [--bin-dir DIR] [--service] [--dry-run]
+#   sh install.sh --check [--bin-dir DIR] [--service]
 #
 # Environment:
 #   YT2AORG_DOWNLOAD_URL  base URL that holds the release files
@@ -17,10 +18,12 @@
 #   YT2AORG_BIN_DIR       same as --bin-dir
 #
 # Exit status: 0 installed, 3 no published release found, 1 any other error.
+# With --check: 0 ready, 3 something is missing, 1 any other error.
 set -eu
 
 REPO="4r04x4t/YT2Aorg"
 NAME="yt2aorg"
+SERVICE_HELP="https://github.com/$REPO/blob/main/docs/deploy/install-script.md#commands-for-the-service"
 
 version="${YT2AORG_VERSION:-latest}"
 bin_dir="${YT2AORG_BIN_DIR:-}"
@@ -28,14 +31,18 @@ local_binary=""
 run_setup=1
 dry_run=0
 uninstall=0
+check=0
 install_service=0
 tmp_dir=""
+new_binary=""
 os=""
 # Set while a service is installed: where its templates are, which home its
-# account uses and whether guided setup is finished, unfinished or skipped.
+# account uses, whether guided setup is finished, unfinished or skipped, and
+# whether it installed the first yt-dlp of the service.
 service_files=""
 service_home=""
 setup_state=skipped
+first_tools=0
 
 say() { printf '%s\n' "yt2aorg-install: $*"; }
 die() {
@@ -44,7 +51,7 @@ die() {
 }
 
 usage() {
-	sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # no_release says how to go on when GitHub has no such release. Status 3 lets a
@@ -69,11 +76,18 @@ EOF
 }
 
 cleanup() {
+	[ -z "$new_binary" ] || rm -f "$new_binary"
 	if [ -n "$tmp_dir" ] && [ -d "$tmp_dir" ]; then
 		rm -rf "$tmp_dir"
 	fi
 }
-trap cleanup EXIT INT TERM
+# A second Ctrl-C must not stop the clean-up.
+trap 'trap "" HUP INT TERM; cleanup' EXIT
+# Without the exit the script would go on after Ctrl-C, without its files.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 1' PIPE
 
 parse_args() {
 	while [ $# -gt 0 ]; do
@@ -97,6 +111,7 @@ parse_args() {
 		--service) install_service=1 && shift ;;
 		--dry-run) dry_run=1 && shift ;;
 		--uninstall) uninstall=1 && shift ;;
+		--check) check=1 && shift ;;
 		-h | --help) usage && exit 0 ;;
 		*) die "unknown option: $1 (see --help)" ;;
 		esac
@@ -240,14 +255,23 @@ use_local_binary() {
 	[ "$dry_run" -eq 1 ] || cp "$local_binary" "$tmp_dir/$NAME"
 }
 
-# place_binary installs atomically: copy next to the target, then rename.
+# place_binary installs atomically: copy next to the target, then rename. A
+# program that does not start here never replaces one that works, and the same
+# program again keeps its file, so that service_unchanged can tell.
 place_binary() {
 	mkdir -p "$bin_dir"
 	bin_dir=$(cd "$bin_dir" && pwd) # service definitions need an absolute path
-	cp "$tmp_dir/$NAME" "$bin_dir/.$NAME.new"
-	chmod 0755 "$bin_dir/.$NAME.new"
-	mv -f "$bin_dir/.$NAME.new" "$bin_dir/$NAME"
-	say "installed $("$bin_dir/$NAME" version)"
+	new_binary="$bin_dir/.$NAME.new"
+	cp "$tmp_dir/$NAME" "$new_binary"
+	chmod 0755 "$new_binary"
+	new_version=$("$new_binary" version) ||
+		die "the new $NAME does not start on this computer (see the message above); nothing was replaced"
+	if [ -x "$bin_dir/$NAME" ] && cmp -s "$new_binary" "$bin_dir/$NAME" 2>/dev/null; then
+		rm -f "$new_binary"
+	else
+		mv -f "$new_binary" "$bin_dir/$NAME"
+	fi
+	say "installed $new_version"
 
 	case ":${PATH}:" in
 	*":$bin_dir:"*) ;;
@@ -271,10 +295,13 @@ install_yt2aorg() {
 	place_binary
 	[ "$install_service" -eq 0 ] || prepare_service_home
 	[ "$run_setup" -eq 0 ] || run_setup_command
-	if [ "$install_service" -eq 1 ]; then
-		say "starting the service; a running server restarts, which interrupts its current downloads and recordings"
-		install_unix_service
+	[ "$install_service" -eq 1 ] || return 0
+	if service_unchanged; then
+		say "the running server already has this program, definition and keys; it goes on without a restart"
+		return
 	fi
+	say "starting the service; a running server restarts, which interrupts its current downloads and recordings"
+	install_unix_service
 }
 
 # sed_replacement escapes text used on the replacement side of a sed command.
@@ -287,25 +314,67 @@ shell_quote() {
 	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"
 }
 
-# render_service installs one shipped service template with the actual binary
-# and home paths. YT2Aorg is never evaluated by a shell.
-render_service() {
-	source="$1"
-	destination="$2"
-	home="$3"
-	mode="$4"
+# fill_template prints one shipped service template with the actual binary and
+# home paths. YT2Aorg is never evaluated by a shell.
+fill_template() {
 	binary_replacement=$(sed_replacement "$bin_dir/$NAME")
-	home_replacement=$(sed_replacement "$home")
+	home_replacement=$(sed_replacement "$2")
 	sed \
 		-e "s|__BINARY__|$binary_replacement|g" \
 		-e "s|__HOME__|$home_replacement|g" \
-		"$source" >"$destination.new"
-	chmod "$mode" "$destination.new"
-	mv -f "$destination.new" "$destination"
+		"$1"
+}
+
+# render_service TEMPLATE DESTINATION HOME MODE installs a filled template.
+render_service() {
+	fill_template "$1" "$3" >"$2.new"
+	chmod "$4" "$2.new"
+	mv -f "$2.new" "$2"
 }
 
 has_systemd() {
 	[ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1
+}
+
+# find_definition sets the template and the place of the service definition,
+# and the home that is written into it.
+find_definition() {
+	definition_home="$service_home"
+	case "$os" in
+	linux)
+		template=systemd/yt2aorg.service definition=/etc/systemd/system/yt2aorg.service
+		has_systemd || template=openrc/yt2aorg definition=/etc/init.d/yt2aorg
+		;;
+	freebsd) template=freebsd/yt2aorg definition=/usr/local/etc/rc.d/yt2aorg ;;
+	darwin)
+		template=launchd/org.yt2aorg.server.plist definition="$HOME/Library/LaunchAgents/org.yt2aorg.server.plist"
+		definition_home="$HOME"
+		;;
+	esac
+	template="$service_files/$template"
+}
+
+# server_runs looks at the server itself. OpenRC, daemon(8) and launchd call a
+# service started while they wait to start its crashed server again.
+server_runs() {
+	if [ "$os" = linux ] && has_systemd; then
+		systemctl is-active --quiet yt2aorg.service
+		return
+	fi
+	pgrep -xf "$(printf '%s' "$bin_dir/$NAME" | sed 's/[][\.*^$+?(){}|]/\\&/g') serve" >/dev/null
+}
+
+# service_unchanged tells whether a restart would only interrupt a recording.
+# The definition is written right before each start, so a program or keys newer
+# than it are not loaded yet. The server starts yt-dlp and Deno anew for each
+# video, but where they are it looks up only once. find -newer never opens a
+# file that the service account could have planted.
+service_unchanged() {
+	find_definition
+	[ "$first_tools" -eq 0 ] && [ -f "$definition" ] &&
+		[ "$(fill_template "$template" "$definition_home")" = "$(cat "$definition")" ] &&
+		[ -z "$(find "$bin_dir/$NAME" "$service_home/ia.ini" -newer "$definition" 2>/dev/null)" ] &&
+		server_runs
 }
 
 need_root_service() {
@@ -328,15 +397,20 @@ check_service_support() {
 	esac
 }
 
-# prepare_service_home creates the service account and its private home. Root
-# never changes files inside that home: the account could have planted links to
-# system files there.
-prepare_service_home() {
+find_service_home() {
 	case "$os" in
 	linux) service_home=/var/lib/yt2aorg ;;
 	freebsd) service_home=/var/db/yt2aorg ;;
 	darwin) service_home="${HOME:?HOME is not set}/Library/Application Support/yt2aorg" ;;
 	esac
+}
+
+# prepare_service_home creates the service account and its private home. Root
+# never changes files inside that home: the account could have planted links to
+# system files there.
+prepare_service_home() {
+	find_service_home
+	[ "$run_setup" -eq 0 ] || [ -e "$service_home/bin/yt-dlp" ] || first_tools=1
 	[ "$os" = darwin ] || ensure_yt2aorg_user "$service_home"
 	mkdir -p "$service_home"
 	chmod 0700 "$service_home"
@@ -382,18 +456,52 @@ ensure_yt2aorg_user() {
 	fi
 }
 
-# report_service tells whether the installed service $1 can already work.
+# watch_server fails when the server stops soon after its start. Service
+# managers report success before that and start it again after 10 seconds, so
+# three looks in a row tell a stopped server from one that starts slowly.
+watch_server() {
+	down=0
+	for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+		sleep 1
+		if server_runs; then down=0; else down=$((down + 1)); fi
+		[ "$down" -lt 3 ] || return 1
+	done
+}
+
+# report_service tells whether the installed service $1 works.
 report_service() {
 	[ "$os" = darwin ] || report_foreign_files
-	case "$setup_state" in
-	finished)
+	say "watching the server for up to 15 seconds"
+	if watch_server; then
 		say "installed and started $1"
-		return
-		;;
-	skipped) say "installed and started $1; its setup was skipped" ;;
-	*) say "installed $1, but setup is not finished" ;;
-	esac
-	say "without yt-dlp and Internet Archive keys the server stops and is started again every 10 seconds"
+		[ "$setup_state" = unfinished ] || return 0
+		say "its setup is not finished"
+	elif checks=$(run_program check 2>&1); then
+		say "the last messages of the server:"
+		server_log || true
+		die "installed $1, but the server stops; find out why: $SERVICE_HELP"
+	else
+		say "installed $1, but its setup is not finished:"
+		printf '%s\n' "$checks" | grep '^\[FAIL\]' || true
+		say "until then the server stops and is started again every 10 seconds"
+	fi
+	print_service_setup
+}
+
+# server_log prints the last messages of the server, without control
+# characters. OpenRC does not keep them.
+server_log() {
+	{
+		case "$os" in
+		linux) ! has_systemd || journalctl --unit yt2aorg.service --lines 8 --no-pager --output cat ;;
+		freebsd) tail -n 8 /var/log/yt2aorg.log ;;
+		darwin) tail -n 8 "$HOME/Library/Logs/yt2aorg.log" ;;
+		esac
+	} | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  /'
+}
+
+# print_service_setup shows how to finish the setup of the service by hand.
+print_service_setup() {
 	[ "$os" = darwin ] && as=yourself || as=root
 	say "finish its setup in a terminal with this command (as $as):"
 	printf '  %s "%s"\n' "$(service_shell)" "$(service_command setup)"
@@ -402,8 +510,7 @@ report_service() {
 install_linux_service() {
 	if has_systemd; then
 		mkdir -p /etc/systemd/system
-		render_service "$service_files/systemd/yt2aorg.service" \
-			/etc/systemd/system/yt2aorg.service "$service_home" 0644
+		render_service "$template" "$definition" "$definition_home" 0644
 		systemctl daemon-reload
 		systemctl enable yt2aorg.service
 		# "enable --now" would leave a running old version in place.
@@ -412,7 +519,7 @@ install_linux_service() {
 		return
 	fi
 	mkdir -p /etc/init.d
-	render_service "$service_files/openrc/yt2aorg" /etc/init.d/yt2aorg "$service_home" 0755
+	render_service "$template" "$definition" "$definition_home" 0755
 	rc-update add yt2aorg default
 	rc-service yt2aorg restart
 	report_service "OpenRC service yt2aorg"
@@ -421,9 +528,9 @@ install_linux_service() {
 install_freebsd_service() {
 	# Stop with the script that started the server; a newer one may track
 	# another process.
-	[ ! -x /usr/local/etc/rc.d/yt2aorg ] || service yt2aorg onestop >/dev/null 2>&1 || true
+	[ ! -x "$definition" ] || service yt2aorg onestop >/dev/null 2>&1 || true
 	mkdir -p /usr/local/etc/rc.d /usr/local/etc/newsyslog.conf.d
-	render_service "$service_files/freebsd/yt2aorg" /usr/local/etc/rc.d/yt2aorg "$service_home" 0755
+	render_service "$template" "$definition" "$definition_home" 0755
 	render_service "$service_files/freebsd/newsyslog.conf" \
 		/usr/local/etc/newsyslog.conf.d/yt2aorg.conf "$service_home" 0644
 	grep -qx 'yt2aorg_enable="YES"' /etc/rc.conf 2>/dev/null ||
@@ -434,13 +541,12 @@ install_freebsd_service() {
 
 install_macos_service() {
 	agent="gui/$(id -u)/org.yt2aorg.server"
-	plist="$HOME/Library/LaunchAgents/org.yt2aorg.server.plist"
 	mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 	chmod 0700 "$HOME/Library/LaunchAgents"
 	touch "$HOME/Library/Logs/yt2aorg.log"
 	chmod 0600 "$HOME/Library/Logs/yt2aorg.log"
-	render_service "$service_files/launchd/org.yt2aorg.server.plist" "$plist" "$HOME" 0600
-	launchctl bootout "gui/$(id -u)" "$plist" >/dev/null 2>&1 || true
+	render_service "$template" "$definition" "$definition_home" 0600
+	launchctl bootout "gui/$(id -u)" "$definition" >/dev/null 2>&1 || true
 	# bootout returns before the old server has stopped, and bootstrap fails
 	# until then.
 	waited=0
@@ -448,11 +554,12 @@ install_macos_service() {
 		sleep 1
 		waited=$((waited + 1))
 	done
-	launchctl bootstrap "gui/$(id -u)" "$plist"
+	launchctl bootstrap "gui/$(id -u)" "$definition"
 	report_service "launchd agent org.yt2aorg.server (log: ~/Library/Logs/yt2aorg.log)"
 }
 
 install_unix_service() {
+	find_definition
 	case "$os" in
 	linux) install_linux_service ;;
 	freebsd) install_freebsd_service ;;
@@ -493,15 +600,15 @@ service_command() {
 		" $(shell_quote "$bin_dir/$NAME") $*"
 }
 
-# run_setup_program runs "yt2aorg setup" with the given plain flags, for a
-# service as its own account: root must not run tools from the service home.
-run_setup_program() {
+# run_program runs yt2aorg with the given plain arguments, for a service as its
+# own account: root must not run tools from the service home.
+run_program() {
 	if [ "$install_service" -eq 0 ]; then
-		"$bin_dir/$NAME" setup "$@"
+		"$bin_dir/$NAME" "$@"
 		return
 	fi
 	# shellcheck disable=SC2046 # the account switch is several words
-	$(service_shell) "$(service_command setup "$@")"
+	$(service_shell) "$(service_command "$@")"
 }
 
 setup_available() {
@@ -524,9 +631,33 @@ run_setup_command() {
 		set -- --non-interactive --skip-keys
 	fi
 	setup_state=finished
-	run_setup_program "$@" || setup_state=unfinished
+	run_program setup "$@" || setup_state=unfinished
 	[ "$setup_state" = finished ] || [ "$install_service" -eq 1 ] ||
 		say "setup did not finish; the binary is installed. Run '$bin_dir/$NAME setup' again in a terminal to finish it"
+}
+
+# check_installation shows what the installed program, or the service with its
+# own account, keys and tools, still lacks and how to finish its setup.
+check_installation() {
+	os=$(detect_os)
+	bin_dir=$(cd "$bin_dir" && pwd) || die "$NAME is not installed in $bin_dir"
+	if [ "$install_service" -eq 1 ]; then
+		check_service_support
+		find_service_home
+	fi
+	checked=0
+	run_program check || checked=$?
+	if [ "$checked" -eq 0 ]; then
+		[ "$install_service" -eq 0 ] || server_runs ||
+			die "everything is configured, but the server does not run; find out why: $SERVICE_HELP"
+		return 0
+	fi
+	if [ "$install_service" -eq 1 ]; then
+		print_service_setup
+	else
+		say "to finish the setup, run in a terminal: $bin_dir/$NAME setup"
+	fi
+	return "$checked"
 }
 
 uninstall_binary() {
@@ -580,6 +711,10 @@ uninstall_unix_service() {
 main() {
 	parse_args "$@"
 	[ -n "$bin_dir" ] || bin_dir=$(default_bin_dir)
+	if [ "$check" -eq 1 ]; then
+		check_installation
+		return
+	fi
 	tmp_dir=$(mktemp -d 2>/dev/null || mktemp -d -t yt2aorg)
 	if [ "$uninstall" -eq 1 ]; then
 		[ "$install_service" -eq 0 ] || uninstall_unix_service

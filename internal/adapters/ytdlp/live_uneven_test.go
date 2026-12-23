@@ -2,6 +2,7 @@ package ytdlp
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -58,10 +59,36 @@ func TestRecordKeepsTheEndThatHasOneStreamOnly(t *testing.T) {
 			if files := setup.files(); len(files) != 0 {
 				t.Errorf("files left: %q", files)
 			}
-			if got := len(setup.recordings()); got != 3 {
-				t.Errorf("recorded %d times, want 3", got)
+			// Where the sound ends, one more round has to bring nothing for it
+			// before another one records the rest.
+			again := slices.DeleteFunc(setup.recordings(), func(call fakeCall) bool {
+				return argValue(call.Args, "-ss") != formatSeconds(sound-setup.limits.overlap.Seconds())
+			})
+			if len(again) != 2 {
+				t.Errorf("recorded %d times from the end of the sound on, want 2", len(again))
 			}
 		})
+	}
+}
+
+// A busy recorder may see the segments of the last round only when all of them
+// are there. The first one repeats what is known, but the others are new.
+func TestRecordKeepsAnEndThatArrivesAtOnce(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t, []fakeRun{{Fragments: 30}}, []fakeRun{{Fragments: 15}})
+	setup.request.SegmentDuration = 10 * time.Second
+	setup.limits.overlap = 10 * time.Second
+	setup.limits.poll = time.Hour // the recorder never looks during a round
+	if result := setup.mustRecord(); !result.Ended || result.CoverageKnown {
+		t.Errorf("result = %+v", result)
+	}
+	for kind, want := range map[string]float64{"video": 60, "audio": 30} {
+		if end, missing := setup.reached(kind); end != want || missing != nil {
+			t.Errorf("%s ends at %.0f without %v, want %.0f", kind, end, missing, want)
+		}
+	}
+	if files := setup.files(); len(files) != 0 {
+		t.Errorf("files left: %q", files)
 	}
 }
 

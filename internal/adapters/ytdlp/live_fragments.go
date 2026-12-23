@@ -67,6 +67,9 @@ func (s *liveSource) spool(ctx context.Context, w io.Writer, done int) (int, err
 		p.kill()
 	}
 	<-run.exited
+	if errors.Is(reason, errLiveRefused) {
+		s.notes.hole.Store(int64(run.done + 1)) // yt-dlp may have reported others since
+	}
 	switch {
 	case ctx.Err() != nil:
 		return run.done, ctx.Err()
@@ -159,6 +162,9 @@ func (r *spoolRun) forward(ctx context.Context, w io.Writer) (reason, err error)
 			if r.checkAgain(number) {
 				return errLiveAgain, nil
 			}
+			if r.refused(number) {
+				return errLiveRefused, nil
+			}
 			if err := r.hand(ctx, w, number); err != nil {
 				return nil, err
 			}
@@ -195,6 +201,14 @@ func (r *spoolRun) checkAgain(number int) bool {
 	return true
 }
 
+// refused reports whether so many fragments are missing before the given one
+// that the site has to be asked again with a new address. yt-dlp is stopped at
+// that point, but on a busy machine it can fetch more before that happens. Taking
+// those would give up the missing ones for good.
+func (r *spoolRun) refused(number int) bool {
+	return !r.source.hole.persistent() && number-r.done > r.process.watch.limit
+}
+
 // passed reports whether the source is past the missing fragments, or has got
 // them. From here on every fragment is worth a long wait again.
 func (r *spoolRun) passed(number int) bool {
@@ -207,14 +221,50 @@ func (r *spoolRun) passed(number int) bool {
 }
 
 // ready lists the complete fragments that were not handed over yet and deletes
-// the ones that were. yt-dlp still reads the newest one.
+// the ones that were.
 func (r *spoolRun) ready(ended bool) ([]int, error) {
 	entries, err := os.ReadDir(r.process.dir)
 	if err != nil {
 		return nil, fmt.Errorf("read live fragments: %w", err)
 	}
-	var complete []int
-	newest := 0
+	return r.waiting(entries, ended)
+}
+
+// waiting is ready for a listing of the directory.
+//
+// A listing is no snapshot. The system reads a large directory in pieces, and a
+// fragment that gets its final name between two of them can be absent although a
+// later one is there. yt-dlp finishes every fragment before it begins the next.
+// So once a later one is listed, a look for the file itself tells for certain
+// whether a fragment is missing.
+func (r *spoolRun) waiting(entries []os.DirEntry, ended bool) ([]int, error) {
+	listed, newest := listedFragments(entries)
+	var waiting []int
+	next := r.done + 1
+	for _, number := range listed {
+		if number <= r.done {
+			if number < newest || ended { // yt-dlp still reads the newest one
+				_ = os.Remove(r.path(number))
+			}
+			continue
+		}
+		for ; next < number; next++ {
+			_, err := os.Stat(r.path(next))
+			if err == nil {
+				waiting = append(waiting, next)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("look for live fragment: %w", err)
+			}
+		}
+		waiting = append(waiting, number)
+		next = number + 1
+	}
+	return waiting, nil
+}
+
+// listedFragments returns the numbers of the complete fragments in order, and
+// the highest number, which may belong to a fragment that is still written.
+func listedFragments(entries []os.DirEntry) (complete []int, newest int) {
 	for _, entry := range entries {
 		if number, ok := fragmentNumber(entry.Name(), spoolFragment); ok {
 			complete = append(complete, number)
@@ -224,15 +274,7 @@ func (r *spoolRun) ready(ended bool) ([]int, error) {
 		}
 	}
 	slices.Sort(complete)
-	return slices.DeleteFunc(complete, func(number int) bool {
-		if number > r.done {
-			return false
-		}
-		if number < newest || ended {
-			_ = os.Remove(r.path(number))
-		}
-		return true
-	}), nil
+	return complete, newest
 }
 
 func (r *spoolRun) path(number int) string {

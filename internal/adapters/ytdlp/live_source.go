@@ -133,6 +133,11 @@ func (s *liveSource) relay(ctx context.Context, p *liveProcess, r io.Reader, w i
 		n, readErr := r.Read(buffer)
 		watchdog.Stop()
 		if n > 0 {
+			if s.start && s.numbered && p.watch.gaveUp() {
+				// This may come from after the missing fragments. The next round
+				// asks for all of it again.
+				return errLiveRefused, nil
+			}
 			p.watch.delivered(0)
 			if err := s.forward(ctx, w, buffer[:n]); err != nil {
 				return nil, err

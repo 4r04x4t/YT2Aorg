@@ -130,13 +130,12 @@ func TestDownloadLostFragment(t *testing.T) {
 // TestDownloadWithoutSubtitle: a subtitle that cannot be fetched is left out
 // with a warning, whether yt-dlp only warns or fails because of it.
 func TestDownloadWithoutSubtitle(t *testing.T) {
-	const proxy = "http://bob:hunter2@proxy.example:1"
 	tests := []struct {
 		name string
 		resp fakeResponse
 		want string
 	}{
-		{"warning", fakeResponse{Stderr: "WARNING: Unable to download video subtitles for 'en': HTTP Error 404: Not Found via " + proxy + "\n"}, "subtitles for 'en'"},
+		{"warning", fakeResponse{Stderr: "WARNING: Unable to download video subtitles for 'en': HTTP Error 404: Not Found via " + secretProxy + "\n"}, "subtitles for 'en'"},
 		{"fragment of a subtitle", fakeResponse{Exit: 1, Stderr: gonePiece + "ERROR: fragment 2 not found, unable to continue\n"}, "fragment 2 not found"},
 		{"rate-limited fragment of a subtitle", fakeResponse{Exit: 1, Stderr: limitedPiece + "ERROR: fragment 2 not found, unable to continue\n"}, "HTTP Error 429"},
 	}
@@ -150,7 +149,7 @@ func TestDownloadWithoutSubtitle(t *testing.T) {
 			var log warningLog
 			dir := t.TempDir()
 			r, _ := newFake(t, fakeConfig{Default: resp}, Options{OnWarning: log.add})
-			dl, err := r.Download(t.Context(), videoURL, dir, domain.FetchOptions{Proxy: proxy})
+			dl, err := r.Download(t.Context(), videoURL, dir, domain.FetchOptions{Proxy: secretProxy})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +163,7 @@ func TestDownloadWithoutSubtitle(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "jNQXAC9IVRw.en.vtt.part")); !os.IsNotExist(err) {
 				t.Errorf("unfinished subtitle still there (err %v)", err)
 			}
-			if got := log.joined(); !strings.Contains(got, tt.want) || strings.Contains(got, "hunter2") {
+			if got := log.joined(); !strings.Contains(got, tt.want) || strings.Contains(got, secretPassword) {
 				t.Errorf("warnings = %q, want %q without the proxy password", got, tt.want)
 			}
 		})

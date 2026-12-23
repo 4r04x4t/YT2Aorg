@@ -112,20 +112,38 @@ func TestArchiveUnknownSizeUsesTheRoomThereIs(t *testing.T) {
 			if fmt.Sprint(dl.limit) != fmt.Sprint(tt.limits) {
 				t.Errorf("limits = %v, want %v", dl.limit, tt.limits)
 			}
-			var retry *dataCapRetryError
-			if tt.err == domain.ErrDataCap && (!errors.As(res.Err, &retry) || !retry.retryAt.Equal(reset)) {
-				t.Errorf("err = %v, want one that waits for the next period", res.Err)
+			if tt.err == domain.ErrDataCap {
+				checkWaitsUntil(t, res.Err, reset)
 			}
-			if len(tt.limits) > 0 && tt.err != nil && !strings.Contains(res.Err.Error(), "larger than the limit") {
-				t.Errorf("error %q does not say what happened", res.Err)
-			}
-			if len(tt.limits) > 0 && tt.err == domain.ErrNeedsSpace && !strings.Contains(res.Err.Error(), "does not tell the size") {
-				t.Errorf("error %q does not explain the limit", res.Err)
+			if len(tt.limits) > 0 && tt.err != nil {
+				checkExplainsLimit(t, res.Err, tt.err)
 			}
 			if a.claims.total != 0 || a.claims.data != 0 || a.claims.exclusive != 0 {
 				t.Errorf("claims left behind: %+v", &a.claims)
 			}
 		})
+	}
+}
+
+// checkWaitsUntil verifies that a job without room in the data cap goes on in
+// the next period.
+func checkWaitsUntil(t *testing.T, err error, reset time.Time) {
+	t.Helper()
+	var retry *dataCapRetryError
+	if !errors.As(err, &retry) || !retry.retryAt.Equal(reset) {
+		t.Errorf("err = %v, want one that waits for the next period", err)
+	}
+}
+
+// checkExplainsLimit verifies what the user reads about a download that was
+// larger than its limit.
+func checkExplainsLimit(t *testing.T, err, want error) {
+	t.Helper()
+	if !strings.Contains(err.Error(), "larger than the limit") {
+		t.Errorf("error %q does not say what happened", err)
+	}
+	if want == domain.ErrNeedsSpace && !strings.Contains(err.Error(), "does not tell the size") {
+		t.Errorf("error %q does not explain the limit", err)
 	}
 }
 

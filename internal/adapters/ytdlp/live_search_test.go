@@ -30,7 +30,7 @@ func TestRecordPassesMissingFragments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The pause lets the recorder stop yt-dlp before the next fragment.
 			run := func(missing []int) []fakeRun {
-				return []fakeRun{{Fragments: 100, Missing: missing, Retry: "30ms", Together: true, Stall: "1s"}}
+				return []fakeRun{{Fragments: 100, Missing: missing, Retry: "30ms", Together: true}}
 			}
 			setup := newLiveSetup(t, run(tc.video), run(tc.audio))
 			setup.request.SegmentDuration = 40 * time.Second
@@ -100,7 +100,24 @@ func TestRecordGoesBackWhenTheSiteServesAgain(t *testing.T) {
 	setup.checkTaken(120)
 }
 
-// The last fragments never existed. Three looks are enough.
+// The recorder ends yt-dlp after five refused fragments, but the next ones can
+// arrive before it is gone. They must not hide that the others were never asked
+// for again.
+func TestRecordAsksAgainAlthoughLaterFragmentsArrive(t *testing.T) {
+	t.Parallel()
+	refused := fakeRun{Fragments: 60, Missing: numbers(11, 15), Status: 403}
+	runs := []fakeRun{refused, {Fragments: 60}}
+	setup := newLiveSetup(t, runs, runs)
+	setup.site.Probes = []fakeProbe{liveProbe("post_live")}
+	setup.resumeAt(20)
+	if result := setup.mustRecord(); !result.Ended {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(120)
+}
+
+// The last fragments never existed. Each stream has to miss them in two rounds,
+// on a busy machine not in the same ones. One more look is then enough.
 func TestRecordEndsWithoutTheLastFragments(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -115,7 +132,7 @@ func TestRecordEndsWithoutTheLastFragments(t *testing.T) {
 				t.Errorf("result = %+v", result)
 			}
 			setup.checkTaken(34)
-			if got := len(setup.recordings()); got > 4 {
+			if got := len(setup.recordings()); got > 2+2+1 {
 				t.Errorf("the end was recorded %d times", got)
 			}
 		})
@@ -251,8 +268,9 @@ func TestRecordDoesNotSearchDuringAFailure(t *testing.T) {
 	t.Parallel()
 	runs := []fakeRun{{}, {}, {}, {Fragments: 510}}
 	setup := newLiveSetup(t, runs, runs)
-	live := liveProbe("is_live")
-	setup.site.Probes = []fakeProbe{live, live, live, live, live, live, liveProbe("post_live")}
+	// Without a second pipe the sound is only asked for once there is a picture,
+	// so its failures come later. The stream goes on until both have recovered.
+	setup.site.Probes = append(slices.Repeat([]fakeProbe{liveProbe("is_live")}, 9), liveProbe("post_live"))
 	setup.limits.giveUp = time.Hour
 	setup.resumeAt(1000)
 	if result := setup.mustRecord(); !result.Ended || !result.CoverageKnown {

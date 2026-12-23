@@ -8,14 +8,15 @@ definitions.
 
 | Target | What it does |
 |---|---|
-| [Install script](install-script.md) (`install.sh`, `install.ps1`) on Linux, macOS, FreeBSD, Windows | Downloads a release archive and verifies its SHA-256 checksum, or takes a program built from source; installs it, then runs `yt2aorg setup` (yt-dlp, Deno, keys) unless told not to |
+| [One command](install-script.md#one-command) (`get.sh`) on Linux, macOS, FreeBSD | Installs missing system packages, gets the newest release or builds the program from source, and hands over to `install.sh` |
+| [Install script](install-script.md#what-the-other-scripts-do) (`install.sh`, `install.ps1`) on Linux, macOS, FreeBSD, Windows | Downloads a release archive and verifies its SHA-256 checksum, or takes a program built from source; installs it, then runs `yt2aorg setup` (yt-dlp, Deno, keys) unless told not to |
 | [Self-hosted server](server.md) on systemd, OpenRC, FreeBSD `rc.d`, launchd and Windows SCM | Installs and starts `yt2aorg serve` with an owner-only state directory and restart policy |
 | [Google Colab notebook](../../deploy/colab/YT2Aorg.ipynb) | Installs YT2Aorg on a temporary Colab machine with the install script (or builds it from source while there is no release), loads the keys from Colab Secrets, runs `check` and `archive` |
 | Release archives (GoReleaser) | `tar.gz` for Linux, macOS and FreeBSD, `zip` for Windows, amd64 and arm64, with `checksums.txt` |
 
-**No release has been published yet.** Until then install [from source](install-script.md#from-source),
-as a program for yourself or as a service. The install script says so when it finds no release. To
-test the release archives themselves, build them with
+**No release has been published yet.** Until then `get.sh` builds the program from source; on Windows
+build it [yourself](install-script.md#from-source). `install.sh` and `install.ps1` say so when they
+find no release. To test the release archives themselves, build them with
 `goreleaser release --snapshot --clean --skip=publish` (as CI does) and point the script at `dist/`
 with `YT2AORG_DOWNLOAD_URL` and `--version`.
 
@@ -61,9 +62,10 @@ the next version.
 
 5. **Follow the workflow** (`gh run watch`, or the Actions page). It repeats the check before it
    builds, and stops there without publishing when something is wrong.
-6. **Try it as a user:** run `sh install.sh` on a machine without YT2Aorg. Then remove the "no
-   release yet" notes from the README, [Getting started](../user/getting-started.md), the
-   [install script page](install-script.md) and this page.
+6. **Try it as a user:** run the [one command](install-script.md#one-command) on a machine without
+   YT2Aorg. It now takes the release by itself. Then remove the "no release yet" notes from the README,
+   [Getting started](../user/getting-started.md), the [install script page](install-script.md) and this
+   page.
 
 When a release fails or is broken, fix it on `main` and publish the next version. Never move or
 reuse a pushed tag: people and Go's module proxy may already have the old one.

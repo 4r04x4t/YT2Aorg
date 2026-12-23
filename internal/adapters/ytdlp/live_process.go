@@ -243,11 +243,13 @@ func (w *liveWatch) line(line string) {
 		}
 	case skipped != nil:
 		w.notes.skipped.Store(true)
-		w.last, _ = strconv.Atoi(skipped[1])
-		if w.inARow++; w.inARow == 1 {
-			w.gone = true
-			w.notes.hole.Store(int64(w.last))
+		number, _ := strconv.Atoi(skipped[1])
+		if w.inARow++; w.inARow == 1 || number != w.last+1 {
+			// The fragments between two missing ones may still wait on disk.
+			w.inARow, w.gone = 1, true
+			w.notes.hole.Store(int64(number))
 		}
+		w.last = number
 		w.gone, w.absent = w.gone && w.absent, false
 		if w.inARow >= w.limit && !w.refused {
 			w.refused = true
@@ -271,6 +273,13 @@ func (w *liveWatch) delivered(number int) {
 		w.inARow = 0
 		w.notes.hole.Store(0)
 	}
+}
+
+// gaveUp reports whether too many fragments in a row were missing.
+func (w *liveWatch) gaveUp() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.refused
 }
 
 // liveSourceError explains why a source stopped before the stream did.
