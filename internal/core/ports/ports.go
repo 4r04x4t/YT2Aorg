@@ -54,8 +54,14 @@ type Archive interface {
 	// Append uploads new files to an existing item without replacing its
 	// metadata or creating a new item.
 	Append(ctx context.Context, item domain.Item) error
-	// Verify checks that every file of item is present in the archive.
+	// Verify checks that every file of item is present in the archive. It
+	// waits for the archive to list files that were just uploaded.
 	Verify(ctx context.Context, item domain.Item) error
+	// Present asks once, without waiting, whether every file of item is
+	// already archived with the same content. It is false when a file is not
+	// listed. A listed file with other content is ErrRemoteFileDiffers, and one
+	// that cannot be compared yet is an error too: neither may be overwritten.
+	Present(ctx context.Context, item domain.Item) (bool, error)
 }
 
 // RetryAccountingArchive uploads files whose initial sizes were already

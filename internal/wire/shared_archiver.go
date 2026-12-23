@@ -142,6 +142,14 @@ func (s *sharedArchiver) Verify(ctx context.Context, item domain.Item) error {
 	return archiver.Store.Verify(ctx, item)
 }
 
+func (s *sharedArchiver) Present(ctx context.Context, item domain.Item) (bool, error) {
+	archiver, err := s.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	return archiver.Store.Present(ctx, item)
+}
+
 var (
 	_ ports.Resolver = (*sharedArchiver)(nil)
 	_ ports.Archive  = (*sharedArchiver)(nil)

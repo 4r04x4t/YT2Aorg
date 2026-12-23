@@ -28,19 +28,7 @@ type expectedFile struct {
 // verify timeout (WithVerifyPolling) passes, wrapping ErrNotVerified and
 // naming the files still missing.
 func (c *Client) Verify(ctx context.Context, item domain.Item) error {
-	if item.Identifier == "" {
-		return errors.New("verify: empty identifier")
-	}
-	if len(item.Files) == 0 {
-		return fmt.Errorf("verify %s: no files", item.Identifier)
-	}
-	if err := rejectDuplicateFileNames(item.Files); err != nil {
-		return fmt.Errorf("verify %s: %w", item.Identifier, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	want, err := expectedFiles(ctx, item.Files)
+	want, err := expectedItem(ctx, item)
 	if err != nil {
 		return fmt.Errorf("verify %s: %w", item.Identifier, err)
 	}
@@ -63,6 +51,63 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 			return notVerified(item.Identifier, missing, err)
 		}
 	}
+}
+
+// Present implements ports.Archive with one Metadata API request.
+func (c *Client) Present(ctx context.Context, item domain.Item) (bool, error) {
+	want, err := expectedItem(ctx, item)
+	if err != nil {
+		return false, fmt.Errorf("check files of %s: %w", item.Identifier, err)
+	}
+	md, _, err := c.metadata(ctx, item.Identifier)
+	if err != nil {
+		return false, fmt.Errorf("check files of %s: %w", item.Identifier, err)
+	}
+	remote := make(map[string][]iaFile, len(md.Files))
+	for _, f := range md.Files {
+		remote[f.Name] = append(remote[f.Name], f)
+	}
+	present := true
+	for _, w := range want {
+		listed, err := sameContent(w, remote[w.name])
+		if err != nil {
+			return false, fmt.Errorf("check files of %s: %q: %w", item.Identifier, w.name, err)
+		}
+		present = present && listed
+	}
+	return present, nil
+}
+
+// sameContent compares a local file with every remote entry of its name.
+func sameContent(want expectedFile, remote []iaFile) (listed bool, err error) {
+	for _, r := range remote {
+		switch {
+		case r.Size.known && r.Size.value != want.size,
+			r.MD5 != "" && !strings.EqualFold(r.MD5, want.md5):
+			return false, domain.ErrRemoteFileDiffers
+		case !r.Size.known || r.MD5 == "":
+			return false, fmt.Errorf("%w: size or checksum not available yet", ErrNotVerified)
+		}
+	}
+	return len(remote) > 0, nil
+}
+
+// expectedItem checks that item can be compared with the archive and reads
+// sizes and checksums of its local files.
+func expectedItem(ctx context.Context, item domain.Item) ([]expectedFile, error) {
+	if item.Identifier == "" {
+		return nil, errors.New("empty identifier")
+	}
+	if len(item.Files) == 0 {
+		return nil, errors.New("no files")
+	}
+	if err := rejectDuplicateFileNames(item.Files); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return expectedFiles(ctx, item.Files)
 }
 
 func notVerified(id string, missing []string, cause error) error {

@@ -270,3 +270,54 @@ func TestVerifyErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestPresentAsksOnceAndNeverGuesses(t *testing.T) {
+	const content = "segment"
+	sum := md5hex(content)
+	size := fmt.Sprint(len(content))
+	item := testItem(t, map[string]string{"a.mkv": content, "b.mkv": content}, "a.mkv", "b.mkv")
+	a := [3]string{"a.mkv", size, sum}
+	for _, test := range []struct {
+		name    string
+		doc     string
+		want    bool
+		wantErr error
+	}{
+		{name: "both files", doc: filesDoc(a, [3]string{"b.mkv", size, sum}), want: true},
+		{name: "no item", doc: `{}`},
+		{name: "one file missing", doc: filesDoc(a)},
+		{name: "other size", doc: filesDoc(a, [3]string{"b.mkv", "99", ""}), wantErr: domain.ErrRemoteFileDiffers},
+		{name: "other checksum", doc: filesDoc(a, [3]string{"b.mkv", size, md5hex("other")}), wantErr: domain.ErrRemoteFileDiffers},
+		{name: "a missing file does not hide a conflict", doc: filesDoc([3]string{"b.mkv", "99", ""}), wantErr: domain.ErrRemoteFileDiffers},
+		{name: "checksum not computed yet", doc: filesDoc(a, [3]string{"b.mkv", size, ""}), wantErr: ErrNotVerified},
+		{name: "conflicting duplicate entry", doc: filesDoc(a, a, [3]string{"a.mkv", "99", ""}), wantErr: domain.ErrRemoteFileDiffers},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requests := 0
+			c, rec := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				_, _ = io.WriteString(w, test.doc)
+			}))
+			got, err := c.Present(t.Context(), item)
+			if got != test.want || !errors.Is(err, test.wantErr) {
+				t.Fatalf("Present = %t, %v; want %t, %v", got, err, test.want, test.wantErr)
+			}
+			if requests != 1 || len(rec.all()) != 0 {
+				t.Errorf("made %d requests and slept %v; want one request and no waiting", requests, rec.all())
+			}
+		})
+	}
+}
+
+func TestPresentReportsFailuresInsteadOfAbsence(t *testing.T) {
+	item := testItem(t, map[string]string{"a.mkv": "x"}, "a.mkv")
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"error":"unavailable"}`)
+	}))
+	if present, err := c.Present(t.Context(), item); err == nil || present {
+		t.Errorf("server error: Present = %t, %v; want an error", present, err)
+	}
+	if present, err := c.Present(t.Context(), domain.Item{Identifier: "x"}); err == nil || present {
+		t.Errorf("no files: Present = %t, %v; want an error", present, err)
+	}
+}

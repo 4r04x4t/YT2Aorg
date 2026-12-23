@@ -29,6 +29,12 @@ var (
 	ErrIncompleteItem = errors.New("item exists but has no media file")
 	// ErrItemOwnershipUnverified prevents a retry from modifying an item it may not own.
 	ErrItemOwnershipUnverified = errors.New("existing item ownership cannot be verified; inspect before retrying")
+	// ErrRemoteFileDiffers reports an archived file whose name matches a local
+	// file but whose content does not, so writing it would destroy data.
+	ErrRemoteFileDiffers = errors.New("archived file has different content")
+	// ErrSectionMissing reports a channel section (such as Shorts) that the
+	// channel does not have. It means an empty listing, not a failure.
+	ErrSectionMissing = errors.New("channel has no such section")
 	// ErrInvalidInfo reports yt-dlp metadata that lacks required fields.
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.

@@ -161,6 +161,17 @@ func (a *liveArchive) Verify(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+func (a *liveArchive) Present(_ context.Context, item domain.Item) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, file := range item.Files {
+		if !a.files[file.Name] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 type liveFetchResolver struct {
 	*fakeResolver
 	fetch domain.FetchOptions
