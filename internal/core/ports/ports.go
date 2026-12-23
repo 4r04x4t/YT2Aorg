@@ -89,6 +89,16 @@ type DataBudget interface {
 	RecordIfAvailable(ctx context.Context, bytes int64) (bool, error)
 }
 
+// LeaseFilter limits the jobs a worker may claim.
+type LeaseFilter struct {
+	// Kinds are the job kinds the worker accepts; empty accepts every kind.
+	Kinds []domain.JobKind
+	// Except lists the jobs that workers of the same process still run. They
+	// are skipped even when their lease looks expired, for example after the
+	// machine slept.
+	Except []string
+}
+
 // JobStore persists the durable queue. Implementations must make enqueue and
 // lease atomic across concurrent callers and recover jobs with expired leases.
 type JobStore interface {
@@ -97,19 +107,32 @@ type JobStore interface {
 	// existing job that is not running takes over a different Kind, because a
 	// live stream becomes a video when it ends; one that is running keeps its
 	// kind. Callers compare the returned Kind with the requested one.
+	//
+	// The conversion makes the job runnable again with a fresh attempt budget
+	// and keeps its owner and options. A live job that already recorded a
+	// segment stays live, uploaded or not. An empty Kind means a video for a
+	// new job and leaves an existing job as it is.
+	//
+	// When both jobs are live and the existing one only waits for its stream to
+	// start, an earlier NotBefore replaces the planned one; a zero NotBefore
+	// means now.
 	Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
-	// Lease claims the next runnable job. ok is false when no job is ready.
-	Lease(ctx context.Context, owner string, ttl time.Duration) (job domain.Job, ok bool, err error)
-	// Heartbeat renews an owned lease.
+	// Lease claims the next runnable job that filter allows; without a filter
+	// every job qualifies. ok is false when no job is ready.
+	Lease(ctx context.Context, owner string, ttl time.Duration, filter ...LeaseFilter) (job domain.Job, ok bool, err error)
+	// Heartbeat renews an owned lease, even one that expired while the machine
+	// slept, as long as no other worker took the job over.
 	Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error
 	// Update persists progress fields while retaining the supplied lease.
 	Update(ctx context.Context, job domain.Job) error
 	// Complete finishes an owned job in a terminal state.
 	Complete(ctx context.Context, job domain.Job) error
 	// Fail releases an owned job for retry at retryAt, or marks it failed
-	// when retryAt is zero.
+	// when retryAt is zero. It persists job.Attempts, so a run that made
+	// progress can start a new attempt budget.
 	Fail(ctx context.Context, job domain.Job, retryAt time.Time) error
-	// Defer releases an owned job without counting the lease as an attempt.
+	// Defer releases an owned job without counting the lease as an attempt. It
+	// persists job.StartedAt, which tells how long the job has been waiting.
 	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
 	// Retry makes a terminal or blocked job runnable at notBefore.
 	Retry(ctx context.Context, id string, notBefore time.Time) error

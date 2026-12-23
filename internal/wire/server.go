@@ -2,8 +2,6 @@ package wire
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +33,15 @@ func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths con
 	return &queueService{
 		Store: store,
 		newResolver: func(ctx context.Context) (ports.Resolver, error) {
+			// yt-dlp's private proxy file needs the work directory, which may
+			// not exist before the first archive run.
+			workDir, err := w.workDir(cfg, paths)
+			if err != nil {
+				return nil, err
+			}
+			if err := ensureDirs(workDir); err != nil {
+				return nil, err
+			}
 			return w.newYtDlp(ctx, cfg, paths)
 		},
 	}, nil
@@ -112,6 +119,7 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 		"version", w.info.Version,
 		"database", status.Database,
 		"workers", max(cfg.Threads.Downloads, 1),
+		"live_workers", max(cfg.Threads.Live, 1),
 	)
 	components, closer, err := w.buildServer(ctx, cfg, paths, logger)
 	if err != nil {
@@ -158,42 +166,25 @@ func (w *wiring) buildDefaultServer(
 		}
 	}()
 	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
-	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, store, shared, logger)
+	running := &app.RunningJobs{}
+	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, running.Store(store), store, shared, logger)
 	if err != nil {
 		return nil, nil, err
 	}
-	workers := max(cfg.Threads.Downloads, 1)
 	cooldown := &app.SiteCooldown{}
-	owners := make([]string, workers)
-	for index := range workers {
-		owner, err := dispatcherOwner(index)
-		if err != nil {
-			return nil, nil, err
-		}
-		owners[index] = owner
+	dispatchers, err := newDispatchers(cfg, dispatcherParts{
+		store:    store,
+		runner:   shared.runner,
+		notifier: jobNotifier(telegramBot),
+		cooldown: cooldown,
+		pacer:    &app.SitePacer{},
+		running:  running,
+		logger:   logger,
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	pacer := &app.SitePacer{}
-	for _, owner := range owners {
-		dispatcher := &app.Dispatcher{
-			Store:          store,
-			Owner:          owner,
-			RunnerFactory:  shared.runner,
-			Notifier:       jobNotifier(telegramBot),
-			Cooldown:       cooldown,
-			Pacer:          pacer,
-			LeaseTTL:       cfg.Server.Lease.Std(),
-			HeartbeatEvery: cfg.Server.Heartbeat.Std(),
-			PollInterval:   cfg.Server.Poll.Std(),
-			BackoffBase:    cfg.Server.BackoffBase.Std(),
-			BackoffMax:     cfg.Server.BackoffMax.Std(),
-			MaxAttempts:    cfg.Server.MaxAttempts,
-			Logger:         logger,
-			Pause:          app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
-			RuntimeFetch: domain.FetchOptions{
-				Proxy:       cfg.Proxy,
-				CookiesFile: cfg.Cookies,
-			},
-		}
+	for _, dispatcher := range dispatchers {
 		components = append(components, dispatcher.Run)
 	}
 	observer := &app.Observer{
@@ -248,7 +239,9 @@ func runServerComponents(ctx context.Context, components []ServerComponent) erro
 	var runErr error
 	for range components {
 		workerErr := <-results
-		if workerErr != nil {
+		// Once the server stops, a cancellation is only the echo of that stop.
+		// Reporting it would make a fatal error look like a normal shutdown.
+		if workerErr != nil && (runCtx.Err() == nil || !errors.Is(workerErr, context.Canceled)) {
 			runErr = errors.Join(runErr, workerErr)
 			cancel()
 		}
@@ -326,7 +319,8 @@ func (w *wiring) telegram(
 	ctx context.Context,
 	cfg config.Config,
 	paths config.Paths,
-	store *sqlstore.Store,
+	jobs ports.JobStore,
+	channels ports.ChannelStore,
 	resolver ports.Resolver,
 	logger *slog.Logger,
 ) (*corebot.Bot, *telegramadapter.Transport, error) {
@@ -358,12 +352,12 @@ func (w *wiring) telegram(
 		users[i] = corebot.User{ID: user.ID, Role: user.Role, Language: user.Language}
 	}
 	service, err := corebot.New(corebot.Options{
-		Store:    store,
+		Store:    jobs,
 		Resolver: resolver,
 		Client:   transport.Client(),
 		Users:    users,
 		Channels: &app.ChannelManager{
-			Channels: store,
+			Channels: channels,
 			Resolver: resolver,
 			Fetch: domain.FetchOptions{
 				CookiesFile:   cfg.Cookies,
@@ -449,12 +443,4 @@ func pathInside(baseDir, path, name string) (string, error) {
 		return "", fmt.Errorf("%s must stay inside its configured directory when relative", name)
 	}
 	return absolute, nil
-}
-
-func dispatcherOwner(index int) (string, error) {
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", fmt.Errorf("generate dispatcher owner: %w", err)
-	}
-	return fmt.Sprintf("pid-%d-worker-%d-%s", os.Getpid(), index, hex.EncodeToString(random[:])), nil
 }
