@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/4r04x4t/YT2Aorg/internal/childenv"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -94,8 +96,8 @@ func (r *Runner) startLiveProcesses(
 	ytStderr := &tailBuffer{limit: stderrLimit}
 	ffStderr := &tailBuffer{limit: stderrLimit}
 	yt.Stderr, ff.Stderr = ytStderr, ffStderr
-	yt.Env = append(os.Environ(), r.opts.Env...)
-	ff.Env = append(append(os.Environ(), r.opts.Env...), r.opts.FFmpegEnv...)
+	yt.Env = childenv.Environment(r.opts.Env)
+	ff.Env = childenv.Environment(slices.Concat(r.opts.Env, r.opts.FFmpegEnv))
 	yt.WaitDelay, ff.WaitDelay = waitDelay, waitDelay
 	if err := yt.Start(); err != nil {
 		cancel()
