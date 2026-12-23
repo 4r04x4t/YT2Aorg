@@ -218,13 +218,15 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 
 // withRedirectPolicy returns a shallow copy of h whose redirect policy
 // enforces the client's rules before h's own: redirects of requests other
-// than GET and HEAD (the authenticated IA-S3 PUTs) are never followed, and
-// redirects only go to https URLs. h itself is left unchanged.
+// than GET and HEAD (the IA-S3 PUTs) and of any request that carries the keys
+// are never followed, and redirects only go to https URLs. h itself is left
+// unchanged.
 func withRedirectPolicy(h *http.Client) *http.Client {
 	hc := *h
 	next := h.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if m := via[0].Method; m != http.MethodGet && m != http.MethodHead {
+		m := via[0].Method
+		if m != http.MethodGet && m != http.MethodHead || via[0].Header.Get("Authorization") != "" {
 			// Hand the 3xx back to the caller: following it could resend
 			// the Authorization header, and turns a PUT into a GET.
 			return http.ErrUseLastResponse
@@ -357,6 +359,20 @@ func retryable(status int) bool {
 	return status == http.StatusTooManyRequests || status >= 500
 }
 
+// refusedError marks a request that the server turned down at every attempt,
+// so that it had no effect. After a lost answer or an internal server error
+// nobody can tell, and the mark is missing.
+type refusedError struct{ err error }
+
+func (e *refusedError) Error() string { return e.err.Error() }
+func (e *refusedError) Unwrap() error { return e.err }
+
+// turnedDown reports whether status means that the server did not act on the
+// request: it was busy (SlowDown), or the request was not acceptable.
+func turnedDown(status int) bool {
+	return status == http.StatusServiceUnavailable || status < 500
+}
+
 // do sends the request built by build, retrying per the policy. build is
 // called once per attempt so request bodies can be reopened. Any response
 // that is not retryable is returned to the caller, who must close its body.
@@ -374,6 +390,7 @@ func (c *Client) doBuffered(ctx context.Context, timeout time.Duration, limit in
 
 // doAttempts implements do and doBuffered; limit > 0 selects buffering.
 func (c *Client) doAttempts(ctx context.Context, build func(context.Context) (*http.Request, error), timeout time.Duration, limit int64) (*http.Response, error) {
+	refused := true
 	for attempt := 1; ; attempt++ {
 		actx, cancel := ctx, context.CancelFunc(func() {})
 		if timeout > 0 {
@@ -396,18 +413,24 @@ func (c *Client) doAttempts(ctx context.Context, build func(context.Context) (*h
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			refused = false
 			err = c.redactErr(err)
 			if !retryableTransport(err) {
 				return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Redacted(), err)
 			}
 		case retryable(resp.StatusCode):
 			wait = c.retryAfter(resp.Header.Get("Retry-After"))
+			refused = refused && turnedDown(resp.StatusCode)
 			err = c.readHTTPError(resp)
 		default:
 			return resp, nil
 		}
 		if attempt >= c.retry.MaxAttempts {
-			return nil, fmt.Errorf("%s %s: giving up after %d attempts: %w", req.Method, req.URL.Redacted(), attempt, err)
+			err = fmt.Errorf("%s %s: giving up after %d attempts: %w", req.Method, req.URL.Redacted(), attempt, err)
+			if refused {
+				err = &refusedError{err}
+			}
+			return nil, err
 		}
 		if err := c.sleep(ctx, max(wait, c.retry.backoff(attempt))); err != nil {
 			return nil, err

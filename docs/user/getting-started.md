@@ -76,6 +76,17 @@ yt2aorg archive --collection my_collection --batch-file links.txt
 - Queued video jobs block rather than automatically resuming into an existing item when the previous
   attempt's ownership cannot be verified. Inspect the item and resolve it manually; retrying stays
   blocked while it exists. Automatic interrupted-upload recovery requires a future ownership check.
+- Direct links and unknown sites have no video IDs, so the item is named after the file: two
+  different files called `video.mp4` both want the item `generic-video`. The second one is reported
+  as **blocked** with the address the item came from. It is not archived and nothing is overwritten.
+  The same happens when you archive a link again and its address has changed, for example because it
+  contains a new signature: compare the two addresses to see whether it is the same video.
+- Your Internet Archive keys are checked before the first download. If archive.org rejects them, or
+  does not let your account upload to the collection, the run stops with the reason instead of
+  downloading every video for nothing.
+- A video whose size the site does not tell may use all the free space (less `reserve`, and within
+  `max_work` and `data_cap`). If it is larger than that, the download is stopped and reported.
+  Streams that arrive in pieces (HLS) or as separate video and audio need the space twice.
 - Each video is downloaded at the **best quality, without conversion**, uploaded right away,
   verified and **deleted before the next one starts**, so the disk only ever holds one video.
 - The item uses tubeup's format: identifier `youtube-<id>`, the video, `info.json` (with your IP

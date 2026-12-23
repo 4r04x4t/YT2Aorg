@@ -26,7 +26,9 @@ type expectedFile struct {
 // Every local file must remain readable and regular while it is hashed.
 // Local hashing follows ctx. Remote polling gives up when ctx ends or the
 // verify timeout (WithVerifyPolling) passes, wrapping ErrNotVerified and
-// naming the files still missing.
+// naming the files still missing. A bad answer in between, such as an error
+// page, only means "ask again later"; the last one is part of the final
+// error. Failures that asking again cannot change end the polling at once.
 func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	want, err := expectedItem(ctx, item)
 	if err != nil {
@@ -35,20 +37,25 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	ctx, cancel := context.WithTimeout(ctx, c.verifyTimeout)
 	defer cancel()
 	missing := []string{"item not listed yet"}
+	var lastErr error
 	for {
 		md, _, err := c.metadata(ctx, item.Identifier)
-		if err != nil {
-			if ctx.Err() != nil {
-				return notVerified(item.Identifier, missing, ctx.Err())
+		switch {
+		case err == nil:
+			lastErr = nil
+			missing = compareFiles(want, md.Files)
+			if len(missing) == 0 {
+				return nil
 			}
+		case ctx.Err() != nil:
+			return notVerified(item.Identifier, missing, ctx.Err(), lastErr)
+		case errors.Is(err, errAnswerTooLarge) || !retryableTransport(err):
 			return fmt.Errorf("verify %s: %w", item.Identifier, err)
-		}
-		missing = compareFiles(want, md.Files)
-		if len(missing) == 0 {
-			return nil
+		default:
+			lastErr = err
 		}
 		if err := c.sleep(ctx, c.pollInterval); err != nil {
-			return notVerified(item.Identifier, missing, err)
+			return notVerified(item.Identifier, missing, err, lastErr)
 		}
 	}
 }
@@ -59,13 +66,9 @@ func (c *Client) Present(ctx context.Context, item domain.Item) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("check files of %s: %w", item.Identifier, err)
 	}
-	md, _, err := c.metadata(ctx, item.Identifier)
+	remote, err := c.remoteFiles(ctx, item.Identifier)
 	if err != nil {
 		return false, fmt.Errorf("check files of %s: %w", item.Identifier, err)
-	}
-	remote := make(map[string][]iaFile, len(md.Files))
-	for _, f := range md.Files {
-		remote[f.Name] = append(remote[f.Name], f)
 	}
 	present := true
 	for _, w := range want {
@@ -76,6 +79,20 @@ func (c *Client) Present(ctx context.Context, item domain.Item) (bool, error) {
 		present = present && listed
 	}
 	return present, nil
+}
+
+// remoteFiles returns the item's current file list by name; it is empty when
+// there is no such item.
+func (c *Client) remoteFiles(ctx context.Context, identifier string) (map[string][]iaFile, error) {
+	md, _, err := c.metadata(ctx, identifier)
+	if err != nil {
+		return nil, err
+	}
+	remote := make(map[string][]iaFile, len(md.Files))
+	for _, f := range md.Files {
+		remote[f.Name] = append(remote[f.Name], f)
+	}
+	return remote, nil
 }
 
 // sameContent compares a local file with every remote entry of its name.
@@ -110,8 +127,14 @@ func expectedItem(ctx context.Context, item domain.Item) ([]expectedFile, error)
 	return expectedFiles(ctx, item.Files)
 }
 
-func notVerified(id string, missing []string, cause error) error {
-	return fmt.Errorf("verify %s: %w: %s: %w", id, ErrNotVerified, strings.Join(missing, ", "), cause)
+// notVerified describes why polling ended. answer is the last failed answer,
+// or nil when the last one could be read.
+func notVerified(id string, missing []string, cause, answer error) error {
+	err := fmt.Errorf("verify %s: %w: %s: %w", id, ErrNotVerified, strings.Join(missing, ", "), cause)
+	if answer != nil {
+		err = fmt.Errorf("%w (last answer: %w)", err, answer)
+	}
+	return err
 }
 
 // expectedFiles reads sizes and checksums of the local files.

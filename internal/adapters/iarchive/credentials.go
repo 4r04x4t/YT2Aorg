@@ -74,10 +74,11 @@ func DefaultConfigPaths(env func(string) string, home string) []string {
 // LoadCredentials reads the IA-S3 keys from the environment when both
 // IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY are set, or else from the first
 // existing file of configPaths, an ia.ini with an [s3] section holding access
-// and secret. A lone environment variable is ignored. It returns
+// and secret. A lone environment variable is ignored, and so is white space
+// around a key, such as the newline of a secret file. It returns
 // ErrNoCredentials when no complete pair is found.
 func LoadCredentials(env func(string) string, configPaths []string) (Credentials, error) {
-	access, secret := env(EnvAccessKey), env(EnvSecretKey)
+	access, secret := strings.TrimSpace(env(EnvAccessKey)), strings.TrimSpace(env(EnvSecretKey))
 	if access != "" && secret != "" {
 		return Credentials{AccessKey: access, SecretKey: secret, Source: SourceEnv}, nil
 	}

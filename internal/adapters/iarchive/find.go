@@ -23,6 +23,9 @@ var ErrNoIdentifier = errors.New("iarchive: no identifier function configured")
 // error document or an unexpected body, so absence cannot be confirmed.
 var ErrSearch = errors.New("internet archive search failed")
 
+// errAnswerTooLarge reports an API answer over the size limit.
+var errAnswerTooLarge = errors.New("answer too large")
+
 const (
 	searchRows     = 50
 	searchMaxPages = 20
@@ -30,7 +33,10 @@ const (
 
 // itemMetadata is the part of a Metadata API document the client uses.
 type itemMetadata struct {
-	Files []iaFile `json:"files"`
+	Files    []iaFile `json:"files"`
+	Metadata struct {
+		OriginalURL json.RawMessage `json:"originalurl"`
+	} `json:"metadata"`
 }
 
 // iaFile is one entry of an item's file list.
@@ -102,19 +108,35 @@ func (m itemMetadata) hasMedia() bool {
 // Find reports whether info is already archived: first under its tubeup
 // identifier through the Metadata API, then by searching originalurl for the
 // page URL or the video ID under any identifier.
+//
+// An item under the identifier whose originalurl proves that it holds a
+// different video does not count. When the search finds nothing either, the
+// error is domain.ErrIdentifierTaken: the video is not archived, and
+// uploading it would write into that other item.
 func (c *Client) Find(ctx context.Context, info domain.Info) (domain.ExistingItem, bool, error) {
 	if c.identifier == nil {
 		return domain.ExistingItem{}, false, ErrNoIdentifier
 	}
+	var taken error
 	if id := c.identifier(info); id != "" {
 		md, found, err := c.metadata(ctx, id)
-		if err != nil || found {
-			return c.existing(id, md), found, err
+		if err != nil {
+			return domain.ExistingItem{}, false, err
+		}
+		if found {
+			source := md.takenByOther(id, info)
+			if source == "" {
+				return c.existing(id, md), true, nil
+			}
+			taken = identifierTaken(id, source, info)
 		}
 	}
 	id, err := c.search(ctx, info)
-	if err != nil || id == "" {
+	if err != nil {
 		return domain.ExistingItem{}, false, err
+	}
+	if id == "" {
+		return domain.ExistingItem{}, false, taken
 	}
 	md, found, err := c.metadata(ctx, id)
 	if err != nil {
@@ -181,8 +203,13 @@ func (c *Client) metadata(ctx context.Context, id string) (itemMetadata, bool, e
 // search returns the identifier of the first item whose originalurl matches
 // the video (see matchesVideo), or "" when there is none.
 func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
+	id := info.ID
+	if info.WebpageURL != "" && namesFiles(info.Extractor) {
+		// A file name such as "video" matches thousands of unrelated items.
+		id = ""
+	}
 	var terms []string
-	for _, v := range []string{info.WebpageURL, info.ID} {
+	for _, v := range []string{info.WebpageURL, id} {
 		if v != "" {
 			terms = append(terms, `originalurl:("`+escapePhrase(v)+`")`)
 		}
@@ -304,6 +331,9 @@ func matchesVideo(u string, info domain.Info) (bool, bool) {
 	if info.WebpageURL != "" && u == info.WebpageURL {
 		return true, false
 	}
+	if info.WebpageURL != "" && namesFiles(info.Extractor) {
+		return sameSource(u, info), false
+	}
 	if info.ID == "" || !strings.Contains(u, info.ID) {
 		return false, false
 	}
@@ -395,7 +425,7 @@ func (c *Client) getJSON(ctx context.Context, u string) ([]byte, error) {
 		return nil, fmt.Errorf("GET %s: %w", u, err)
 	}
 	if int64(buf.Len()) > c.maxJSON {
-		return nil, fmt.Errorf("GET %s: answer larger than %d bytes", u, c.maxJSON)
+		return nil, fmt.Errorf("GET %s: %w: larger than %d bytes", u, errAnswerTooLarge, c.maxJSON)
 	}
 	return buf.Bytes(), nil
 }
