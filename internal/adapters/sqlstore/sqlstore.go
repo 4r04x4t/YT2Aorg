@@ -134,6 +134,7 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 		return domain.Job{}, err
 	}
 	if ok {
+		existing.Existing = true
 		return existing, tx.Commit()
 	}
 	if job.ID == "" {

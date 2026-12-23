@@ -3,7 +3,9 @@ package domain
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseInfo(t *testing.T) {
@@ -160,5 +162,15 @@ func TestFetchOptionsMode(t *testing.T) {
 func TestStreams(t *testing.T) {
 	if (Info{}).Streams() != 1 || (Info{RequestedFormats: make([]Format, 2)}).Streams() != 2 {
 		t.Error("Streams")
+	}
+}
+
+func TestStreamNotStartedErrorNamesTheStartTime(t *testing.T) {
+	start := time.Date(2026, 12, 24, 19, 0, 0, 0, time.FixedZone("CET", 3600))
+	if got := (&StreamNotStartedError{StartsAt: start}).Error(); !strings.Contains(got, "2026-12-24T18:00:00Z") {
+		t.Errorf("error = %q, want the start time in UTC", got)
+	}
+	if got := (&StreamNotStartedError{}).Error(); strings.Contains(got, "0001") {
+		t.Errorf("error = %q invents a start time", got)
 	}
 }

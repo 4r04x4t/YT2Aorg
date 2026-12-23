@@ -93,7 +93,10 @@ type DataBudget interface {
 // lease atomic across concurrent callers and recover jobs with expired leases.
 type JobStore interface {
 	// Enqueue persists a job once, returning an existing unfinished job for
-	// the same URL instead of creating a duplicate.
+	// the same URL, with Existing set, instead of creating a duplicate. An
+	// existing job that is not running takes over a different Kind, because a
+	// live stream becomes a video when it ends; one that is running keeps its
+	// kind. Callers compare the returned Kind with the requested one.
 	Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 	// Lease claims the next runnable job. ok is false when no job is ready.
 	Lease(ctx context.Context, owner string, ttl time.Duration) (job domain.Job, ok bool, err error)

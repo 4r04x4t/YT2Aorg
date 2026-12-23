@@ -1,6 +1,22 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+// StreamNotStartedError reports a scheduled stream that has not begun. The job
+// should run again at StartsAt, which is zero when the site does not tell.
+type StreamNotStartedError struct{ StartsAt time.Time }
+
+// Error implements error.
+func (e *StreamNotStartedError) Error() string {
+	if e.StartsAt.IsZero() {
+		return "stream has not started"
+	}
+	return fmt.Sprintf("stream has not started; scheduled for %s", e.StartsAt.UTC().Format(time.RFC3339))
+}
 
 // Sentinel errors that classify why a video could not be archived. Adapters
 // wrap them with %w so callers can test with errors.Is and decide what to do

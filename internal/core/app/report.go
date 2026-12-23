@@ -36,6 +36,10 @@ type Result struct {
 	Metadata domain.Metadata
 	// Err explains skipped, blocked and failed results.
 	Err error
+	// MadeProgress reports durable work in this run, such as an uploaded live
+	// segment, although the video is not finished. Such a run is not a failed
+	// attempt.
+	MadeProgress bool
 }
 
 // skip marks the result as already archived, or as blocked when the existing
