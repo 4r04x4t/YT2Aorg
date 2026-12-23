@@ -30,14 +30,14 @@ func TestEntriesArguments(t *testing.T) {
 	}{
 		{
 			name: "plain",
-			want: []string{"--ignore-config", "--no-colors", "--flat-playlist", "-J", "--no-warnings", "--", "https://www.youtube.com/@jawed"},
+			want: []string{"--ignore-config", "--no-colors", "--encoding", "utf-8", "--flat-playlist", "-J", "--no-warnings", "--", "https://www.youtube.com/@jawed"},
 		},
 		{
 			name:  "cookies proxy and extra args",
-			opts:  domain.FetchOptions{CookiesFile: "/c/cookies.txt", Proxy: "socks5://u:p@h:1"},
+			opts:  domain.FetchOptions{CookiesFile: writeCookies(t), Proxy: "socks5://u:p@h:1"},
 			extra: []string{"--js-runtimes", "deno"},
-			want: []string{"--ignore-config", "--no-colors", "--flat-playlist", "-J", "--no-warnings",
-				"--cookies", "/c/cookies.txt", "--config-locations", "<cfg>", "--js-runtimes", "deno",
+			want: []string{"--ignore-config", "--no-colors", "--encoding", "utf-8", "--flat-playlist", "-J", "--no-warnings",
+				"--cookies", "<cookies>", "--config-locations", "<cfg>", "--js-runtimes", "deno",
 				"--", "https://www.youtube.com/@jawed"},
 		},
 	}
@@ -194,16 +194,16 @@ func TestProbeArguments(t *testing.T) {
 	r, f := newFake(t, fakeConfig{Default: fakeResponse{Stdout: readTestdata(t, "jNQXAC9IVRw.info.json")}},
 		Options{ExtraArgs: []string{"--js-runtimes", "deno"}})
 	info, err := r.Probe(context.Background(), "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-		domain.FetchOptions{CookiesFile: "c.txt"})
+		domain.FetchOptions{CookiesFile: writeCookies(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.ID != "jNQXAC9IVRw" || info.Extractor != "youtube" || len(info.Raw) == 0 {
 		t.Errorf("info = %+v", info)
 	}
-	want := []string{"--ignore-config", "--no-colors", "-J", "--no-playlist", "--no-warnings",
-		"--cookies", "c.txt", "--js-runtimes", "deno", "--", "https://www.youtube.com/watch?v=jNQXAC9IVRw"}
-	if got := f.calls(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+	want := []string{"--ignore-config", "--no-colors", "--encoding", "utf-8", "-J", "--no-playlist", "--no-warnings",
+		"--cookies", "<cookies>", "--js-runtimes", "deno", "--", "https://www.youtube.com/watch?v=jNQXAC9IVRw"}
+	if got := f.calls(); len(got) != 1 || !reflect.DeepEqual(withCfgPlaceholder(got[0]), want) {
 		t.Errorf("args = %q\nwant   %q", got, want)
 	}
 }
@@ -224,6 +224,151 @@ func TestProbeErrors(t *testing.T) {
 			_, err := r.Probe(context.Background(), "u", domain.FetchOptions{})
 			if !errors.Is(err, tt.want) {
 				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestEntriesMissingSection(t *testing.T) {
+	missing := fakeResponse{Stderr: "ERROR: [youtube:tab] @chan: This channel does not have a shorts tab\n", Exit: 1}
+	cfg := fakeConfig{ByURL: map[string]fakeResponse{
+		"shorts": missing,
+		"root": {Stdout: `{"_type":"playlist","entries":[` + video("aaaaaaaaaaa") + `,
+			{"_type":"url","ie_key":"YoutubeTab","url":"shorts"},` + video("bbbbbbbbbbb") + `]}`},
+	}}
+	r, _ := newFake(t, cfg, Options{})
+	if got, err := r.Entries(t.Context(), "shorts", domain.FetchOptions{}); !errors.Is(err, domain.ErrSectionMissing) || got != nil {
+		t.Errorf("Entries = %+v, %v; want ErrSectionMissing", got, err)
+	}
+	// Below another listing, the videos around the missing section count.
+	got, err := r.Entries(t.Context(), "root", domain.FetchOptions{})
+	if want := []ports.Entry{entry("aaaaaaaaaaa"), entry("bbbbbbbbbbb")}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("Entries = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestEntriesWithoutID(t *testing.T) {
+	listing := `{"_type":"playlist","entries":[
+		{"_type":"url","ie_key":"Niconico","url":"https://www.nicovideo.jp/watch/so123"},
+		{"_type":"url","ie_key":"Niconico","url":"https://www.nicovideo.jp/watch/so456","title":"Two"},
+		{"_type":"url","ie_key":"Niconico","url":"https://www.nicovideo.jp/watch/so123"},
+		{"_type":"url_transparent","url":"https://a.example/1/index.html"},
+		{"_type":"url_transparent","url":"https://a.example/2/index.html"}
+	]}`
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: listing}}, Options{})
+	first, err := r.Entries(t.Context(), "u", domain.FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	ids := map[string]bool{}
+	for _, e := range first {
+		urls = append(urls, e.URL)
+		ids[e.Extractor+e.ID] = true
+		if e.ID == "" {
+			t.Errorf("entry %+v has no ID", e)
+		}
+	}
+	want := []string{"https://www.nicovideo.jp/watch/so123", "https://www.nicovideo.jp/watch/so456",
+		"https://a.example/1/index.html", "https://a.example/2/index.html"}
+	if !reflect.DeepEqual(urls, want) || len(ids) != len(want) {
+		t.Errorf("URLs = %q with %d distinct IDs, want %q", urls, len(ids), want)
+	}
+	if again, err := r.Entries(t.Context(), "u", domain.FetchOptions{}); err != nil || !reflect.DeepEqual(again, first) {
+		t.Errorf("second listing = %+v, %v; want the same IDs as %+v", again, err, first)
+	}
+}
+
+func TestEntriesWithoutURL(t *testing.T) {
+	var warnings []string
+	opts := Options{OnWarning: func(s string) { warnings = append(warnings, s) }}
+	cfg := fakeConfig{ByURL: map[string]fakeResponse{
+		"some": {Stdout: `{"_type":"playlist","entries":[{"_type":"url","id":"x"},` + video("aaaaaaaaaaa") + `]}`},
+		"none": {Stdout: `{"_type":"playlist","entries":[{"_type":"url","id":"x"},{"_type":"url","id":"y"}]}`},
+	}}
+	r, _ := newFake(t, cfg, opts)
+	got, err := r.Entries(t.Context(), "some", domain.FetchOptions{})
+	if err != nil || !reflect.DeepEqual(got, []ports.Entry{entry("aaaaaaaaaaa")}) {
+		t.Errorf("Entries = %+v, %v", got, err)
+	}
+	if len(warnings) != 1 || !strings.HasSuffix(warnings[0], "without a link, which cannot be archived: 1") {
+		t.Errorf("warnings = %q, want one about the entry without a link", warnings)
+	}
+	if got, err := r.Entries(t.Context(), "none", domain.FetchOptions{}); !errors.Is(err, domain.ErrInvalidInfo) {
+		t.Errorf("Entries = %+v, %v; want ErrInvalidInfo", got, err)
+	}
+}
+
+const upcomingInfo = `{"id":"x","extractor":"youtube","webpage_url":"https://www.youtube.com/watch?v=x",
+	"live_status":"is_upcoming","release_timestamp":1798761600,"formats":[]}`
+
+// upcomingFake answers the strict call with stderr and the call that ignores
+// missing formats with again.
+func upcomingFake(t *testing.T, stderr string, again fakeResponse) (*Runner, *fake) {
+	t.Helper()
+	return newFake(t, fakeConfig{
+		Default:   fakeResponse{Stderr: stderr, Exit: 1},
+		NoFormats: &again,
+	}, Options{})
+}
+
+func TestUpcomingStream(t *testing.T) {
+	for _, text := range []string{
+		"This live event will begin in 3 days.",
+		"Premieres in 10 hours",
+		"Premiere will begin shortly",
+		"This livestream has not yet started",
+		"This event has not started yet",
+		"This event will start at 2027-01-01",
+	} {
+		t.Run(text, func(t *testing.T) {
+			r, f := upcomingFake(t, "ERROR: [youtube] x: "+text+"\n", fakeResponse{Stdout: upcomingInfo})
+			info, err := r.Probe(t.Context(), videoURL, domain.FetchOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.LiveStatus != "is_upcoming" || info.ReleaseTimestamp != 1798761600 {
+				t.Errorf("status %q, release %d", info.LiveStatus, info.ReleaseTimestamp)
+			}
+			if n := len(f.calls()); n != 2 {
+				t.Errorf("yt-dlp calls = %d, want 2", n)
+			}
+			entries, err := r.Entries(t.Context(), videoURL, domain.FetchOptions{})
+			if err != nil || len(entries) != 1 || entries[0].ID != "x" {
+				t.Errorf("Entries = %+v, %v; want the stream", entries, err)
+			}
+		})
+	}
+}
+
+// The lenient second call hides bot checks and access errors, so it must
+// happen only for streams that have not begun, and must say so itself.
+func TestUpcomingStreamKeepsRealErrors(t *testing.T) {
+	public := fakeResponse{Stdout: `{"id":"x","extractor":"youtube","webpage_url":"u","live_status":"is_live","availability":"public","formats":[]}`}
+	tests := []struct {
+		name   string
+		stderr string
+		again  fakeResponse
+		want   error
+		calls  int
+	}{
+		{"bot check", "ERROR: [youtube] x: Sign in to confirm you’re not a bot.", public, domain.ErrBotCheck, 1},
+		{"private", "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video.", public, domain.ErrUnavailable, 1},
+		{"removed", "ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", public, domain.ErrUnavailable, 1},
+		{"members only", "ERROR: [youtube] x: Join this channel to get access to members-only content like this video", public, domain.ErrMembersOnly, 1},
+		{"age restricted", "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", public, domain.ErrAgeRestricted, 1},
+		{"began meanwhile without formats", "ERROR: [youtube] x: This live event will begin in a few moments.", public, domain.ErrUnavailable, 2},
+		{"second call is blocked", "ERROR: [youtube] x: This live event will begin in 3 days.",
+			fakeResponse{Stderr: "ERROR: [youtube] x: HTTP Error 429: Too Many Requests", Exit: 1}, domain.ErrBotCheck, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, f := upcomingFake(t, tt.stderr+"\n", tt.again)
+			if info, err := r.Probe(t.Context(), videoURL, domain.FetchOptions{}); !errors.Is(err, tt.want) {
+				t.Errorf("Probe = %+v, %v; want %v", info, err, tt.want)
+			}
+			if n := len(f.calls()); n != tt.calls {
+				t.Errorf("yt-dlp calls = %d, want %d", n, tt.calls)
 			}
 		})
 	}

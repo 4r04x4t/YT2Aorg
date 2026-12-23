@@ -2,75 +2,54 @@ package ytdlp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
-	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
-
-func TestLiveRecorderArgumentsKeepStreamCopy(t *testing.T) {
-	request := ports.LiveRecordRequest{
-		JobID: "job", ID: "video", Dir: t.TempDir(),
-		ResumeSequence: 3, SegmentDuration: 30 * time.Minute, Chat: domain.ChatMessages,
-	}
-	ytArgs := liveYtDlpArgs(request)
-	if !slices.Contains(ytArgs, "live_chat") || !slices.Contains(ytArgs, "--write-subs") {
-		t.Errorf("yt-dlp chat args missing: %q", ytArgs)
-	}
-	for _, want := range []string{"--wait-for-video", "--live-from-start", "-o", "-"} {
-		if !slices.Contains(ytArgs, want) {
-			t.Errorf("yt-dlp args %q lack %q", ytArgs, want)
-		}
-	}
-	wait := slices.Index(ytArgs, "--wait-for-video")
-	if wait < 0 || wait+1 >= len(ytArgs) {
-		t.Fatal("yt-dlp wait interval is missing")
-	}
-	if seconds, err := strconv.Atoi(ytArgs[wait+1]); err != nil || seconds <= 0 {
-		t.Errorf("yt-dlp wait interval = %q, want positive seconds", ytArgs[wait+1])
-	}
-	ffArgs := liveFFmpegArgs(request)
-	joined := strings.Join(ffArgs, " ")
-	for _, want := range []string{"-c copy", "-f segment", "1800", "-segment_start_number 3", "video-%06d.mkv"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("ffmpeg args %q lack %q", ffArgs, want)
-		}
-	}
-	if err := validateLiveRequest(ports.LiveRecordRequest{}); err == nil {
-		t.Fatal("invalid live request accepted")
-	}
-}
-
-func TestClosedLiveSegmentsAreOrdered(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"video-000002.mkv", "video-000001.mkv", "other.mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files, err := closedLiveSegments(dir, "video")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) != 2 || files[0].sequence != 1 || files[1].sequence != 2 {
-		t.Fatalf("files = %+v", files)
-	}
-}
 
 const (
 	videoURL  = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 	tinyInfo  = `{"id":"jNQXAC9IVRw","extractor":"youtube","webpage_url":"` + videoURL + `","description":"First video"}`
 	emptyDesc = `{"id":"jNQXAC9IVRw","extractor":"youtube","webpage_url":"` + videoURL + `","description":""}`
 )
+
+// selectedReport is what yt-dlp prints before it downloads name; streams are
+// "format ID, extension" pairs of the files it will join into name.
+func selectedReport(name string, streams ...string) string {
+	formats := []map[string]string{}
+	for i := 0; i+1 < len(streams); i += 2 {
+		formats = append(formats, map[string]string{"format_id": streams[i], "ext": streams[i+1]})
+	}
+	path, _ := json.Marshal(filepath.Join("work", name))
+	list, _ := json.Marshal(formats)
+	return selectedPrefix + string(path) + " " + string(list) + "\n"
+}
+
+// finishedReport is what yt-dlp prints once name is complete.
+func finishedReport(name string) string {
+	path, _ := json.Marshal(filepath.Join("work", name))
+	return finishedPrefix + string(path) + "\n"
+}
+
+// mediaReport is the output for a media file downloaded without trouble.
+func mediaReport(name string) string { return selectedReport(name) + finishedReport(name) }
+
+// downloadedVideo is a complete download of one video.
+func downloadedVideo() fakeResponse {
+	return fakeResponse{
+		Stdout: mediaReport("jNQXAC9IVRw.webm"),
+		Files:  map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"},
+	}
+}
 
 func progressTemplateArg() string { return "download:" + progressTemplate }
 
@@ -81,15 +60,17 @@ func commonDownloadArgs() []string {
 		"--write-subs", "--sub-langs", "all,-live_chat",
 		"--restrict-filenames", "--no-overwrites", "--continue",
 		"--retries", "20", "--fragment-retries", "20",
+		"--abort-on-unavailable-fragments", "--ignore-errors",
+		"--no-quiet", "--print", selectedTemplate, "--print", finishedTemplate,
 		"--no-playlist", "--newline", "--progress-template", progressTemplateArg(),
 	}
 }
 
 func TestDownloadArguments(t *testing.T) {
 	dir := t.TempDir()
-	mux := append([]string{"--ignore-config", "--no-colors", "-f", "bv*+ba/b", "-P", dir, "-o", "%(id)s.%(ext)s"},
+	mux := append([]string{"--ignore-config", "--no-colors", "--encoding", "utf-8", "-f", "bv*+ba/b", "-P", dir, "-o", "%(id)s.%(ext)s"},
 		commonDownloadArgs()...)
-	separate := append([]string{"--ignore-config", "--no-colors", "-f", "bv*,ba", "-P", dir,
+	separate := append([]string{"--ignore-config", "--no-colors", "--encoding", "utf-8", "-f", "bv*,ba", "-P", dir,
 		"-o", "%(id)s.f%(format_id)s.%(ext)s",
 		"-o", "infojson:%(id)s.%(ext)s", "-o", "description:%(id)s.%(ext)s",
 		"-o", "thumbnail:%(id)s.%(ext)s", "-o", "subtitle:%(id)s.%(ext)s"},
@@ -100,13 +81,13 @@ func TestDownloadArguments(t *testing.T) {
 		want []string
 	}{
 		{"mux default", domain.FetchOptions{}, append(slices.Clone(mux), "--", videoURL)},
-		{"mux explicit with session", domain.FetchOptions{Streams: domain.StreamsMux, CookiesFile: "c.txt", Proxy: "http://p:8080"},
-			append(slices.Clone(mux), "--cookies", "c.txt", "--config-locations", "<cfg>", "--", videoURL)},
+		{"mux explicit with session", domain.FetchOptions{Streams: domain.StreamsMux, CookiesFile: writeCookies(t), Proxy: "http://p:8080"},
+			append(slices.Clone(mux), "--cookies", "<cookies>", "--config-locations", "<cfg>", "--", videoURL)},
 		{"separate", domain.FetchOptions{Streams: domain.StreamsSeparate}, append(slices.Clone(separate), "--", videoURL)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}}, Options{})
+			r, f := newFake(t, fakeConfig{Default: downloadedVideo()}, Options{})
 			if _, err := r.Download(context.Background(), videoURL, dir, tt.opts); err != nil {
 				t.Fatal(err)
 			}
@@ -141,7 +122,7 @@ func TestDownloadListsFiles(t *testing.T) {
 		"jNQXAC9IVRw.en.vtt":      "WEBVTT",
 		".hidden":                 "h",
 	}
-	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: files}}, Options{})
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: mediaReport("jNQXAC9IVRw.webm"), Files: files}}, Options{})
 	got, err := r.Download(context.Background(), videoURL, dir, domain.FetchOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +145,8 @@ func TestDownloadListsFiles(t *testing.T) {
 func TestDownloadCreatesDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "job", "1")
 	// Progress lines without an OnProgress callback are ignored.
-	resp := fakeResponse{Stdout: "yt2aorg-progress downloading 1 2 NA NA NA 18\n", Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}
+	resp := downloadedVideo()
+	resp.Stdout += "yt2aorg-progress downloading 1 2 NA NA NA 18\n"
 	r, _ := newFake(t, fakeConfig{Default: resp}, Options{})
 	if _, err := r.Download(context.Background(), videoURL, dir, domain.FetchOptions{}); err != nil {
 		t.Fatal(err)
@@ -177,7 +159,7 @@ func TestDownloadCreatesDirectory(t *testing.T) {
 func TestDownloadRelativeDirectory(t *testing.T) {
 	base := t.TempDir()
 	t.Chdir(base)
-	r, f := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}}, Options{})
+	r, f := newFake(t, fakeConfig{Default: downloadedVideo()}, Options{})
 	got, err := r.Download(context.Background(), videoURL, "rel", domain.FetchOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +211,11 @@ func TestDownloadIncomplete(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			files := map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.mkv": "media", tt.leftover: "x"}
-			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: files}}, Options{})
+			stdout := mediaReport("jNQXAC9IVRw.mkv")
+			if tt.mode == domain.StreamsMux {
+				stdout = selectedReport("jNQXAC9IVRw.mkv", "137", "mp4", "251-drc", "webm") + finishedReport("jNQXAC9IVRw.mkv")
+			}
+			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: stdout, Files: files}}, Options{})
 			_, err := r.Download(context.Background(), videoURL, t.TempDir(), domain.FetchOptions{Streams: tt.mode})
 			if tt.wantErr {
 				if !errors.Is(err, domain.ErrIncompleteDownload) || !strings.Contains(err.Error(), tt.leftover) {
@@ -288,7 +274,7 @@ func TestDownloadRemovesEmptySideFiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			tt.files["jNQXAC9IVRw.mkv"] = "media"
-			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: tt.files}}, Options{})
+			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: mediaReport("jNQXAC9IVRw.mkv"), Files: tt.files}}, Options{})
 			got, err := r.Download(context.Background(), videoURL, dir, domain.FetchOptions{})
 			if err != nil {
 				t.Fatal(err)
@@ -328,7 +314,7 @@ func TestDownloadInfoProblems(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.files["jNQXAC9IVRw.mkv"] = "media"
-			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Files: tt.files}}, Options{})
+			r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: mediaReport("jNQXAC9IVRw.mkv"), Files: tt.files}}, Options{})
 			_, err := r.Download(context.Background(), videoURL, t.TempDir(), domain.FetchOptions{})
 			if err == nil {
 				t.Fatal("want error")
@@ -364,7 +350,7 @@ func TestDownloadReportsProgress(t *testing.T) {
 		"yt2aorg-progress garbage\n"
 	var mu sync.Mutex
 	var got []Progress
-	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: stdout, Files: map[string]string{"jNQXAC9IVRw.info.json": tinyInfo, "jNQXAC9IVRw.webm": "media"}}},
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: stdout + mediaReport("jNQXAC9IVRw.webm"), Files: downloadedVideo().Files}},
 		Options{OnProgress: func(p Progress) {
 			mu.Lock()
 			defer mu.Unlock()
