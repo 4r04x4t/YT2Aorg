@@ -40,12 +40,19 @@ type Options struct {
 	// FFmpegEnv holds extra environment entries only for the live ffmpeg
 	// process. It is primarily useful to isolate process tests.
 	FFmpegEnv []string
-	// TempDir is where the private yt-dlp config file that carries the
-	// proxy is written for the length of one call. Empty means os.TempDir().
+	// TempDir is where the private yt-dlp config file that carries the proxy
+	// and the private copy of the cookies file are written for the length of
+	// one call. It is created when missing, and such files that a killed
+	// process left there are removed. Empty means os.TempDir().
 	TempDir string
 	// OnProgress, when set, receives download progress. It is called from
 	// the goroutine that reads yt-dlp's output and must not block for long.
 	OnProgress func(Progress)
+	// OnWarning, when set, receives a message for everything that is left out
+	// although the call succeeds: a subtitle or thumbnail that could not be
+	// fetched, or a listing entry without a link. Secrets are already removed.
+	// It must be safe for concurrent use and must not block for long.
+	OnWarning func(string)
 }
 
 // Runner runs yt-dlp. It implements ports.Resolver and ports.Downloader and
@@ -79,8 +86,10 @@ type runCall struct {
 	dir  string
 	args []string
 	// onLine, when set, receives stdout line by line and run returns no stdout.
-	onLine   func(string)
-	redactor redactor
+	onLine func(string)
+	// onErrLine, when set, also receives stderr line by line.
+	onErrLine func(string)
+	redactor  redactor
 }
 
 // run executes yt-dlp with c.args. It returns stdout, or an *Error built from
@@ -102,6 +111,9 @@ func (r *Runner) run(ctx context.Context, c runCall) ([]byte, error) {
 	}
 	stderr := &tailBuffer{limit: stderrLimit}
 	cmd.Stderr = stderr
+	if c.onErrLine != nil {
+		cmd.Stderr = io.MultiWriter(stderr, &lineWriter{fn: c.onErrLine})
+	}
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start yt-dlp: %w", err)
@@ -133,7 +145,7 @@ func (r *Runner) failure(err error, stderr string, red redactor) error {
 	if msg == "" {
 		msg = err.Error()
 	}
-	return &Error{Kind: Classify(stderr), Message: msg, ExitCode: code}
+	return &Error{Kind: Classify(stderr), Message: msg, ExitCode: code, pieces: piecesLost(stderr)}
 }
 
 // lineWriter splits written bytes into lines (without "\n" or "\r\n").
