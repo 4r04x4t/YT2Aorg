@@ -239,6 +239,63 @@ func TestBuildOptions(t *testing.T) {
 	}
 }
 
+// Like in tubeup the video's URL decides whether it is audio; another
+// collection does not turn a SoundCloud track into a movie (D7).
+func TestBuildMediatypeOfAudioSites(t *testing.T) {
+	const track = "https://soundcloud.com/artist/track"
+	tests := []struct {
+		name, url, collection string
+		custom                map[string][]string
+		want                  string
+	}{
+		{"default", track, "", nil, "audio"},
+		{"own collection", track, "my_podcasts", nil, "audio"},
+		{"own collection as metadata", track, "", map[string][]string{"collection": {"my_podcasts"}}, "audio"},
+		{"movie collection", track, "opensource_movies", nil, "audio"},
+		{"audio collection on a video site", "https://vimeo.com/1", "opensource_audio", nil, "audio"},
+		{"own collection on a video site", "https://vimeo.com/1", "my_podcasts", nil, "movies"},
+		{"mediatype chosen by the user", track, "my_films", map[string][]string{"mediatype": {"movies"}}, "movies"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Build(rawInfo(`{"webpage_url":"`+tt.url+`"}`),
+				BuildOptions{Today: today, Collection: tt.collection, Custom: tt.custom})
+			if got.Get("mediatype") != tt.want {
+				t.Errorf("mediatype = %q, want %q", got.Get("mediatype"), tt.want)
+			}
+			if tt.collection != "" && got.Get("collection") != tt.collection {
+				t.Errorf("collection = %q, want %q", got.Get("collection"), tt.collection)
+			}
+		})
+	}
+}
+
+// The links of an item are public, so they must not carry what identifies the
+// uploader, for the raw document and for the typed fields alike.
+func TestBuildCleansLinks(t *testing.T) {
+	const signed = "https://cdn.example/clip.mp4?expire=1765000000&ip=203.0.113.9&quality=hd&sig=SECRETSIG"
+	infos := map[string]domain.Info{
+		"raw":   rawInfo(`{"webpage_url":"` + signed + `","uploader_url":"https://site.example/u/7?token=SECRET","title":"1.1.1.1 is fast"}`),
+		"typed": {WebpageURL: signed, UploaderURL: "https://site.example/u/7?token=SECRET", Title: "1.1.1.1 is fast"},
+	}
+	for name, info := range infos {
+		t.Run(name, func(t *testing.T) {
+			got := Build(info, BuildOptions{Today: today})
+			want := map[string]string{
+				"originalurl": "https://cdn.example/clip.mp4?quality=hd",
+				"channel":     "https://site.example/u/7",
+				"creator":     "https://site.example/u/7",
+				"title":       "1.1.1.1 is fast",
+			}
+			for key, value := range want {
+				if got.Get(key) != value {
+					t.Errorf("%s = %q, want %q", key, got.Get(key), value)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildTodayDefaultsToNow(t *testing.T) {
 	got := Build(rawInfo(`{}`), BuildOptions{}).Get("date")
 	if _, err := time.Parse("2006-01-02", got); err != nil {
