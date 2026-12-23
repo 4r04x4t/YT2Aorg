@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -15,7 +14,24 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
-const defaultLiveSegmentDuration = 45 * time.Minute
+const (
+	defaultLiveSegmentDuration = 45 * time.Minute
+	// defaultLiveTries and the backoff keep one step going for more than an
+	// hour, which covers most outages.
+	defaultLiveTries = 10
+	liveBackoffBase  = 30 * time.Second
+	liveBackoffMax   = 15 * time.Minute
+	// liveDurationSlack is how much shorter than the finished video the
+	// segments may be and still count as the whole stream.
+	liveDurationSlack = time.Minute
+)
+
+// ErrLiveInterrupted reports a recording that stopped before the stream ended.
+// Recorded footage is kept, and the next attempt continues the recording.
+var ErrLiveInterrupted = errors.New("live recording stopped before the stream ended")
+
+// errLiveEmpty reports a stream that ended without delivering any footage.
+var errLiveEmpty = errors.New("live stream ended without any recorded footage")
 
 // LiveArchiver records one live stream, appends each closed segment to one
 // Internet Archive item, and deletes the local file only after its checkpoint
@@ -33,9 +49,57 @@ type LiveArchiver struct {
 	OnWarning       func(error)
 	SegmentDuration time.Duration
 	OnEvent         func(Event)
+	// Disk keeps the recording within the free-space reserve and the storage
+	// cap. nil means no limits.
+	Disk *LiveDisk
+	// MaxTries is how often a step that fails for a temporary reason (upload,
+	// verification, access check) runs before it is given up. 0 means the
+	// default, 1 means no repetition.
+	MaxTries int
+	// Wait pauses between two tries; nil waits for real. Tests replace it.
+	Wait func(context.Context, time.Duration) error
+	// Now returns the current time; nil means time.Now. Tests replace it.
+	Now func() time.Time
+}
+
+// liveRun is one call of LiveArchiver.ArchiveMany.
+type liveRun struct {
+	*LiveArchiver
+	options Options
+	url     string
+	dir     string
+
+	// mu guards the fields below while the recorder runs, because it may call
+	// onSegment from another goroutine, and publishBacklog runs in its own.
+	mu       sync.Mutex
+	state    liveState
+	info     domain.Info
+	metadata domain.Metadata
+	result   Result
+	// last is the highest segment number in the ledger.
+	last int
+	// owned reports that this job may append to the item, see destination.
+	owned bool
+	// gone is why the site no longer serves the stream, when that was already
+	// so at the start of this run. Then nothing new is recorded; the recorder
+	// only hands over leftovers, the files an earlier run left in dir, by name
+	// and with the time they were last written.
+	gone      error
+	leftovers map[string]time.Time
+	// backlog reports that segments of earlier runs wait in the ledger.
+	backlog bool
+	// failure is the first segment that could not be taken over.
+	failure error
+	// until limits the repetitions while something is recorded, see limitTime.
+	// It is zero at all other times.
+	until time.Time
+	// once switches repetitions off.
+	once bool
 }
 
 // ArchiveMany implements ArchiveJobRunner. Live jobs contain exactly one URL.
+// Besides invalid input it returns an error only when ctx ended before the
+// recording was finished; the report then still tells what was achieved.
 func (a *LiveArchiver) ArchiveMany(
 	ctx context.Context,
 	urls []string,
@@ -47,312 +111,224 @@ func (a *LiveArchiver) ArchiveMany(
 	if err := a.validate(); err != nil {
 		return Report{}, err
 	}
-	return a.run(ctx, urls[0], options)
+	run := &liveRun{
+		LiveArchiver: a, options: options, url: urls[0],
+		dir: filepath.Join(a.WorkDir, a.Job.ID), result: Result{URL: urls[0]},
+	}
+	result := run.archive(ctx)
+	report := Report{Results: []Result{result}}
+	if err := ctx.Err(); err != nil && result.Status == StatusFailed {
+		return report, err
+	}
+	return report, nil
 }
 
-func (a *LiveArchiver) run(ctx context.Context, url string, options Options) (Report, error) {
-	result := Result{URL: url}
-	a.emit(EventChecking, result)
-	info, err := a.Resolver.Probe(ctx, url, options.Fetch)
+func (r *liveRun) archive(ctx context.Context) Result {
+	r.emit(EventChecking, r.result)
+	if !r.options.DryRun {
+		if err := r.loadState(); err != nil {
+			return r.fail(err)
+		}
+	}
+	segments, err := r.readLedger(ctx)
 	if err != nil {
-		return Report{Results: []Result{result.fail(err)}}, nil
+		return r.fail(err)
 	}
-	if err := checkLiveAccess(info, options); err != nil {
-		return Report{Results: []Result{liveFailure(result, err)}}, nil
+	if !r.state.Ended {
+		if result, decided := r.prepare(ctx, segments); decided {
+			return result
+		}
+		if err := r.record(ctx); err != nil {
+			return r.giveUp(ctx, fmt.Errorf("record live stream: %w", err))
+		}
 	}
-	result.Identifier = a.Items.Identifier(info)
-	result.Title = info.Title
-	segments, err := a.Segments.ListLiveSegments(ctx, a.Job.ID)
-	if err != nil {
-		return Report{Results: []Result{result.fail(err)}}, nil
+	if err := r.publishAllowed(ctx); err != nil {
+		return r.fail(fmt.Errorf("publish live segment: %w", err))
 	}
-	existing, found, err := a.Archive.Find(ctx, info)
-	if err != nil {
-		return Report{Results: []Result{result.fail(fmt.Errorf("check live item: %w", err))}}, nil
+	if err := r.publishChat(ctx); err != nil {
+		return r.fail(fmt.Errorf("publish live chat: %w", err))
 	}
-	if skipExistingLiveItem(segments, existing, found, options.FillIncomplete) {
-		return Report{Results: []Result{result.skip(existing)}}, nil
-	}
-	if options.DryRun {
-		result.Status = StatusPlanned
-		result.Metadata = a.Items.Metadata(info, options.Collection, options.Meta)
-		return Report{Results: []Result{result}}, nil
-	}
-
-	dir := filepath.Join(a.WorkDir, a.Job.ID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return Report{Results: []Result{result.fail(err)}}, nil
-	}
-	metadata := a.Items.Metadata(info, options.Collection, options.Meta)
-	if err := a.recoverLiveSegments(ctx, &result, info, metadata, segments, found, options); err != nil {
-		return Report{Results: []Result{liveFailure(result, err)}}, nil
-	}
-	resume, err := a.Segments.NextLiveSegmentSequence(ctx, a.Job.ID)
-	if err != nil {
-		return Report{Results: []Result{result.fail(err)}}, nil
-	}
-	a.emit(EventDownloading, result)
-	recorded, err := a.Recorder.Record(ctx, ports.LiveRecordRequest{
-		JobID: a.Job.ID, ID: info.ID, URL: url, Info: info, Dir: dir,
-		Fetch: options.Fetch, SegmentDuration: a.segmentDuration(),
-		ResumeSequence: resume, Chat: a.Chat,
-	}, func(callbackCtx context.Context, segment domain.LiveSegment) error {
-		return a.uploadSegment(callbackCtx, &result, info, metadata, segment, found, options)
-	})
-	if err != nil {
-		return Report{Results: []Result{liveFailure(result, fmt.Errorf("record live stream: %w", err))}}, nil
-	}
-	if err := a.processLiveFiles(ctx, result, info, recorded.Files, options); err != nil {
-		return Report{Results: []Result{liveFailure(result, err)}}, nil
-	}
-	if recorded.CoverageKnown {
-		a.Job.LiveFromStart = recorded.LiveFromStart
-	}
-	if !recorded.FirstCapturedAt.IsZero() {
-		a.Job.FirstCapturedAt = recorded.FirstCapturedAt
-	}
-	result.Status = StatusDone
-	result.ItemURL = itemURL(result.Identifier)
-	result.Metadata = metadata
-	setLiveCoverage(result.Metadata, recorded.CoverageKnown, recorded.LiveFromStart, recorded.FirstCapturedAt)
-	a.emitLiveDone(result, recorded)
-	return Report{Results: []Result{result}}, nil
+	return r.finish(ctx)
 }
 
-func skipExistingLiveItem(segments []domain.LiveSegment, existing domain.ExistingItem, found, fill bool) bool {
-	return len(segments) == 0 && found && (existing.HasMedia || !fill)
-}
-
-func checkLiveAccess(info domain.Info, options Options) error {
-	switch info.Availability {
-	case "public", "subscriber_only", "premium_only":
-	default:
-		return domain.ErrAccessUnverified
+// readLedger learns what earlier runs recorded.
+func (r *liveRun) readLedger(ctx context.Context) ([]domain.LiveSegment, error) {
+	segments, err := r.Segments.ListLiveSegments(ctx, r.Job.ID)
+	if err != nil {
+		return nil, err
 	}
-	// Live publication does not yet support per-channel authorization.
-	options.IncludeMembersOnly = false
-	return checkAccessPolicy(info, options)
+	for _, segment := range segments {
+		r.last = max(r.last, segment.Sequence)
+		r.owned = r.owned || !segment.UploadedAt.IsZero()
+	}
+	return segments, nil
 }
 
-func liveFailure(result Result, err error) Result {
-	result = result.fail(err)
+// prepare identifies the stream, takes over what earlier runs recorded and
+// decides whether there is anything to record. decided is true when the result
+// is final.
+func (r *liveRun) prepare(ctx context.Context, segments []domain.LiveSegment) (result Result, decided bool) {
+	over, err := r.identify(ctx)
+	if err != nil {
+		return r.giveUp(ctx, err), true
+	}
+	if r.last == 0 {
+		if result, found := r.existing(ctx); found {
+			return result, true
+		}
+	}
+	if r.options.DryRun {
+		r.result.Status = StatusPlanned
+		r.result.Metadata = r.metadata
+		return r.result, true
+	}
+	if over && r.cleaned() && r.complete(segments) {
+		// An earlier run archived everything and removed its directory, but
+		// its outcome was not saved.
+		return r.finish(ctx), true
+	}
+	if err := os.MkdirAll(r.dir, 0o700); err != nil {
+		return r.fail(fmt.Errorf("create live work directory: %w", err)), true
+	}
+	if err := r.recover(ctx, segments); err != nil {
+		return r.giveUp(ctx, fmt.Errorf("recover live segment: %w", err)), true
+	}
+	return Result{}, false
+}
+
+// complete reports that the archived segments hold the whole stream. Without
+// a work directory only their length can prove it: the directory may also have
+// been lost in the middle of the stream.
+func (r *liveRun) complete(segments []domain.LiveSegment) bool {
+	var recorded time.Duration
+	for _, segment := range segments {
+		if segment.UploadedAt.IsZero() {
+			return false
+		}
+		recorded += segment.EndedAt.Sub(segment.StartedAt)
+	}
+	length := time.Duration(r.info.Duration * float64(time.Second))
+	return length > 0 && recorded >= length-liveDurationSlack
+}
+
+// existing decides about a stream that is already archived, before this job
+// has recorded anything. found is true when there is nothing to record.
+func (r *liveRun) existing(ctx context.Context) (result Result, found bool) {
+	item, found, err := r.Archive.Find(ctx, r.info)
+	if err != nil {
+		return r.fail(fmt.Errorf("check live item: %w", err)), true
+	}
+	if found && (item.HasMedia || !r.options.FillIncomplete) {
+		return r.result.skip(item), true
+	}
+	return Result{}, false
+}
+
+// finish reports the completed job and removes its work directory.
+func (r *liveRun) finish(ctx context.Context) Result {
+	coverage := r.state.Coverage
+	r.result.Status = StatusDone
+	r.result.ItemURL = itemURL(r.result.Identifier)
+	r.result.Metadata = coverage.describe(r.metadata)
+	if r.OnEvent != nil {
+		r.OnEvent(Event{
+			Kind: EventDone, URL: r.result.URL, Identifier: r.result.Identifier,
+			Title: r.result.Title, LiveFromStart: coverage.FromStart,
+			LiveCoverageSet: coverage.Known, FirstCapturedAt: coverage.FirstCapturedAt,
+		})
+	}
+	if err := r.clean(context.WithoutCancel(ctx)); err != nil {
+		r.warn(err)
+	}
+	return r.result
+}
+
+// giveUp ends a run that cannot record. Footage that may be published does not
+// depend on the site any more, so it gets one more try. After a bot check the
+// queue has to pause the site at once, and a failed segment was just tried.
+func (r *liveRun) giveUp(ctx context.Context, err error) Result {
+	if ctx.Err() == nil && r.failure == nil && !r.options.DryRun && !errors.Is(err, domain.ErrBotCheck) {
+		r.once = true
+		if publishErr := r.publishAllowed(ctx); publishErr != nil {
+			r.warn(publishErr)
+		}
+	}
+	return r.fail(err)
+}
+
+func (r *liveRun) fail(err error) Result {
+	result := r.result.fail(err)
 	if errors.Is(err, domain.ErrMembersOnly) {
 		result.Status = StatusBlocked
+	}
+	if r.owned && result.Identifier != "" {
+		result.ItemURL = itemURL(result.Identifier)
 	}
 	return result
 }
 
-func (a *LiveArchiver) recheckLiveAccess(ctx context.Context, url string, original domain.Info, options Options) error {
-	current, err := a.Resolver.Probe(ctx, url, options.Fetch)
-	if err != nil {
-		return fmt.Errorf("recheck live access: %w", err)
-	}
-	if current.ID != original.ID || current.Extractor != original.Extractor {
-		return fmt.Errorf("%w: live metadata identity changed", domain.ErrAccessUnverified)
-	}
-	if err := checkLiveAccess(current, options); err != nil {
-		return fmt.Errorf("recheck live access: %w", err)
-	}
-	return nil
-}
+// liveStop marks an error that another try cannot repair.
+type liveStop struct{ err error }
 
-func (a *LiveArchiver) recoverLiveSegments(
-	ctx context.Context,
-	result *Result,
-	info domain.Info,
-	metadata domain.Metadata,
-	segments []domain.LiveSegment,
-	found bool,
-	options Options,
-) error {
-	for _, segment := range segments {
-		if segment.UploadedAt.IsZero() {
-			if err := a.uploadSegment(ctx, result, info, metadata, segment, found, options); err != nil {
-				return fmt.Errorf("recover live segment: %w", err)
-			}
-		}
-	}
-	return nil
-}
+func (e *liveStop) Error() string { return e.err.Error() }
+func (e *liveStop) Unwrap() error { return e.err }
 
-func (a *LiveArchiver) uploadSegment(
-	ctx context.Context,
-	result *Result,
-	info domain.Info,
-	metadata domain.Metadata,
-	segment domain.LiveSegment,
-	knownItem bool,
-	options Options,
-) error {
-	path, err := a.privateSegmentPath(segment.Path)
-	if err != nil {
-		return err
-	}
-	segment.Path = path
-	infoStat, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("stat live segment: %w", err)
-	}
-	segment.Size = infoStat.Size()
-	if err := a.Segments.SaveLiveSegment(ctx, segment); err != nil {
-		return err
-	}
-	checkpoint, err := a.Segments.GetLiveSegment(ctx, segment.JobID, segment.Sequence)
-	if err != nil {
-		return err
-	}
-	if !checkpoint.UploadedAt.IsZero() {
-		return removeLiveSegment(path)
-	}
-
-	segmentMetadata := cloneMetadata(metadata)
-	setLiveCoverage(segmentMetadata, segment.CoverageKnown, segment.LiveFromStart, segment.CapturedAt)
-	item := domain.Item{
-		Identifier: result.Identifier,
-		Metadata:   segmentMetadata,
-		Files: []domain.File{{
-			Name: segment.Name, Path: path, Size: segment.Size,
-		}},
-	}
-	if err := a.Archive.Verify(ctx, item); err == nil {
-		return a.finishSegment(ctx, segment, path)
-	}
-	if err := a.recheckLiveAccess(ctx, result.URL, info, options); err != nil {
-		return err
-	}
-	a.emit(EventUploading, *result)
-	_, found, err := a.Archive.Find(ctx, info)
-	if err != nil {
-		return fmt.Errorf("check live segment: %w", err)
-	}
-	found = found || knownItem
+// retry repeats op with growing pauses until it succeeds, fails for good, runs
+// out of tries or time, or ctx ends.
+func (r *liveRun) retry(ctx context.Context, step string, op func() error) error {
+	tries := r.MaxTries
 	switch {
-	case found:
-		err = a.Archive.Append(ctx, item)
-	case segment.Sequence == 1 && !found:
-		err = a.Archive.Upload(ctx, item)
-	default:
-		err = fmt.Errorf("live item %s disappeared before segment %d", item.Identifier, segment.Sequence)
+	case r.once:
+		tries = 1
+	case tries <= 0:
+		tries = defaultLiveTries
 	}
-	if err != nil {
-		return err
-	}
-	a.emit(EventVerifying, *result)
-	if err := a.Archive.Verify(ctx, item); err != nil {
-		return fmt.Errorf("verify live segment: %w", err)
-	}
-	return a.finishSegment(ctx, segment, path)
-}
-
-func setLiveCoverage(metadata domain.Metadata, known, fromStart bool, capturedAt time.Time) {
-	if known {
-		metadata.Set("live_from_start", strconv.FormatBool(fromStart))
-	}
-	if !capturedAt.IsZero() {
-		metadata.Set("first_captured_at", capturedAt.UTC().Format(time.RFC3339))
-	}
-}
-
-func (a *LiveArchiver) processLiveFiles(
-	ctx context.Context,
-	result Result,
-	info domain.Info,
-	rawFiles []domain.File,
-	options Options,
-) error {
-	if (a.Chat == "" || a.Chat == domain.ChatOff) || len(rawFiles) == 0 {
-		return nil
-	}
-	if err := a.recheckLiveAccess(ctx, result.URL, info, options); err != nil {
-		return err
-	}
-	if a.ChatProcessor == nil {
-		return errors.New("live chat processor is nil")
-	}
-	files := append([]domain.File(nil), rawFiles...)
-	for _, raw := range rawFiles {
-		processed, err := a.ChatProcessor.Process(ctx, raw, result.Identifier, a.Chat)
-		if err != nil {
-			return fmt.Errorf("process live chat: %w", err)
-		}
-		for _, warning := range processed.Warnings {
-			if a.OnWarning != nil {
-				a.OnWarning(warning)
-			}
-		}
-		files = append(files, processed.Files...)
-	}
-	return a.appendLiveFiles(ctx, result.Identifier, files)
-}
-
-func (a *LiveArchiver) appendLiveFiles(
-	ctx context.Context,
-	identifier string,
-	files []domain.File,
-) error {
-	var missing []domain.File
-	for _, file := range files {
-		item := domain.Item{
-			Identifier: identifier,
-			Files:      []domain.File{file},
-		}
-		if err := a.Archive.Verify(ctx, item); err != nil {
-			missing = append(missing, file)
-		}
-	}
-	if len(missing) > 0 {
-		item := domain.Item{Identifier: identifier, Files: missing}
-		if err := a.Archive.Append(ctx, item); err != nil {
+	delay := liveBackoffBase
+	for try := 1; ; try++ {
+		began := r.now()
+		err := op()
+		var final *liveStop
+		if err == nil || errors.As(err, &final) || ctx.Err() != nil || try >= tries ||
+			r.late(delay+r.now().Sub(began)) {
 			return err
 		}
-		if err := a.Archive.Verify(ctx, item); err != nil {
-			return err
+		r.warn(fmt.Errorf("%s, try %d of %d: %w", step, try, tries, err))
+		if waitErr := r.pause(ctx, delay); waitErr != nil {
+			return waitErr
 		}
+		delay = min(2*delay, liveBackoffMax)
 	}
-	for _, file := range files {
-		if err := removeLiveSegment(file.Path); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
-func (a *LiveArchiver) finishSegment(
-	ctx context.Context,
-	segment domain.LiveSegment,
-	path string,
-) error {
-	if err := a.Segments.MarkLiveSegmentUploaded(ctx, segment.JobID, segment.Sequence, time.Now().UTC()); err != nil {
-		return err
-	}
-	return removeLiveSegment(path)
+// late reports that something that takes next would hold up the recording.
+func (r *liveRun) late(next time.Duration) bool {
+	return !r.until.IsZero() && r.now().Add(next).After(r.until)
 }
 
-func (a *LiveArchiver) privateSegmentPath(path string) (string, error) {
-	absoluteDir, err := filepath.Abs(filepath.Join(a.WorkDir, a.Job.ID))
-	if err != nil {
-		return "", fmt.Errorf("resolve live work directory: %w", err)
+func (a *LiveArchiver) pause(ctx context.Context, delay time.Duration) error {
+	if a.Wait != nil {
+		return a.Wait(ctx, delay)
 	}
-	absolutePath, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve live segment: %w", err)
-	}
-	relative, err := filepath.Rel(absoluteDir, absolutePath)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("live segment %s is outside its private work directory", path)
-	}
-	return absolutePath, nil
+	return RandomPause(delay, delay)(ctx)
 }
 
-func removeLiveSegment(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("delete live segment: %w", err)
+func (a *LiveArchiver) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
 	}
-	return nil
+	return time.Now()
+}
+
+func (a *LiveArchiver) warn(err error) {
+	if a.OnWarning != nil {
+		a.OnWarning(err)
+	}
 }
 
 func (a *LiveArchiver) validate() error {
 	switch {
+	case !filepath.IsLocal(a.Job.ID) || filepath.Base(a.Job.ID) != a.Job.ID || a.Job.ID == ".":
+		return errors.New("live job ID is not a directory name")
 	case a.Recorder == nil:
 		return errors.New("live recorder is nil")
 	case a.Resolver == nil:
@@ -386,24 +362,6 @@ func (a *LiveArchiver) emit(kind EventKind, result Result) {
 			Title: result.Title,
 		})
 	}
-}
-
-func (a *LiveArchiver) emitLiveDone(result Result, recorded ports.LiveRecordResult) {
-	if a.OnEvent != nil {
-		a.OnEvent(Event{
-			Kind: EventDone, URL: result.URL, Identifier: result.Identifier,
-			Title: result.Title, LiveFromStart: recorded.LiveFromStart,
-			LiveCoverageSet: recorded.CoverageKnown, FirstCapturedAt: recorded.FirstCapturedAt,
-		})
-	}
-}
-
-func cloneMetadata(metadata domain.Metadata) domain.Metadata {
-	cloned := make(domain.Metadata, len(metadata))
-	for key, values := range metadata {
-		cloned[key] = append([]string(nil), values...)
-	}
-	return cloned
 }
 
 var _ ArchiveJobRunner = (*LiveArchiver)(nil)

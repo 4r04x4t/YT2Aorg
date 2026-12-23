@@ -1,0 +1,242 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+// liveListingTime is how long archive.org may take to list a file it accepted.
+// Only after that the file is sent again.
+const liveListingTime = 12 * time.Hour
+
+var (
+	errLiveUnlisted = errors.New("archive.org accepted the file but does not list it yet")
+	errLiveLater    = errors.New("the next segment is due; the remaining ones are uploaded with it")
+)
+
+// publishAllowed uploads the segments that wait in the ledger and may be
+// published, in stream order. A local file is deleted only after the archive
+// lists it with the same content and the ledger says so.
+func (r *liveRun) publishAllowed(ctx context.Context) error {
+	waiting, failed := r.publishable(ctx)
+	var sent, earlier []domain.LiveSegment
+	for index, segment := range waiting {
+		if index > 0 && r.late(0) {
+			failed = errors.Join(failed, errLiveLater)
+			break
+		}
+		// Files that were accepted before are only looked for, unless there is
+		// nothing else to do than to wait for them.
+		known := r.accepted(segment.Name) && (r.once || !r.until.IsZero())
+		item := r.segmentItem(segment)
+		present, err := r.send(ctx, fmt.Sprintf("publish live segment %d", segment.Sequence), item, func() error {
+			return r.sendSegment(ctx, item)
+		})
+		switch {
+		case err != nil || !present:
+		case r.owned || r.state.Creating || r.options.FillIncomplete:
+			err = r.uploaded(ctx, segment)
+		default:
+			// The same file in an item this job never wrote to.
+			err = &liveStop{fmt.Errorf("%w: %s", domain.ErrItemOwnershipUnverified, r.result.Identifier)}
+		}
+		switch {
+		case err != nil:
+			return errors.Join(failed, err, r.confirm(ctx, sent, earlier))
+		case present:
+		case known:
+			earlier = append(earlier, segment)
+		default:
+			sent = append(sent, segment)
+		}
+	}
+	return errors.Join(failed, r.confirm(ctx, sent, earlier))
+}
+
+// publishable returns the segments to upload, with the files they have now. A
+// missing file is an error, but it does not keep the others.
+func (r *liveRun) publishable(ctx context.Context) (waiting []domain.LiveSegment, missing error) {
+	segments, err := r.Segments.ListLiveSegments(ctx, r.Job.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, segment := range segments {
+		if !segment.UploadedAt.IsZero() || !r.state.Ended && segment.Sequence > r.state.PublicThrough {
+			continue
+		}
+		path, info, err := r.locate(segment)
+		if err != nil {
+			missing = errors.Join(missing, err)
+			continue
+		}
+		if segment.Path != path || segment.Size != info.Size() {
+			segment.Path, segment.Size = path, info.Size()
+			if err := r.Segments.SaveLiveSegment(ctx, segment); err != nil {
+				return nil, err
+			}
+		}
+		waiting = append(waiting, segment)
+	}
+	return waiting, missing
+}
+
+// send puts the files of item into the archive. It asks before, so files that
+// arrived in an earlier try are not sent again, and files with other content
+// are never overwritten. present is true when the archive lists them already.
+func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put func() error) (present bool, err error) {
+	name := item.Files[0].Name
+	if r.accepted(name) {
+		return false, nil
+	}
+	err = r.retry(ctx, step, func() (err error) {
+		present, err = r.Archive.Present(ctx, item)
+		if err == nil && !present {
+			err = put()
+		}
+		if errors.Is(err, domain.ErrRemoteFileDiffers) {
+			return foreignContent(err)
+		}
+		if err != nil || present {
+			return err
+		}
+		if r.state.Accepted == nil {
+			r.state.Accepted = map[string]time.Time{}
+		}
+		r.state.Accepted[name] = r.now().UTC()
+		r.owned, r.state.Owned = true, true
+		if err := r.saveState(); err != nil {
+			r.warn(err)
+		}
+		return nil
+	})
+	return present, err
+}
+
+// accepted reports that archive.org took the file lately. It may need hours to
+// list it, and sending it again would not speed that up.
+func (r *liveRun) accepted(name string) bool {
+	at, found := r.state.Accepted[name]
+	return found && r.now().Sub(at) < liveListingTime
+}
+
+// verify waits until the archive lists the files of item.
+func (r *liveRun) verify(ctx context.Context, step string, item domain.Item) error {
+	return r.retry(ctx, step, func() error {
+		r.emit(EventVerifying, r.result)
+		if err := r.Archive.Verify(ctx, item); err != nil {
+			return fmt.Errorf("verify upload: %w", err)
+		}
+		return nil
+	})
+}
+
+// confirm proves that the archive holds segments it has accepted: it waits for
+// the ones sent just now, and looks once for the earlier ones.
+func (r *liveRun) confirm(ctx context.Context, sent, earlier []domain.LiveSegment) error {
+	var failed error
+	if len(sent) > 0 {
+		failed = r.verify(ctx, "verify live segments", r.segmentItem(sent...))
+		if failed != nil && (ctx.Err() != nil || len(sent)+len(earlier) == 1) {
+			return failed
+		}
+	}
+	var unlisted error
+	for _, segment := range sent {
+		if failed == nil {
+			unlisted = errors.Join(unlisted, r.uploaded(ctx, segment))
+		} else {
+			// One that is not listed must not keep the others.
+			unlisted = errors.Join(unlisted, r.look(ctx, segment))
+		}
+	}
+	for _, segment := range earlier {
+		unlisted = errors.Join(unlisted, r.look(ctx, segment))
+	}
+	if unlisted == nil {
+		return nil
+	}
+	return errors.Join(failed, unlisted)
+}
+
+// look asks the archive once for a segment it has accepted.
+func (r *liveRun) look(ctx context.Context, segment domain.LiveSegment) error {
+	present, err := r.Archive.Present(ctx, r.segmentItem(segment))
+	switch {
+	case errors.Is(err, domain.ErrRemoteFileDiffers):
+		return foreignContent(err)
+	case err != nil:
+		return err
+	case !present:
+		return fmt.Errorf("live segment %d: %w", segment.Sequence, errLiveUnlisted)
+	}
+	return r.uploaded(ctx, segment)
+}
+
+// uploaded notes in the ledger that the archive holds a segment and only then
+// deletes the local file.
+func (r *liveRun) uploaded(ctx context.Context, segment domain.LiveSegment) error {
+	err := r.retry(ctx, fmt.Sprintf("save upload of live segment %d", segment.Sequence), func() error {
+		return r.Segments.MarkLiveSegmentUploaded(ctx, segment.JobID, segment.Sequence, r.now().UTC())
+	})
+	if err != nil {
+		return err
+	}
+	r.owned, r.result.MadeProgress = true, true
+	delete(r.state.Accepted, segment.Name)
+	r.discard(segment.Path)
+	return nil
+}
+
+func (r *liveRun) sendSegment(ctx context.Context, item domain.Item) error {
+	create, err := r.destination(ctx)
+	if err != nil {
+		return err
+	}
+	r.emit(EventUploading, r.result)
+	if !create {
+		return r.Archive.Append(ctx, item)
+	}
+	r.state.Creating = true
+	if err := r.saveState(); err != nil {
+		return err
+	}
+	return r.Archive.Upload(ctx, item)
+}
+
+// destination decides whether the item must be created or may be appended to.
+// A job appends only to its own item, which is proved by a segment the ledger
+// lists as uploaded or by an upload of this job that archive.org accepted, or
+// to an item without media that the user asked to fill. Any other item belongs
+// to somebody else, whatever its name.
+func (r *liveRun) destination(ctx context.Context) (create bool, err error) {
+	if r.owned {
+		return false, nil
+	}
+	existing, found, err := r.Archive.Find(ctx, r.info)
+	if err != nil {
+		return false, fmt.Errorf("check live item: %w", err)
+	}
+	ours := existing.Identifier == r.result.Identifier
+	fill := r.options.FillIncomplete && !existing.HasMedia
+	switch {
+	case !found, fill && !ours:
+		return true, nil
+	case fill:
+		return false, nil
+	case ours && r.state.Creating:
+		// The creating upload was sent, but its answer was lost. The archive
+		// may still have to list the file, so this is worth another try.
+		return false, fmt.Errorf("%w: %s does not list the first segment", domain.ErrItemOwnershipUnverified, existing.Identifier)
+	default:
+		return false, &liveStop{fmt.Errorf("%w: %s", domain.ErrItemOwnershipUnverified, existing.Identifier)}
+	}
+}
+
+// foreignContent is the final error for a file name that is taken in the item.
+func foreignContent(err error) error {
+	return &liveStop{fmt.Errorf("%w: %w", domain.ErrItemOwnershipUnverified, err)}
+}
