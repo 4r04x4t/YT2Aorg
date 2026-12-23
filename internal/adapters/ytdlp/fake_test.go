@@ -49,6 +49,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
+	if cfg := os.Getenv(fakeLiveEnv); cfg != "" {
+		os.Exit(fakeLiveMain(cfg, os.Args[1:]))
+	}
 	if cfg := os.Getenv(fakeFFmpegEnv); cfg != "" {
 		os.Exit(fakeFFmpegMain(cfg, os.Args[1:]))
 	}
