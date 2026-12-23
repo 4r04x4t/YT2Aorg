@@ -178,7 +178,7 @@ func (w *wiring) buildDefaultServer(
 			Store:          store,
 			Owner:          owner,
 			RunnerFactory:  shared.runner,
-			Notifier:       telegramBot,
+			Notifier:       jobNotifier(telegramBot),
 			Cooldown:       cooldown,
 			Pacer:          pacer,
 			LeaseTTL:       cfg.Server.Lease.Std(),
@@ -226,6 +226,15 @@ func (w *wiring) buildDefaultServer(
 		})
 	}
 	return components, closer, nil
+}
+
+// jobNotifier returns nil when Telegram is off. Storing the nil *Bot in the
+// interface instead would make it non-nil and crash the dispatcher.
+func jobNotifier(telegramBot *corebot.Bot) ports.Notifier {
+	if telegramBot == nil {
+		return nil
+	}
+	return telegramBot
 }
 
 func runServerComponents(ctx context.Context, components []ServerComponent) error {
