@@ -130,7 +130,8 @@ func (c *Client) checkUpload(item domain.Item) error {
 	if c.creds.AccessKey == "" || c.creds.SecretKey == "" {
 		return ErrNoCredentials
 	}
-	if item.Identifier == "" || strings.ContainsAny(item.Identifier, "/\\") {
+	if item.Identifier == "" || item.Identifier == "." || item.Identifier == ".." ||
+		strings.ContainsAny(item.Identifier, "/\\") {
 		return fmt.Errorf("upload: invalid identifier %q", item.Identifier)
 	}
 	if len(item.Files) == 0 {
@@ -145,7 +146,9 @@ func (c *Client) checkUpload(item domain.Item) error {
 		}
 	}
 	for _, f := range item.Files {
-		if f.Name == "" || strings.HasPrefix(f.Name, "/") || slices.Contains(strings.Split(f.Name, "/"), "..") {
+		if slices.ContainsFunc(strings.Split(f.Name, "/"), func(segment string) bool {
+			return segment == "" || segment == "." || segment == ".."
+		}) {
 			return fmt.Errorf("upload %s: invalid file name %q", item.Identifier, f.Name)
 		}
 	}

@@ -265,10 +265,15 @@ func TestUploadValidation(t *testing.T) {
 	}{
 		{name: "no identifier", mutate: func(i *domain.Item) { i.Identifier = "" }},
 		{name: "identifier with slash", mutate: func(i *domain.Item) { i.Identifier = "a/b" }},
+		{name: "dot identifier", mutate: func(i *domain.Item) { i.Identifier = "." }},
+		{name: "dot-dot identifier", mutate: func(i *domain.Item) { i.Identifier = ".." }},
 		{name: "no files", mutate: func(i *domain.Item) { i.Files = nil }},
 		{name: "empty file name", mutate: func(i *domain.Item) { i.Files[0].Name = "" }},
 		{name: "absolute file name", mutate: func(i *domain.Item) { i.Files[0].Name = "/etc/x" }},
 		{name: "dot-dot file name", mutate: func(i *domain.Item) { i.Files[0].Name = "a/../../x" }},
+		{name: "dot file segment", mutate: func(i *domain.Item) { i.Files[0].Name = "a/./x" }},
+		{name: "empty file segment", mutate: func(i *domain.Item) { i.Files[0].Name = "a//x" }},
+		{name: "trailing slash", mutate: func(i *domain.Item) { i.Files[0].Name = "a/" }},
 		{name: "missing local file", mutate: func(i *domain.Item) { i.Files[0].Path = filepath.Join(t.TempDir(), "gone") }},
 		{name: "directory instead of file", mutate: func(i *domain.Item) { i.Files[0].Path = t.TempDir() }},
 		{name: "no credentials", creds: Credentials{}},
@@ -320,6 +325,18 @@ func TestUploadAndAppendRejectDuplicateNames(t *testing.T) {
 				t.Errorf("PUTs = %d, want 0", got)
 			}
 		})
+	}
+}
+
+func TestAppendRejectsAmbiguousPath(t *testing.T) {
+	item := testItem(t, map[string]string{"a/./b.mp4": "x"}, "a/./b.mp4")
+	fake := newFakeIA(t)
+	c, _ := newTestClient(t, fake)
+	if err := c.Append(t.Context(), item); err == nil {
+		t.Fatal("want ambiguous path error")
+	}
+	if got := len(fake.recordedPuts()); got != 0 {
+		t.Errorf("PUTs = %d, want 0", got)
 	}
 }
 

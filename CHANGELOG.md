@@ -93,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject ambiguous dot and empty path segments in Archive.org upload destinations.
 - Refuse to infer video absence from search hits whose original URLs are missing or empty.
 - Require an explicitly reported remote size before verifying a file, including empty files.
 - Refuse to verify an expected file while its name appears more than once in the remote listing.
