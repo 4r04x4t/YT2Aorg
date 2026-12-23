@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reject ambiguous dot and empty path segments in Archive.org upload destinations.
 - Refuse to infer video absence from search hits whose original URLs are missing or empty.
+- `yt2aorg serve` no longer crashes when a job finishes while the Telegram bot is off, which also
+  interrupted every other active download, upload and recording.
 - Require an explicitly reported remote size before verifying a file, including empty files.
 - Refuse to verify an expected file while its name appears more than once in the remote listing.
 - Reject malformed or error-shaped Archive.org metadata responses rather than treating them as
