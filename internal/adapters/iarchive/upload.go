@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -17,22 +18,21 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
-// ErrAuth reports that IA-S3 rejected the access keys. The error never
-// contains the keys.
-var ErrAuth = errors.New("internet archive rejected the access keys; check IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY (https://archive.org/account/s3.php)")
-
 // localFile is an open file of the item, ready to be streamed.
 type localFile struct {
 	domain.File
 	f    *os.File
 	size int64
+	// md5 is the checksum when it is already known, else "".
+	md5 string
 }
 
 // Upload creates the item and uploads its files in order through IA-S3, one
 // PUT per file. The first request creates the bucket and carries the item
 // metadata and the total size; derivation is queued only after the last
 // file. Bodies are streamed from disk with a known Content-Length and
-// Content-MD5. Failed requests are retried per the RetryPolicy.
+// Content-MD5. Failed requests are retried per the RetryPolicy. When the
+// archive turned down the first file, the error is domain.ErrNothingUploaded.
 func (c *Client) Upload(ctx context.Context, item domain.Item) error {
 	return c.upload(ctx, item, nil)
 }
@@ -69,15 +69,8 @@ func (c *Client) upload(ctx context.Context, item domain.Item, charge func(conte
 		total += lf.size
 	}
 	for i, lf := range files {
-		if charge != nil {
-			if lf.Size < 0 {
-				return fmt.Errorf("upload %s: negative accounted size", lf.Name)
-			}
-			if lf.size > lf.Size {
-				if err := charge(ctx, lf.size-lf.Size); err != nil {
-					return fmt.Errorf("charge upload %s: %w", lf.Name, err)
-				}
-			}
+		if err := chargeGrowth(ctx, lf, charge); err != nil {
+			return err
 		}
 		h := http.Header{}
 		if i == 0 {
@@ -89,7 +82,27 @@ func (c *Client) upload(ctx context.Context, item domain.Item, charge func(conte
 			h.Set("x-archive-queue-derive", "0")
 		}
 		if err := c.putFile(ctx, item.Identifier, lf, h, charge); err != nil {
+			var refused *refusedError
+			if i == 0 && errors.As(err, &refused) {
+				return fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
+			}
 			return err
+		}
+	}
+	return nil
+}
+
+// chargeGrowth charges what a file has grown beyond the size already charged.
+func chargeGrowth(ctx context.Context, lf localFile, charge func(context.Context, int64) error) error {
+	if charge == nil {
+		return nil
+	}
+	if lf.Size < 0 {
+		return fmt.Errorf("upload %s: negative accounted size", lf.Name)
+	}
+	if lf.size > lf.Size {
+		if err := charge(ctx, lf.size-lf.Size); err != nil {
+			return fmt.Errorf("charge upload %s: %w", lf.Name, err)
 		}
 	}
 	return nil
@@ -98,6 +111,11 @@ func (c *Client) upload(ctx context.Context, item domain.Item, charge func(conte
 // Append uploads files into an existing item without sending item metadata or
 // create/size-hint headers. File names must be unique and the item identifier
 // must remain unchanged.
+//
+// It never replaces a file: before the first byte is sent it compares every
+// file with the item's listing. A file that is already there with the same
+// content is not sent again; one with other content is
+// domain.ErrRemoteFileDiffers, and then nothing is uploaded.
 func (c *Client) Append(ctx context.Context, item domain.Item) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -114,9 +132,13 @@ func (c *Client) Append(ctx context.Context, item domain.Item) error {
 	if err != nil {
 		return err
 	}
-	for index, file := range files {
+	missing, err := c.missingFiles(ctx, item.Identifier, files)
+	if err != nil {
+		return err
+	}
+	for index, file := range missing {
 		header := http.Header{}
-		if index < len(files)-1 {
+		if index < len(missing)-1 {
 			header.Set("x-archive-queue-derive", "0")
 		}
 		if err := c.putFile(ctx, item.Identifier, file, header, nil); err != nil {
@@ -124,6 +146,36 @@ func (c *Client) Append(ctx context.Context, item domain.Item) error {
 		}
 	}
 	return nil
+}
+
+// missingFiles returns the files that the item does not list yet, with their
+// checksums. It fails when a listed file has other content or cannot be
+// compared yet.
+func (c *Client) missingFiles(ctx context.Context, identifier string, files []localFile) ([]localFile, error) {
+	files = slices.Clone(files)
+	for i, file := range files {
+		sum, err := fileMD5(ctx, file.f, file.size)
+		if err != nil {
+			return nil, fmt.Errorf("append %s: %w", file.Name, err)
+		}
+		files[i].md5 = sum
+	}
+	remote, err := c.remoteFiles(ctx, identifier)
+	if err != nil {
+		return nil, fmt.Errorf("append to %s: %w", identifier, err)
+	}
+	var missing []localFile
+	for _, file := range files {
+		want := expectedFile{name: file.Name, size: file.size, md5: file.md5}
+		listed, err := sameContent(want, remote[file.Name])
+		if err != nil {
+			return nil, fmt.Errorf("append %s/%s: %w", identifier, file.Name, err)
+		}
+		if !listed {
+			missing = append(missing, file)
+		}
+	}
+	return missing, nil
 }
 
 func (c *Client) checkUpload(item domain.Item) error {
@@ -218,9 +270,12 @@ func (r contextReader) Read(p []byte) (int, error) {
 
 // putFile uploads one file. extra holds the per-request IA headers.
 func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, charge func(context.Context, int64) error) error {
-	sum, err := fileMD5(ctx, lf.f, lf.size)
-	if err != nil {
-		return fmt.Errorf("upload %s: %w", lf.Name, err)
+	sum := lf.md5
+	if sum == "" {
+		var err error
+		if sum, err = fileMD5(ctx, lf.f, lf.size); err != nil {
+			return fmt.Errorf("upload %s: %w", lf.Name, err)
+		}
 	}
 	u := c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/")
 	attempt := 0
@@ -245,7 +300,7 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		for k, v := range extra {
 			req.Header[k] = v
 		}
-		req.Header.Set("Authorization", "LOW "+c.creds.AccessKey+":"+c.creds.SecretKey)
+		c.authorize(req)
 		// IA-S3 expects the hex digest, as the internetarchive library sends it.
 		req.Header.Set("Content-MD5", sum)
 		return req, nil
@@ -253,32 +308,45 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 	if err != nil {
 		return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
 	}
+	if resp.StatusCode/100 == 2 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return resp.Body.Close()
+	}
 	if resp.StatusCode/100 == 3 {
 		// The client never follows redirects of a PUT (see
 		// withRedirectPolicy): that would resend the keys and could turn
 		// the PUT into a GET whose 200 looks like success.
 		_ = resp.Body.Close()
-		return fmt.Errorf("upload %s/%s: unexpected redirect (HTTP %d) to %q", identifier, lf.Name, resp.StatusCode, c.redact(resp.Header.Get("Location")))
+		err = fmt.Errorf("unexpected redirect (HTTP %d) to %q", resp.StatusCode, c.redact(resp.Header.Get("Location")))
+	} else {
+		err = refusal(c.readHTTPError(resp))
 	}
-	if resp.StatusCode/100 == 2 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return resp.Body.Close()
+	if attempt == 1 {
+		// Nobody knows what earlier attempts did.
+		err = &refusedError{err}
 	}
-	herr := c.readHTTPError(resp)
-	if resp.StatusCode == http.StatusForbidden && (herr.Code == "InvalidAccessKeyId" || herr.Code == "SignatureDoesNotMatch") {
-		return fmt.Errorf("upload %s/%s: %w (%s)", identifier, lf.Name, ErrAuth, herr.Code)
-	}
-	return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, herr)
+	return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
 }
 
 // metadataHeaders encodes item metadata as IA-S3 headers. A key with one
 // value becomes x-archive-meta-<key>; several values become
 // x-archive-meta01-<key>, x-archive-meta02-<key>, … Underscores in keys are
 // sent as "--", which IA-S3 turns back into "_".
+//
+// Keys that end up as the same header are one field for the archive. Only the
+// first in byte order is sent, whole, so the result never depends on map
+// order. Generated keys are lower case, so a key typed as "Title" or
+// "external--id" wins over the generated one.
 func metadataHeaders(md domain.Metadata) http.Header {
 	h := http.Header{}
-	for key, values := range md {
+	sent := make(map[string]bool, len(md))
+	for _, key := range slices.Sorted(maps.Keys(md)) {
+		values := md[key]
 		name := strings.ReplaceAll(strings.ToLower(key), "_", "--")
+		if sent[name] {
+			continue
+		}
+		sent[name] = true
 		if len(values) == 1 {
 			h.Set("x-archive-meta-"+name, metaHeaderValue(values[0]))
 			continue

@@ -10,32 +10,35 @@ import (
 // follow yt-dlp. Raw keeps the complete original document so nothing is lost
 // when the file is uploaded.
 type Info struct {
-	ID             string   `json:"id"`
-	DisplayID      string   `json:"display_id"`
-	Extractor      string   `json:"extractor"`
-	ExtractorKey   string   `json:"extractor_key"`
-	Title          string   `json:"title"`
-	WebpageURL     string   `json:"webpage_url"`
-	OriginalURL    string   `json:"original_url"`
-	Uploader       string   `json:"uploader"`
-	UploaderURL    string   `json:"uploader_url"`
-	Creator        string   `json:"creator"`
-	Channel        string   `json:"channel"`
-	ChannelID      string   `json:"channel_id"`
-	ChannelURL     string   `json:"channel_url"`
-	UploadDate     string   `json:"upload_date"`
-	Description    *string  `json:"description"`
-	Categories     []string `json:"categories"`
-	Tags           []string `json:"tags"`
-	License        string   `json:"license"`
-	Availability   string   `json:"availability"`
-	AgeLimit       int      `json:"age_limit"`
-	LiveStatus     string   `json:"live_status"`
-	IsLive         bool     `json:"is_live"`
-	WasLive        bool     `json:"was_live"`
-	Duration       float64  `json:"duration"`
-	Filesize       int64    `json:"filesize"`
-	FilesizeApprox int64    `json:"filesize_approx"`
+	ID           string   `json:"id"`
+	DisplayID    string   `json:"display_id"`
+	Extractor    string   `json:"extractor"`
+	ExtractorKey string   `json:"extractor_key"`
+	Title        string   `json:"title"`
+	WebpageURL   string   `json:"webpage_url"`
+	OriginalURL  string   `json:"original_url"`
+	Uploader     string   `json:"uploader"`
+	UploaderURL  string   `json:"uploader_url"`
+	Creator      string   `json:"creator"`
+	Channel      string   `json:"channel"`
+	ChannelID    string   `json:"channel_id"`
+	ChannelURL   string   `json:"channel_url"`
+	UploadDate   string   `json:"upload_date"`
+	Description  *string  `json:"description"`
+	Categories   []string `json:"categories"`
+	Tags         []string `json:"tags"`
+	License      string   `json:"license"`
+	Availability string   `json:"availability"`
+	AgeLimit     int      `json:"age_limit"`
+	LiveStatus   string   `json:"live_status"`
+	IsLive       bool     `json:"is_live"`
+	WasLive      bool     `json:"was_live"`
+	// ReleaseTimestamp is the Unix time of a scheduled or started stream; 0
+	// when the site does not tell.
+	ReleaseTimestamp int64   `json:"release_timestamp"`
+	Duration         float64 `json:"duration"`
+	Filesize         int64   `json:"filesize"`
+	FilesizeApprox   int64   `json:"filesize_approx"`
 	// Tbr is the total bitrate in kbit/s.
 	Tbr float64 `json:"tbr"`
 	// RequestedFormats are the formats yt-dlp selected to merge (video and

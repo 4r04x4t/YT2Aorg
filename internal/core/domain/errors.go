@@ -1,6 +1,22 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+// StreamNotStartedError reports a scheduled stream that has not begun. The job
+// should run again at StartsAt, which is zero when the site does not tell.
+type StreamNotStartedError struct{ StartsAt time.Time }
+
+// Error implements error.
+func (e *StreamNotStartedError) Error() string {
+	if e.StartsAt.IsZero() {
+		return "stream has not started"
+	}
+	return fmt.Sprintf("stream has not started; scheduled for %s", e.StartsAt.UTC().Format(time.RFC3339))
+}
 
 // Sentinel errors that classify why a video could not be archived. Adapters
 // wrap them with %w so callers can test with errors.Is and decide what to do
@@ -29,6 +45,27 @@ var (
 	ErrIncompleteItem = errors.New("item exists but has no media file")
 	// ErrItemOwnershipUnverified prevents a retry from modifying an item it may not own.
 	ErrItemOwnershipUnverified = errors.New("existing item ownership cannot be verified; inspect before retrying")
+	// ErrRemoteFileDiffers reports an archived file whose name matches a local
+	// file but whose content does not, so writing it would destroy data.
+	ErrRemoteFileDiffers = errors.New("archived file has different content")
+	// ErrIdentifierTaken reports an archive item that has the video's identifier
+	// but comes from a different source, so this video is not archived yet and
+	// must not be uploaded into that item.
+	ErrIdentifierTaken = errors.New("archive.org item belongs to a different video")
+	// ErrNothingUploaded reports an upload that the Internet Archive turned down
+	// before it stored anything, so the upload created no item. Without it, a
+	// failed upload may have left files behind.
+	ErrNothingUploaded = errors.New("nothing was uploaded")
+	// ErrArchiveAccess reports that the Internet Archive refused the account or
+	// the target collection. It is permanent: retrying, and downloading again,
+	// cannot help until the user changes something.
+	ErrArchiveAccess = errors.New("internet archive refused access")
+	// ErrArchiveKeys is the ErrArchiveAccess for rejected access keys. It
+	// concerns every upload, not one item or collection.
+	ErrArchiveKeys = fmt.Errorf("%w: the access keys were rejected", ErrArchiveAccess)
+	// ErrSectionMissing reports a channel section (such as Shorts) that the
+	// channel does not have. It means an empty listing, not a failure.
+	ErrSectionMissing = errors.New("channel has no such section")
 	// ErrInvalidInfo reports yt-dlp metadata that lacks required fields.
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.

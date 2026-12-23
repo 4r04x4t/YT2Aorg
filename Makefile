@@ -9,10 +9,10 @@ GORELEASER    := go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION
 GOBIN         := $(shell go env GOPATH)/bin
 
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover check hooks snapshot tidy
+.PHONY: help build fmt lint test cover check hooks snapshot tidy release-check
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the yt2aorg binary into ./bin
 	CGO_ENABLED=0 go build -trimpath -o bin/yt2aorg ./cmd/yt2aorg
@@ -42,3 +42,6 @@ hooks: ## Install the git hooks (lefthook)
 snapshot: ## Build release artifacts locally without publishing
 	$(GORELEASER) check
 	$(GORELEASER) build --snapshot --clean
+
+release-check: ## Check that VERSION=x.y.z can be tagged; publishes nothing
+	@sh scripts/release-check.sh "$(VERSION)"

@@ -18,7 +18,8 @@ const (
 	StatusPlanned Status = "planned"
 	// StatusSkipped means the video was not archived on purpose.
 	StatusSkipped Status = "skipped"
-	// StatusBlocked means the video needs a session or a later retry.
+	// StatusBlocked means the video needs a session, a later retry or a
+	// decision by the user; repeating the attempt at once cannot help.
 	StatusBlocked Status = "blocked"
 	// StatusFailed means archiving failed.
 	StatusFailed Status = "failed"
@@ -36,6 +37,10 @@ type Result struct {
 	Metadata domain.Metadata
 	// Err explains skipped, blocked and failed results.
 	Err error
+	// MadeProgress reports durable work in this run, such as an uploaded live
+	// segment, although the video is not finished. Such a run is not a failed
+	// attempt.
+	MadeProgress bool
 }
 
 // skip marks the result as already archived, or as blocked when the existing
@@ -61,7 +66,8 @@ func (r *Result) fail(err error) Result {
 	switch {
 	case errors.Is(err, domain.ErrBotCheck), errors.Is(err, domain.ErrAgeRestricted),
 		errors.Is(err, domain.ErrAccessUnverified), errors.Is(err, domain.ErrDataCap),
-		errors.Is(err, domain.ErrItemOwnershipUnverified):
+		errors.Is(err, domain.ErrItemOwnershipUnverified), errors.Is(err, domain.ErrIdentifierTaken),
+		errors.Is(err, domain.ErrRemoteFileDiffers), errors.Is(err, domain.ErrArchiveAccess):
 		r.Status = StatusBlocked
 	case errors.Is(err, domain.ErrMembersOnly), errors.Is(err, ErrLiveNotFinished):
 		r.Status = StatusSkipped

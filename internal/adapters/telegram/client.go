@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -18,7 +19,15 @@ import (
 // the configured bound.
 var ErrDocumentTooLarge = errors.New("telegram document is too large")
 
-const defaultMaxDocument = 1 << 20
+const (
+	defaultMaxDocument = 1 << 20
+	// apiCallTimeout bounds one message or answer, so that an outage does not
+	// hold up the job that reports its progress.
+	apiCallTimeout = 30 * time.Second
+	// maxRetryAfter is the longest rate-limit pause waited for before one more
+	// try; a longer one fails the call.
+	maxRetryAfter = 10 * time.Second
+)
 
 type telegramAPI interface {
 	SendMessage(context.Context, *tgbot.SendMessageParams) (*models.Message, error)
@@ -42,6 +51,7 @@ type telegramClient struct {
 	token   string
 	http    *http.Client
 	maxFile int64
+	gate    *tokenGate
 }
 
 func newTelegramClient(
@@ -56,7 +66,35 @@ func newTelegramClient(
 	if maxFile <= 0 {
 		maxFile = defaultMaxDocument
 	}
-	return &telegramClient{api: api, token: token, http: httpClient, maxFile: maxFile}
+	return &telegramClient{api: api, token: token, http: httpClient, maxFile: maxFile, gate: &tokenGate{}}
+}
+
+// call runs one Bot API request, and once more after a short rate limit. Once
+// Telegram rejected the token the bot is off and calls do nothing, as on a
+// server without a bot; the transport has reported it.
+func (c *telegramClient) call(ctx context.Context, operation string, request func(context.Context) error) error {
+	if c.gate.isRejected() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, apiCallTimeout)
+	defer cancel()
+	err := request(ctx)
+	var limited *tgbot.TooManyRequestsError
+	if errors.As(err, &limited) {
+		if pause := time.Duration(limited.RetryAfter) * time.Second; pause <= maxRetryAfter {
+			timer := time.NewTimer(pause)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+				err = request(ctx)
+			}
+		}
+	}
+	if tokenRejected(err) {
+		c.gate.reject()
+	}
+	return c.safeError(operation, err)
 }
 
 // Send sends one plain-text message with an optional inline keyboard.
@@ -65,41 +103,81 @@ func (c *telegramClient) Send(
 	chatID int64,
 	message ports.TelegramMessage,
 ) (int64, error) {
-	sent, err := c.api.SendMessage(ctx, &tgbot.SendMessageParams{
-		ChatID:      chatID,
-		Text:        message.Text,
-		ReplyMarkup: telegramKeyboard(message.Buttons),
+	var id int64
+	err := c.call(ctx, "send Telegram message", func(ctx context.Context) error {
+		sent, err := c.api.SendMessage(ctx, &tgbot.SendMessageParams{
+			ChatID:      chatID,
+			Text:        message.Text,
+			ReplyMarkup: telegramKeyboard(message.Buttons),
+		})
+		if err != nil {
+			return err
+		}
+		if sent == nil {
+			return errors.New("empty response")
+		}
+		id = int64(sent.ID)
+		return nil
 	})
-	if err != nil {
-		return 0, c.safeError("send Telegram message", err)
-	}
-	if sent == nil {
-		return 0, errors.New("send Telegram message: empty response")
-	}
-	return int64(sent.ID), nil
+	return id, err
 }
 
-// Edit replaces an existing message in place.
+// Edit replaces an existing message in place. An edit that changes nothing
+// succeeds. When the message no longer exists, the error has a MessageGone
+// method that returns true.
 func (c *telegramClient) Edit(
 	ctx context.Context,
 	chatID, messageID int64,
 	message ports.TelegramMessage,
 ) error {
-	_, err := c.api.EditMessageText(ctx, &tgbot.EditMessageTextParams{
-		ChatID:      chatID,
-		MessageID:   int(messageID),
-		Text:        message.Text,
-		ReplyMarkup: telegramKeyboard(message.Buttons),
+	err := c.call(ctx, "edit Telegram message", func(ctx context.Context) error {
+		_, err := c.api.EditMessageText(ctx, &tgbot.EditMessageTextParams{
+			ChatID:      chatID,
+			MessageID:   int(messageID),
+			Text:        message.Text,
+			ReplyMarkup: telegramKeyboard(message.Buttons),
+		})
+		return err
 	})
-	return c.safeError("edit Telegram message", err)
+	switch {
+	case badRequest(err, "message is not modified"):
+		return nil
+	case badRequest(err, "message to edit not found"), badRequest(err, "message can't be edited"):
+		return messageGoneError{err}
+	default:
+		return err
+	}
 }
 
-// Answer acknowledges an inline callback query.
+// badRequest reports a request that Telegram refused with text in its
+// description; the Bot API has no finer error codes.
+func badRequest(err error, text string) bool {
+	return errors.Is(err, tgbot.ErrorBadRequest) && strings.Contains(strings.ToLower(err.Error()), text)
+}
+
+// messageGoneError marks an edit of a message that no longer exists.
+type messageGoneError struct{ error }
+
+// MessageGone reports that a new message must be sent instead.
+func (messageGoneError) MessageGone() bool { return true }
+
+// Unwrap returns the Bot API error.
+func (e messageGoneError) Unwrap() error { return e.error }
+
+// Answer acknowledges an inline callback query. A query that waited too long,
+// for example while the server was down, can no longer be acknowledged; the
+// button still works, so that is not an error.
 func (c *telegramClient) Answer(ctx context.Context, callbackID string) error {
-	_, err := c.api.AnswerCallbackQuery(ctx, &tgbot.AnswerCallbackQueryParams{
-		CallbackQueryID: callbackID,
+	err := c.call(ctx, "answer Telegram callback", func(ctx context.Context) error {
+		_, err := c.api.AnswerCallbackQuery(ctx, &tgbot.AnswerCallbackQueryParams{
+			CallbackQueryID: callbackID,
+		})
+		return err
 	})
-	return c.safeError("answer Telegram callback", err)
+	if badRequest(err, "query is too old") {
+		return nil
+	}
+	return err
 }
 
 // Download reads one Telegram document with a strict byte limit.

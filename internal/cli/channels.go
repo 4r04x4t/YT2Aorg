@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,7 +13,14 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
+
+// channelVideoStates is the part of a ChannelService that can tell which videos
+// of a channel wait or cannot be archived.
+type channelVideoStates interface {
+	VideoStates(ctx context.Context, id string) (app.ChannelVideoStates, error)
+}
 
 type channelsFlags struct {
 	configPath string
@@ -66,6 +74,9 @@ func newChannelsAddCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
 				channel, err := service.Add(cmd.Context(), app.ChannelAdd{
 					URL: args[0], Collection: flags.collection, Options: options, Auto: flags.auto,
 				})
+				if errors.Is(err, ports.ErrChannelExists) {
+					return errors.New(u.t("cli.channels.exists", "id", sanitize(channel.ID)))
+				}
 				if err != nil {
 					return err
 				}
@@ -98,9 +109,13 @@ func newChannelsListCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command 
 					return err
 				}
 				for _, channel := range channels {
-					_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%t\t%t\t%s\t%s\n",
+					videos, err := videoStatesText(cmd.Context(), u, service, channel.ID)
+					if err != nil {
+						return err
+					}
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%t\t%t\t%s\t%s\t%s\n",
 						sanitize(channel.ID), channel.Auto, channel.Paused,
-						sanitize(channel.Collection), sanitize(channel.URL))
+						sanitize(channel.Collection), sanitize(channel.URL), videos)
 					if err != nil {
 						return err
 					}
@@ -109,6 +124,23 @@ func newChannelsListCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command 
 			})
 		},
 	}
+}
+
+func videoStatesText(ctx context.Context, u *ui, service ChannelService, id string) (string, error) {
+	reader, ok := service.(channelVideoStates)
+	if !ok {
+		return "", nil
+	}
+	videos, err := reader.VideoStates(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if videos == (app.ChannelVideoStates{}) {
+		return "-", nil
+	}
+	return u.t("cli.channels.videos",
+		"waiting", strconv.Itoa(videos.Waiting), "streams", strconv.Itoa(videos.Streams),
+		"members", strconv.Itoa(videos.Members), "unavailable", strconv.Itoa(videos.Unavailable)), nil
 }
 
 func newChannelsPauseCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
@@ -199,7 +231,7 @@ func channelActionCommand(
 func addChannelPolicyFlags(cmd *cobra.Command, flags *channelPolicyFlags, adding bool) {
 	fl := cmd.Flags()
 	fl.StringVar(&flags.collection, "collection", "", "Internet Archive collection")
-	fl.StringVar(&flags.sections, "sections", "", "comma-separated channel sections (default videos,shorts,streams)")
+	fl.StringVar(&flags.sections, "sections", "", "comma-separated channel sections (default: the section in the link, or videos,shorts,streams)")
 	fl.DurationVar(&flags.interval, "interval", flags.interval, "scan interval")
 	fl.StringVar(&flags.cron, "cron", "", "five-field cron schedule")
 	fl.StringVar(&flags.quiet, "quiet", "", "quiet hours HH:MM-HH:MM")
@@ -323,7 +355,12 @@ func applyChannelLimitFlags(
 	return nil
 }
 
+// parseChannelSections returns no sections for an empty list: the channel then
+// gets the section its link names, or the default ones.
 func parseChannelSections(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
 	sections, err := parseSections(raw)
 	if err != nil {
 		return nil, err

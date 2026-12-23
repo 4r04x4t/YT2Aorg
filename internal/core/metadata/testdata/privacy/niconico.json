@@ -1,0 +1,61 @@
+{
+ "_type": "video",
+ "epoch": 1765000000,
+ "duration": 61.5,
+ "view_count": 12345678901234567890,
+ "average_rating": 4.1,
+ "chapters": null,
+ "availability": "public",
+ "_version": {
+  "version": "2026.12.12",
+  "release_git_head": null,
+  "repository": "yt-dlp/yt-dlp"
+ },
+ "id": "sm9",
+ "display_id": "sm9",
+ "extractor": "niconico",
+ "extractor_key": "Niconico",
+ "title": "新・豪血寺一族 -煩悩解放 - レッツゴー！陰陽師",
+ "description": "レッツゴー！<br>陰陽師",
+ "webpage_url": "https://www.nicovideo.jp/watch/sm9",
+ "original_url": "https://www.nicovideo.jp/watch/sm9?ref=mypage&user_session=user_session_987654321_TESTSECRET",
+ "uploader": "中の",
+ "uploader_id": "4",
+ "upload_date": "20070306",
+ "comment_count": 5300000,
+ "thumbnail": "https://img.cdn.nimg.jp/s/nicovideo/thumbnails/9/9.original/r1280x720l?key=0123456789abcdef0123456789abcdefTESTSECRET",
+ "thumbnails": [
+  {
+   "url": "https://nicovideo.cdn.nimg.jp/thumbnails/9/9",
+   "ext": "jpg"
+  }
+ ],
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "Accept": "*/*",
+  "Accept-Language": "en-us,en;q=0.5",
+  "Sec-Fetch-Mode": "navigate",
+  "X-Niconico-Session": "TESTSECRET"
+ },
+ "formats": [
+  {
+   "format_id": "video-h264-360p",
+   "tbr": 300.123,
+   "url": "https://delivery.domand.nicovideo.jp/hlsbid/60a1/playlists/media/video-h264-360p.m3u8?session=TESTSECRET0123456789abcdef0123456789abcdef&Expires=1796918215&Signature=TESTSECRET~a__&Key-Pair-Id=K1TESTSECRET",
+   "manifest_url": "https://delivery.domand.nicovideo.jp/hlsbid/60a1/playlists/variants/1.m3u8?session=TESTSECRET0123456789abcdef0123456789abcdef&Expires=1796918215&Signature=TESTSECRET~a__&Key-Pair-Id=K1TESTSECRET",
+   "cookies": "domand_bid=TESTSECRET; Domain=.nicovideo.jp; Path=/"
+  },
+  {
+   "format_id": "h264_360p",
+   "url": "https://vodedge.dmc.nico/hlsvod/ht2_nicovideo/nicovideo-sm9_0123456789abcdef0123456789abcdef/1/ts/playlist.m3u8?ht2_nicovideo=6-987654321.TESTSECRET_203.0.113.9"
+  }
+ ],
+ "subtitles": {
+  "comments": [
+   {
+    "ext": "json",
+    "data": "[{\"fork\": \"main\", \"no\": 1}]"
+   }
+  ]
+ }
+}

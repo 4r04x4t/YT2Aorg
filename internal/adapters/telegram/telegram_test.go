@@ -111,6 +111,7 @@ type fakeBackend struct {
 	pollStarted   chan struct{}
 	webhookStart  chan struct{}
 	deleteCalled  chan struct{}
+	startupCalls  atomic.Int32
 }
 
 func newFakeBackend() *fakeBackend {
@@ -176,12 +177,14 @@ func (f *fakeBackend) WebhookHandler() http.HandlerFunc {
 }
 
 func (f *fakeBackend) SetWebhook(_ context.Context, params *tgbot.SetWebhookParams) (bool, error) {
+	f.startupCalls.Add(1)
 	f.webhookURL = params.URL
 	f.webhookSecret = params.SecretToken
 	return !f.reject, f.apiErr
 }
 
 func (f *fakeBackend) DeleteWebhook(context.Context, *tgbot.DeleteWebhookParams) (bool, error) {
+	f.startupCalls.Add(1)
 	select {
 	case <-f.deleteCalled:
 	default:
@@ -477,6 +480,50 @@ func TestTransportWebhookHandlerGuardsRequests(t *testing.T) {
 	}
 }
 
+func TestRefusedStartupCallsAreRetried(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name    string
+		options RunOptions
+		change  func(*fakeBackend)
+	}{
+		{name: "poll rejected", change: func(backend *fakeBackend) { backend.reject = true }},
+		{name: "poll API error", change: func(backend *fakeBackend) {
+			backend.apiErr = errors.New("network " + fakeToken)
+		}},
+		{
+			name: "webhook rejected", options: RunOptions{PublicURL: "https://example.test/hook"},
+			change: func(backend *fakeBackend) { backend.reject = true },
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := newFakeBackend()
+			test.change(backend)
+			transport := newTransport(backend, fakeToken)
+			var logs syncBuffer
+			transport.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- transport.Run(ctx, fakeUpdateHandler{}, test.options) }()
+			waitFor(t, func() bool { return backend.startupCalls.Load() >= 3 })
+			select {
+			case err := <-done:
+				t.Fatalf("failed startup call stopped the server: %v", err)
+			default:
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if text := logs.String(); !strings.Contains(text, "telegram is not available") ||
+				strings.Contains(text, fakeToken) {
+				t.Fatalf("missing or unsafe startup log: %s", text)
+			}
+		})
+	}
+}
+
 func TestTransportHandlesStartupFailuresAndUpdates(t *testing.T) {
 	t.Parallel()
 
@@ -484,25 +531,6 @@ func TestTransportHandlesStartupFailuresAndUpdates(t *testing.T) {
 		transport := newTransport(newFakeBackend(), fakeToken)
 		if err := transport.Run(t.Context(), nil, RunOptions{}); err == nil {
 			t.Fatal("nil handler accepted")
-		}
-	})
-
-	t.Run("poll rejected", func(t *testing.T) {
-		backend := newFakeBackend()
-		backend.reject = true
-		transport := newTransport(backend, fakeToken)
-		if err := transport.Run(t.Context(), fakeUpdateHandler{}, RunOptions{}); err == nil {
-			t.Fatal("rejected webhook deletion accepted")
-		}
-	})
-
-	t.Run("poll API error", func(t *testing.T) {
-		backend := newFakeBackend()
-		backend.apiErr = errors.New("network " + fakeToken)
-		transport := newTransport(backend, fakeToken)
-		err := transport.Run(t.Context(), fakeUpdateHandler{}, RunOptions{})
-		if err == nil || strings.Contains(err.Error(), fakeToken) {
-			t.Fatalf("unsafe polling error: %v", err)
 		}
 	})
 
@@ -557,18 +585,6 @@ func TestTransportHandlesStartupFailuresAndUpdates(t *testing.T) {
 		})
 		if err == nil {
 			t.Fatal("insecure webhook URL accepted")
-		}
-	})
-
-	t.Run("webhook rejected", func(t *testing.T) {
-		backend := newFakeBackend()
-		backend.reject = true
-		transport := newTransport(backend, fakeToken)
-		err := transport.Run(t.Context(), fakeUpdateHandler{}, RunOptions{
-			PublicURL: "https://example.test/hook",
-		})
-		if err == nil {
-			t.Fatal("rejected webhook accepted")
 		}
 	})
 

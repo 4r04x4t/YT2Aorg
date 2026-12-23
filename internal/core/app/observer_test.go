@@ -36,7 +36,9 @@ func (f *fakeChannelFeed) Fetch(
 	return result, nil
 }
 
-func TestObserverRetriesFeedItemsBeforeSavingValidators(t *testing.T) {
+// The feed is forgotten once its videos are in the ledger, so an unfinished one
+// must survive a feed that no longer lists it.
+func TestObserverKeepsUnfinishedFeedItemsInTheLedger(t *testing.T) {
 	for _, mode := range []string{"probe failure", "daily quota"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
@@ -74,22 +76,18 @@ func TestObserverRetriesFeedItemsBeforeSavingValidators(t *testing.T) {
 				t.Fatalf("first scan = %+v, %v", report, err)
 			}
 			stored := mustObserverChannel(t, store, channel.ID)
-			if stored.FeedETag != `"old"` || stored.FeedLastModified != "old-date" {
-				t.Fatalf("unfinished feed committed validators: %+v", stored)
+			if stored.FeedETag != `"new"` || stored.FeedLastModified != "new-date" {
+				t.Fatalf("one unfinished video held back the validators: %+v", stored)
 			}
+			requireObserverPending(t, store, channel.ID, "video000002")
 			now = now.Add(24 * time.Hour)
-			stored.NextCheck = now
-			if err := store.UpsertChannel(t.Context(), stored); err != nil {
-				t.Fatal(err)
-			}
 			resolver.probeErr = nil
 			report = mustObserverScan(t, &observer)
 			if report.Queued != 1 || len(mustObserverJobs(t, store)) != 2 {
 				t.Fatalf("retry scan = %+v", report)
 			}
-			stored = mustObserverChannel(t, store, channel.ID)
-			if stored.FeedETag != `"new"` || stored.FeedLastModified != "new-date" {
-				t.Fatalf("completed feed did not commit validators: %+v", stored)
+			if feed.etag != `"new"` || feed.mod != "new-date" {
+				t.Fatalf("second request sent validators %q, %q", feed.etag, feed.mod)
 			}
 		})
 	}
@@ -127,10 +125,7 @@ func TestObserverBotCheckPausesSiteAcrossChannelsAndRestarts(t *testing.T) {
 	if !errors.Is(err, domain.ErrBotCheck) || len(resolver.probed) != 1 || feed.calls != 1 {
 		t.Fatalf("bot-check scan: probes=%v feeds=%d err=%v", resolver.probed, feed.calls, err)
 	}
-	channel := mustObserverChannel(t, store, first.ID)
-	if channel.FeedETag != "" {
-		t.Fatalf("saved incomplete feed validator: %q", channel.FeedETag)
-	}
+	requireObserverPending(t, store, first.ID, "video000001", "video000002")
 	until, ok, err := store.PausedUntil(t.Context(), "youtube.com")
 	if err != nil || !ok || !until.Equal(now.Add(time.Hour)) {
 		t.Fatalf("persisted cooldown = %s %t %v", until, ok, err)
@@ -143,6 +138,9 @@ func TestObserverBotCheckPausesSiteAcrossChannelsAndRestarts(t *testing.T) {
 	resolver.probeErr = nil
 	if _, err := observer.Scan(t.Context()); err != nil || len(resolver.probed) <= 1 {
 		t.Fatalf("observer did not resume: probes=%v err=%v", resolver.probed, err)
+	}
+	if jobs := mustObserverJobs(t, store); len(jobs) != 2 {
+		t.Fatalf("jobs after the pause = %+v", jobs)
 	}
 }
 
@@ -547,10 +545,7 @@ func TestObserverDefersUnknownSizeWhenChannelHasByteLimit(t *testing.T) {
 		len(mustObserverJobs(t, store)) != 0 {
 		t.Fatalf("unknown-size scan = %+v, %v", report, err)
 	}
-	stored := mustObserverChannel(t, store, channel.ID)
-	if stored.FeedETag != "" {
-		t.Fatalf("saved deferred feed validator: %q", stored.FeedETag)
-	}
+	requireObserverPending(t, store, channel.ID, "video000001")
 	now = now.Add(time.Hour)
 	info := resolver.infos[url]
 	info.FilesizeApprox = 1_000
@@ -618,6 +613,10 @@ func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
 		Now:     func() time.Time { return now },
 	}
+	if report := mustObserverScan(t, &observer); report.Skipped != 1 || len(resolver.probed) != 0 {
+		t.Fatalf("a known video was probed again: %+v %v", report, resolver.probed)
+	}
+	now = now.Add(24 * time.Hour)
 	report, err := observer.Scan(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -1003,6 +1002,16 @@ func mustObserverJobs(t *testing.T, store ports.JobStore) []domain.Job {
 		t.Fatal(err)
 	}
 	return jobs
+}
+
+func requireObserverPending(t *testing.T, store ports.ChannelStore, channelID string, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		video, err := store.GetObservation(t.Context(), channelID, id)
+		if err != nil || video.Availability != ports.ObservationPending {
+			t.Fatalf("%s is no longer pending: %+v, %v", id, video, err)
+		}
+	}
 }
 
 func requireObserverCounts(t *testing.T, report ObserverReport, checked, queued, skipped int) {

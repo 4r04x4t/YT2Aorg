@@ -5,6 +5,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -54,8 +55,14 @@ type Archive interface {
 	// Append uploads new files to an existing item without replacing its
 	// metadata or creating a new item.
 	Append(ctx context.Context, item domain.Item) error
-	// Verify checks that every file of item is present in the archive.
+	// Verify checks that every file of item is present in the archive. It
+	// waits for the archive to list files that were just uploaded.
 	Verify(ctx context.Context, item domain.Item) error
+	// Present asks once, without waiting, whether every file of item is
+	// already archived with the same content. It is false when a file is not
+	// listed. A listed file with other content is ErrRemoteFileDiffers, and one
+	// that cannot be compared yet is an error too: neither may be overwritten.
+	Present(ctx context.Context, item domain.Item) (bool, error)
 }
 
 // RetryAccountingArchive uploads files whose initial sizes were already
@@ -83,24 +90,50 @@ type DataBudget interface {
 	RecordIfAvailable(ctx context.Context, bytes int64) (bool, error)
 }
 
+// LeaseFilter limits the jobs a worker may claim.
+type LeaseFilter struct {
+	// Kinds are the job kinds the worker accepts; empty accepts every kind.
+	Kinds []domain.JobKind
+	// Except lists the jobs that workers of the same process still run. They
+	// are skipped even when their lease looks expired, for example after the
+	// machine slept.
+	Except []string
+}
+
 // JobStore persists the durable queue. Implementations must make enqueue and
 // lease atomic across concurrent callers and recover jobs with expired leases.
 type JobStore interface {
 	// Enqueue persists a job once, returning an existing unfinished job for
-	// the same URL instead of creating a duplicate.
+	// the same URL, with Existing set, instead of creating a duplicate. An
+	// existing job that is not running takes over a different Kind, because a
+	// live stream becomes a video when it ends; one that is running keeps its
+	// kind. Callers compare the returned Kind with the requested one.
+	//
+	// The conversion makes the job runnable again with a fresh attempt budget
+	// and keeps its owner and options. A live job that already recorded a
+	// segment stays live, uploaded or not. An empty Kind means a video for a
+	// new job and leaves an existing job as it is.
+	//
+	// When both jobs are live and the existing one only waits for its stream to
+	// start, an earlier NotBefore replaces the planned one; a zero NotBefore
+	// means now.
 	Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
-	// Lease claims the next runnable job. ok is false when no job is ready.
-	Lease(ctx context.Context, owner string, ttl time.Duration) (job domain.Job, ok bool, err error)
-	// Heartbeat renews an owned lease.
+	// Lease claims the next runnable job that filter allows; without a filter
+	// every job qualifies. ok is false when no job is ready.
+	Lease(ctx context.Context, owner string, ttl time.Duration, filter ...LeaseFilter) (job domain.Job, ok bool, err error)
+	// Heartbeat renews an owned lease, even one that expired while the machine
+	// slept, as long as no other worker took the job over.
 	Heartbeat(ctx context.Context, id, owner string, ttl time.Duration) error
 	// Update persists progress fields while retaining the supplied lease.
 	Update(ctx context.Context, job domain.Job) error
 	// Complete finishes an owned job in a terminal state.
 	Complete(ctx context.Context, job domain.Job) error
 	// Fail releases an owned job for retry at retryAt, or marks it failed
-	// when retryAt is zero.
+	// when retryAt is zero. It persists job.Attempts, so a run that made
+	// progress can start a new attempt budget.
 	Fail(ctx context.Context, job domain.Job, retryAt time.Time) error
-	// Defer releases an owned job without counting the lease as an attempt.
+	// Defer releases an owned job without counting the lease as an attempt. It
+	// persists job.StartedAt, which tells how long the job has been waiting.
 	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
 	// Retry makes a terminal or blocked job runnable at notBefore.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
@@ -114,15 +147,89 @@ type JobStore interface {
 	Stats(ctx context.Context) (domain.JobStats, error)
 }
 
+// ErrChannelExists reports that a channel is already watched. Adding it again
+// changes nothing.
+var ErrChannelExists = errors.New("channel is already watched")
+
+// States of a video in the observer's ledger. They share the Availability of a
+// domain.ChannelObservation with yt-dlp's own values such as "public" or
+// "subscriber_only", which mark a video the observer has dealt with.
+const (
+	// ObservationPending marks a discovered video without a decision. It stays
+	// until the video has a job, is archived or turns out to be unavailable.
+	ObservationPending = "pending"
+	// ObservationUpcoming and ObservationLive mark a stream with a live job. The
+	// job's own state says whether the recording is still to come, running, done
+	// or lost.
+	ObservationUpcoming = "upcoming"
+	ObservationLive     = "live"
+	// ObservationPostLive marks an ended stream whose video is not ready yet.
+	ObservationPostLive = "post_live"
+	// ObservationUnavailable marks a removed, private or blocked video.
+	ObservationUnavailable = "unavailable"
+	// ObservationUnselected marks a video outside the selected sections.
+	ObservationUnselected = "unselected"
+	// ObservationOlder marks a video that was already there when a section was
+	// listed for the first time and older videos were not asked for.
+	ObservationOlder = "older"
+	// ObservationOverLimit marks a waiting video that the channel's daily byte
+	// limit never lets through: it is larger than a whole day's limit, or its
+	// size stays unknown.
+	ObservationOverLimit = "over_limit"
+)
+
 // ChannelStore persists watched sources and their public feed observations.
+// The user's commands own the policy (collection, options, owner, auto and
+// paused); the observer owns the scan state (feed validators, check times and
+// daily counters). Each side writes only its own columns, so that neither can
+// undo a change of the other.
 type ChannelStore interface {
+	// UpsertChannel replaces a whole row, whoever owns its columns.
 	UpsertChannel(ctx context.Context, channel domain.Channel) error
+	// CreateChannel registers a source. It fails with ErrChannelExists and
+	// changes nothing when the source is already watched.
+	CreateChannel(ctx context.Context, channel domain.Channel) error
+	// UpdateChannelPolicy replaces the policy and the next check time.
+	UpdateChannelPolicy(ctx context.Context, channel domain.Channel) error
+	// SetChannelPaused changes only the pause.
+	SetChannelPaused(ctx context.Context, id string, paused bool) error
+	// UpdateChannelScan replaces the scan state of the registration that channel
+	// was read from; ErrChannelNotFound means it was removed. The next check time
+	// is kept when it is no longer seen, the value the scan knew, because then a
+	// command has changed the schedule.
+	UpdateChannelScan(ctx context.Context, channel domain.Channel, seen time.Time) error
 	GetChannel(ctx context.Context, id string) (domain.Channel, error)
 	ListChannels(ctx context.Context, filter domain.ChannelFilter, page domain.ChannelPage) ([]domain.Channel, error)
 	DeleteChannel(ctx context.Context, id string) error
+
+	// UpsertObservation records one look at a video: UpdatedAt becomes the time
+	// of the look even when nothing changed.
 	UpsertObservation(ctx context.Context, observation domain.ChannelObservation) (changed bool, err error)
+	// UpsertChannelObservation does the same for the registration that channel was
+	// read from. ErrChannelNotFound means that it was removed, even when the
+	// source was registered again since.
+	UpsertChannelObservation(ctx context.Context, channel domain.Channel, observation domain.ChannelObservation) (changed bool, err error)
 	GetObservation(ctx context.Context, channelID, videoID string) (domain.ChannelObservation, error)
 	ListObservations(ctx context.Context, channelID string, page domain.ChannelPage) ([]domain.ChannelObservation, error)
+	// AddPendingChannelItems stores every unknown item as pending, all or
+	// nothing, so that a feed or listing can be forgotten afterwards. Known items
+	// stay as they are, except that those in a reopen state become pending
+	// again, and that a publication date is added to a video that has none.
+	// settled counts the items that need nothing. Like all writes of a scan, it
+	// fails with ErrChannelNotFound when channel is no longer registered.
+	AddPendingChannelItems(ctx context.Context, channel domain.Channel, items []ChannelFeedItem, reopen ...string) (settled int, err error)
+	// ListOpenObservations returns the videos that may need another look: all
+	// without a final state, and the others when they were published, or first
+	// seen as not public, after since.
+	ListOpenObservations(ctx context.Context, channelID string, since time.Time) ([]domain.ChannelObservation, error)
+	// CountObservations returns the number of videos per Availability.
+	CountObservations(ctx context.Context, channelID string) (map[string]int, error)
+
+	// ListChannelBackfillChecks returns when each section that was listed once
+	// is due to be listed again.
+	ListChannelBackfillChecks(ctx context.Context, channelID string) (map[string]time.Time, error)
+	// SetChannelBackfillCheck records that a section was listed and stored.
+	SetChannelBackfillCheck(ctx context.Context, channel domain.Channel, section string, next time.Time) error
 }
 
 // ChannelFeedItem is one public feed entry.
@@ -151,12 +258,23 @@ type ChannelFeed interface {
 	) (ChannelFeedResult, error)
 }
 
-// LiveSegmentStore persists upload checkpoints for segmented live jobs.
+// LiveSegmentStore persists upload checkpoints for segmented live jobs. An
+// uploaded segment proves that the job created its Internet Archive item or
+// was allowed to fill it.
 type LiveSegmentStore interface {
+	// SaveLiveSegment records or updates a segment that is not uploaded yet.
+	// An uploaded segment is left as it is, without an error, so callers look
+	// at the stored one before they delete a file.
 	SaveLiveSegment(ctx context.Context, segment domain.LiveSegment) error
+	// GetLiveSegment returns one segment or domain.ErrLiveSegmentNotFound.
 	GetLiveSegment(ctx context.Context, jobID string, sequence int) (domain.LiveSegment, error)
+	// ListLiveSegments returns the segments of a job in stream order.
 	ListLiveSegments(ctx context.Context, jobID string) ([]domain.LiveSegment, error)
+	// MarkLiveSegmentUploaded records that the archive holds the segment.
 	MarkLiveSegmentUploaded(ctx context.Context, jobID string, sequence int, uploadedAt time.Time) error
+	// NextLiveSegmentSequence returns the lowest number that is not uploaded:
+	// that of a waiting segment, or a new one when none waits. A recording
+	// must not continue with it while segments wait.
 	NextLiveSegmentSequence(ctx context.Context, jobID string) (int, error)
 }
 
@@ -182,10 +300,31 @@ type LiveRecordResult struct {
 	Files           []domain.File
 }
 
-// LiveRecorder records a stream and calls onSegment for each closed fragment.
-// The callback must finish upload/delete work before the recorder exposes the
-// next closed fragment.
+// LiveRecorder records a stream and calls onSegment for each closed segment.
 type LiveRecorder interface {
+	// Record first delivers the complete segments that an earlier call left in
+	// the request's directory, in stream order, and then records. A sequence
+	// number that was delivered is never used again.
+	//
+	// onSegment may run in another goroutine, but never concurrently, and has
+	// returned when Record returns. It may take as long as one segment lasts,
+	// because it waits for the archive. When it returns nil it has removed the
+	// segment's file or moved it away. When it fails, Record stops recording,
+	// keeps the file, returns that error, and delivers the segment again in
+	// the next call. StartedAt and EndedAt of a segment are the times of the
+	// broadcast, not of the recording.
+	//
+	// Ended is true only when the stream is really over and every segment was
+	// accepted. An interruption gives an error or Ended false. A scheduled
+	// stream that has not begun gives a *domain.StreamNotStartedError. When
+	// the site stops serving the stream, Record delivers every complete
+	// segment and returns the site's error (domain.ErrUnavailable,
+	// ErrMembersOnly or ErrAgeRestricted); a captured chat stays in the
+	// request's directory as <ID>.live_chat.json.
+	//
+	// A call for a stream that is over may only be meant to deliver what an
+	// earlier call left. Then ctx ends after the last of these files, so they
+	// must all be delivered before anything new is recorded.
 	Record(
 		ctx context.Context,
 		request LiveRecordRequest,

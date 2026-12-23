@@ -16,22 +16,32 @@ load_rc_config "$name"
 : "${yt2aorg_home:="/var/db/yt2aorg"}"
 : "${yt2aorg_user:="yt2aorg"}"
 : "${yt2aorg_group:="yt2aorg"}"
-: "${yt2aorg_log:="$yt2aorg_home/server.log"}"
+# daemon(8) opens the log as root. Keep it out of every directory the service
+# account can write to, where it could be replaced by a link to a system file.
+: "${yt2aorg_log:="/var/log/yt2aorg.log"}"
 
-command="__BINARY__"
-procname="$command"
+# The pidfile names the supervising daemon(8), which runs as root. rc.subr
+# would send the stop signal as yt2aorg_user when that is set, and fail.
+yt2aorg_account="$yt2aorg_user"
+unset yt2aorg_user
+
+yt2aorg_binary="__BINARY__"
+command="/usr/sbin/daemon"
 pidfile="/var/run/${name}.pid"
 start_cmd="${name}_start"
 stop_postcmd="${name}_cleanup"
-required_files="$command"
+required_files="$yt2aorg_binary"
 
+# yt2aorg_start restarts the server 10 seconds after it ends. rc.d does not
+# search /usr/local/bin, where python3 (for yt-dlp), ffmpeg and Deno live.
 yt2aorg_start()
 {
-	install -d -m 0700 -o "$yt2aorg_user" -g "$yt2aorg_group" "$yt2aorg_home"
-	/usr/sbin/daemon -o "$yt2aorg_log" -p "$pidfile" -u "$yt2aorg_user" \
+	install -d -m 0700 -o "$yt2aorg_account" -g "$yt2aorg_group" "$yt2aorg_home"
+	/usr/sbin/daemon -f -r -R 10 -P "$pidfile" -H -o "$yt2aorg_log" -u "$yt2aorg_account" \
 		/usr/bin/env HOME="$yt2aorg_home" YT2AORG_HOME="$yt2aorg_home" \
 		IA_CONFIG_FILE="$yt2aorg_home/ia.ini" \
-		"$command" serve
+		PATH="/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin" \
+		"$yt2aorg_binary" serve
 }
 
 yt2aorg_cleanup()

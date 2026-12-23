@@ -55,6 +55,26 @@ func TestClassify(t *testing.T) {
 		{"bot warning without error line still classifies", "WARNING: [youtube] HTTP Error 429: Too Many Requests\nTraceback (most recent call last):\nKeyError: 'x'", domain.ErrBotCheck},
 		{"crash text without error line classifies", "Traceback (most recent call last):\nyt_dlp.utils.DownloadError: Video unavailable", domain.ErrUnavailable},
 		{"uppercase still matches", "ERROR: VIDEO UNAVAILABLE", domain.ErrUnavailable},
+		{"channel without a shorts tab", "ERROR: [youtube:tab] @chan: This channel does not have a shorts tab", domain.ErrSectionMissing},
+		{"channel without a live tab", "ERROR: [youtube:tab] UCEH7P7kyJIkS_gJf93VYbmg: This channel does not have a streams tab", domain.ErrSectionMissing},
+		{"missing tab wins over a handle that matches a rule", "ERROR: [youtube:tab] @PremiumCars: This channel does not have a shorts tab", domain.ErrSectionMissing},
+		{"captcha", "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. YouTube is requiring a captcha challenge before playback", domain.ErrBotCheck},
+		{"captcha with another reason", "ERROR: [youtube] dQw4w9WgXcQ: This content isn’t available. YouTube is requiring a captcha challenge before playback", domain.ErrBotCheck},
+		{"ip block", "ERROR: [youtube] dQw4w9WgXcQ: All player responses are invalid. Your IP is likely being blocked by Youtube", domain.ErrBotCheck},
+		{"captcha in an id is not a bot check", "ERROR: [generic] captcha-challenge: Unable to download webpage: HTTP Error 500: Internal Server Error", nil},
+		{"bot check in cp1252", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\x92re not a bot." + loginHint, domain.ErrBotCheck},
+		{"bot check in cp932", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\x81\x66re not a bot." + loginHint, domain.ErrBotCheck},
+		{"bot check without the apostrophe", "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm youre not a bot." + loginHint, domain.ErrBotCheck},
+		{"premium in a page name", "ERROR: [generic] premium-show: Unable to download webpage: HTTP Error 500: Internal Server Error (caused by <HTTPError 500: Internal Server Error>)", nil},
+		{"premium in a page name with spaces", "ERROR: [generic] my premium show: Unable to download webpage: HTTP Error 500: Internal Server Error", nil},
+		{"premium in a handle", "ERROR: [youtube:tab] @PremiumCars: Unable to download API page: HTTP Error 500: Internal Server Error", nil},
+		{"age-restricted in a page name", "ERROR: [vimeo] age-restricted: Unable to download webpage: HTTP Error 500", nil},
+		{"premium in the message still counts", "ERROR: [tennistv] final: This is possibly a premium video", domain.ErrMembersOnly},
+		{"premium in a message without an id", "ERROR: [radiocanada] Disponible seulement en premium", domain.ErrMembersOnly},
+		{"generic page forbidden", "ERROR: [generic] some page: Unable to download webpage: HTTP Error 403: Forbidden", domain.ErrBotCheck},
+		{"thumbnail 403 does not explain a 404", "WARNING: Unable to download video thumbnail 0: HTTP Error 403: Forbidden\nERROR: unable to download video data: HTTP Error 404: Not Found", nil},
+		{"subtitle 429 does not explain a 404", "WARNING: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests\nERROR: unable to download video data: HTTP Error 404: Not Found", nil},
+		{"other 429 warning still explains a failure", "WARNING: [youtube] Unable to download API page: HTTP Error 429: Too Many Requests\nERROR: [youtube] dQw4w9WgXcQ: Failed to extract any player response", domain.ErrBotCheck},
 		{"unknown", "ERROR: something else broke", nil},
 		{"empty", "", nil},
 		{"premium warning does not classify", "WARNING: [youtube:tab] members-only or premium-only playlists/tabs exist\nERROR: postprocessing: Conversion failed!", nil},
@@ -157,5 +177,34 @@ func TestRedactNoSecrets(t *testing.T) {
 		if got := r.redact("plain text"); got != "plain text" {
 			t.Errorf("redact(%+v) = %q", opts, got)
 		}
+	}
+}
+
+func TestPiecesLost(t *testing.T) {
+	const (
+		gaveUp403 = "ERROR: \r[download] Got error: HTTP Error 403: Forbidden. Giving up after 20 retries\n"
+		gaveUp404 = "ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 20 retries\n"
+	)
+	tests := []struct {
+		name   string
+		stderr string
+		want   pieceLoss
+	}{
+		{"forbidden fragment", gaveUp403 + "ERROR: fragment 3 not found, unable to continue\n", piecesGone},
+		{"gone fragment with a warning", "WARNING: [generic] Falling back\n" + gaveUp404 + "ERROR: fragment 7 not found, unable to continue\n", piecesGone},
+		{"concurrent fragments", gaveUp403 + gaveUp403 + "ERROR: write to closed file\n", piecesGone},
+		{"rate limit", "ERROR: \r[download] Got error: HTTP Error 429: Too Many Requests. Giving up after 20 retries\nERROR: fragment 3 not found, unable to continue\n", piecesLimited},
+		{"rate limit next to a gone fragment", "ERROR: \r[download] Got error: HTTP Error 429: Too Many Requests\n" + gaveUp404, piecesLimited},
+		{"another error as well", gaveUp404 + "ERROR: Postprocessing: Conversion failed!\n", otherFailure},
+		{"whole file forbidden", "ERROR: unable to download video data: HTTP Error 403: Forbidden\n", otherFailure},
+		{"warnings only", "WARNING: fragment 3 not found, unable to continue\n", otherFailure},
+		{"empty", "", otherFailure},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := piecesLost(tt.stderr); got != tt.want {
+				t.Errorf("piecesLost() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

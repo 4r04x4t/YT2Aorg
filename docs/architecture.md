@@ -58,9 +58,9 @@ link with yt-dlp (a link with more than one video needs a collection) and runs t
 each video:
 
 ```
-check archive ─▶ read metadata ─▶ policy ─▶ claim space ─▶ download ─▶ scrub info.json
-                                                                              │
-                         delete work directory ◀─ record data ◀─ verify ◀─ upload
+check archive ─▶ check keys ─▶ read metadata ─▶ policy ─▶ claim space ─▶ download ─▶ scrub info.json
+                                                                                               │
+                                          delete work directory ◀─ record data ◀─ verify ◀─ upload
 ```
 
 Every video ends with one status:
@@ -69,11 +69,20 @@ Every video ends with one status:
 |---|---|
 | `done` | uploaded and verified |
 | `planned` | `--dry-run`: the run stops after the policy check and reports the planned item |
-| `skipped` | already archived, members-only (unless allowed), or a live stream that has not finished |
-| `blocked` | bot check, age-restricted without cookies, or data cap reached |
+| `skipped` | already archived, members-only (unless allowed), a live stream that has not finished, or a link that adds no video (an empty or missing channel section, or videos an earlier link already listed) |
+| `blocked` | bot check, age-restricted without cookies, data cap reached, access keys or collection refused by archive.org, an item name used by a different video, or a video of unknown size that filled all the room |
 | `failed` | any other error |
 
-- Already archived videos are found before anything is downloaded.
+- Every link of a run appears in the report. A channel section that does not exist counts as empty;
+  when no requested section of a channel has a video, its links are reported as `failed`.
+- Already archived videos are found before anything is downloaded. Where different videos can share
+  an identifier, the item's source is compared too ([ADR-0004](adr/0004-internet-archive-format.md)).
+- Only one video at a time writes to an item. A worker that waited for another one, or that sees a
+  finished upload since its first look, asks the archive again before it uploads.
+- The archive may list a new item only hours later. Until then the process remembers which video it
+  sent there, unless the archive turned the upload down before storing anything. The same link may be
+  tried again, also when it redirects to another address each time. A different video that wants the
+  same item is reported as `failed`, so a queued job tries it again when the archive can tell more.
 - Archive.org searches inspect up to 1,000 results in identifier order. Incomplete pages, changing
   counts, duplicate identifiers or a larger unmatched result set cause an error rather than assuming
   the video is absent. Missing source URLs and ambiguous same-site ID substrings also cause an
@@ -82,10 +91,20 @@ Every video ends with one status:
   metadata. ID-only YouTube matching requires the YouTube extractor. Search indexing and updates
   are not an atomic ownership guarantee.
 - The claim reserves the estimated size on disk (and against the storage and data caps) before the
-  download. Each ordinary-video attempt uses a separate temporary work directory, removed when
-  the attempt returns, whether it succeeded or not. A crash or forced termination can leave it
-  behind; inspect and remove abandoned directories only after confirming no process is using them.
-- Verification requires readable local files and checks their sizes against the remote listing.
+  download. When the site does not tell the size, the claim is all the room there is (free space less
+  the reserve, `max_work` and the data cap) and other videos wait for it. With `threads.downloads`
+  above 1 such a video first gets a 2 GB share, and all the room only if the downloader reports that
+  it is larger; any other failure is reported as it is. The room covers the video twice when yt-dlp
+  joins streams, or may rewrite the file to repair it, as it does for HLS. The directory is measured
+  every second and the download stops when it outgrows the claim, because yt-dlp's own limit does
+  not cover fragmented streams. Each ordinary-video attempt uses a separate temporary
+  work directory, removed when the attempt returns, whether it succeeded or not. A crash or forced
+  termination can leave it behind; inspect and remove abandoned directories only after confirming no
+  process is using them.
+- Verification requires readable local files and checks their sizes against the remote listing. An
+  error page or outage of the Metadata API does not fail a finished upload: polling goes on until the
+  verify timeout (30 minutes). Only certificate errors, insecure redirects and oversized answers end
+  it early.
   When the remote listing provides an MD5, it must also match; a listing without one is accepted.
   Upload and verification hashing checks for cancellation between reads; a blocked filesystem
   operation itself may not be interruptible.
@@ -94,8 +113,9 @@ Every video ends with one status:
   workers run the same pipeline in parallel; claims keep them from overbooking the disk or the caps,
   and `threads.uploads` limits how many uploads run at the same time.
 - A random pause (`rate_limit.sleep_min` to `sleep_max`) runs between two videos of the same
-  worker. A bot check stops new work for the link: videos not yet started are reported as
-  `blocked`.
+  worker. A bot check or rejected access keys stop new work: videos not yet started are reported as
+  `blocked`. So does a refusal to create an item, unless this run has already archived a video. While
+  other videos are in progress, only the second refusal counts, because the first may concern one item.
 
 The `sqlstore` adapter provides the durable job queue used by the server and command-line job
 management: unfinished URLs are enqueued once, leases are exclusive and recover after expiry, and
@@ -118,9 +138,10 @@ core. A channel discovered during a scan is processed by the same `Dispatcher` a
 Live jobs use `app.LiveArchiver` and `ports.LiveRecorder` instead of the normal one-file pipeline.
 The default yt-dlp recorder pipes the original stream through ffmpeg in stream-copy mode and writes
 45-minute Matroska segments. `live_segments` checkpoints each sequence and `ports.Archive.Append`
-adds a file without resending item metadata. Only after verification and `uploaded_at` persistence
-is the local segment deleted. Retries first upload uncompleted checkpoints; leftover numbered
-files without an uncompleted checkpoint stop the recorder instead of being overwritten.
+adds a file without resending item metadata; it refuses to replace a file with other content. Only
+after verification and `uploaded_at` persistence is the local segment deleted. Retries first upload
+uncompleted checkpoints; leftover numbered files without an uncompleted checkpoint stop the
+recorder instead of being overwritten.
 
 The live side-file stage parses only `live_chat.json` records published in the broadcast. The
 `livechat` core writes escaped offline HTML and a path-safe avatar zip; the avatar adapter downloads

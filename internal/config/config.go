@@ -44,6 +44,9 @@ type Threads struct {
 	Uploads int `yaml:"uploads"`
 	// Fragments is yt-dlp's concurrent fragment downloads per video (1–32).
 	Fragments int `yaml:"fragments"`
+	// Live is the number of live streams the server records in parallel (1–4),
+	// in addition to Downloads.
+	Live int `yaml:"live"`
 }
 
 // Log configures structured server logging.
@@ -165,7 +168,7 @@ func Default() Config {
 		DataCap: DataCap{Period: PeriodMonth},
 		Streams: "mux",
 		RAMDisk: "off",
-		Threads: Threads{Downloads: 1, Uploads: 1, Fragments: 1},
+		Threads: Threads{Downloads: 1, Uploads: 1, Fragments: 1, Live: 1},
 		RateLimit: RateLimit{
 			SleepRequests: Duration(1e9),
 			SleepMin:      Duration(5e9),
@@ -369,6 +372,8 @@ func (t Threads) validate() error {
 		return fmt.Errorf("%w: threads.uploads must be 1-8", ErrInvalid)
 	case t.Fragments < 1 || t.Fragments > 32:
 		return fmt.Errorf("%w: threads.fragments must be 1-32", ErrInvalid)
+	case t.Live < 1 || t.Live > 4:
+		return fmt.Errorf("%w: threads.live must be 1-4", ErrInvalid)
 	}
 	return nil
 }

@@ -44,6 +44,24 @@ jobs:
       - name: Test with race detector
         run: go test -race ./...
 
+  # The recorder relies on details of yt-dlp and ffmpeg, so it also runs with
+  # the real tools. The media comes from a loopback server.
+  live-recorder:
+    name: Live recorder with real tools
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install ffmpeg and yt-dlp
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+          pipx install yt-dlp==2026.12.12
+      - name: Record from a loopback server
+        run: go test -tags integration -run 'IntegrationRecord|IntegrationLive' ./internal/adapters/ytdlp/
+
   coverage:
     name: Coverage gate
     runs-on: ubuntu-latest
@@ -106,9 +124,9 @@ jobs:
         with:
           version: v2.20.5
           args: release --snapshot --clean --skip=publish
-      - name: Lint install.sh
+      - name: Lint the installer, the service scripts and the release check
         if: runner.os == 'Linux'
-        run: shellcheck -s sh deploy/install.sh
+        run: shellcheck -s sh deploy/get.sh deploy/install.sh deploy/freebsd/yt2aorg deploy/openrc/yt2aorg scripts/release-check.sh
       - name: Install, run and uninstall (sh)
         if: runner.os != 'Windows'
         shell: bash
@@ -129,6 +147,71 @@ jobs:
           export YT2AORG_DOWNLOAD_URL="file://$PWD/dist"
           sh deploy/install.sh --version "$version" --bin-dir "$RUNNER_TEMP/bin-setup" </dev/null
           "$RUNNER_TEMP/bin-setup/yt2aorg" version
+      # The keys are placeholders: without channels or jobs the server only
+      # checks that they exist and never contacts archive.org.
+      - name: Install, upgrade and remove the service (systemd)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          version=$(ls dist/yt2aorg_*_linux_amd64.tar.gz | sed 's/.*yt2aorg_\(.*\)_linux_amd64.tar.gz/\1/')
+          install_service() {
+            sudo env YT2AORG_DOWNLOAD_URL="file://$PWD/dist" \
+              sh deploy/install.sh --version "$version" --service </dev/null
+          }
+          expect_running() {
+            sleep 15
+            pid=$(systemctl show --property MainPID --value yt2aorg.service)
+            if ! systemctl is-active --quiet yt2aorg.service || sudo readlink "/proc/$pid/exe" | grep deleted; then
+              sudo journalctl --no-pager --unit yt2aorg.service
+              return 1
+            fi
+          }
+          install_service
+          printf '[s3]\naccess = placeholder\nsecret = placeholder\n' |
+            sudo install -o yt2aorg -g yt2aorg -m 0600 /dev/stdin /var/lib/yt2aorg/ia.ini
+          expect_running
+          # The new keys are a reason to restart the server. Without a reason
+          # it goes on, because a restart cuts off live recordings.
+          first=$pid
+          install_service
+          expect_running
+          test "$first" != "$pid"
+          second=$pid
+          install_service
+          expect_running
+          test "$second" = "$pid"
+          sudo sh deploy/install.sh --uninstall --service
+          test ! -e /etc/systemd/system/yt2aorg.service
+          test ! -e /usr/local/bin/yt2aorg
+      # As a new user does it: from a pipe, with real packages, a real build,
+      # yt-dlp and Deno. --source takes this commit instead of main.
+      - name: Install and remove everything with one command (get.sh)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          get() { cat deploy/get.sh | sh -s -- --source "$PWD" --bin-dir "$RUNNER_TEMP/get" --yes "$@"; }
+          get --dry-run
+          test ! -e "$RUNNER_TEMP/get"
+          get
+          "$RUNNER_TEMP/get/yt2aorg" version | grep "local-$(git rev-parse HEAD | cut -c 1-7)"
+          ffmpeg -version >/dev/null
+          get --uninstall
+          test ! -e "$RUNNER_TEMP/get/yt2aorg"
+          test -z "$(find /var/tmp/ /tmp/ "${TMPDIR:-/tmp}/" -maxdepth 1 -name 'yt2aorg-get.*')"
+      # sudo hides the Go of setup-go, so this can also download and verify Go.
+      # The second run leaves out --service: an installed service is removed too.
+      - name: Install and remove the service with one command (get.sh)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cat deploy/get.sh | sudo sh -s -- --source "$PWD" --yes --service
+          test -e /etc/systemd/system/yt2aorg.service
+          sudo test -x /var/lib/yt2aorg/bin/yt-dlp
+          cat deploy/get.sh | sudo sh -s -- --source "$PWD" --yes --uninstall
+          test ! -e /etc/systemd/system/yt2aorg.service
+          test ! -e /usr/local/bin/yt2aorg
+          sudo test -d /var/lib/yt2aorg
+          test -z "$(sudo find /var/tmp/ /tmp/ -maxdepth 1 -name 'yt2aorg-get.*')"
       - name: Install, run and uninstall (PowerShell)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -152,3 +235,36 @@ jobs:
           $null | pwsh -NoProfile -File ./deploy/install.ps1 -Version $version -BinDir $bin
           if ($LASTEXITCODE -ne 0) { throw "installer exited with $LASTEXITCODE" }
           & (Join-Path $bin 'yt2aorg.exe') version
+      # Runs in Windows PowerShell 5.1, as documented. The keys are
+      # placeholders, see the systemd step.
+      - name: Install, upgrade and remove the service (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem dist -Filter 'yt2aorg_*_windows_amd64.zip' | Select-Object -First 1
+          $version = $zip.Name -replace '^yt2aorg_(.*)_windows_amd64\.zip$', '$1'
+          $env:YT2AORG_DOWNLOAD_URL = ([Uri](Resolve-Path dist).Path).AbsoluteUri
+          $app = Join-Path $env:ProgramFiles 'YT2Aorg'
+          $serviceHome = Join-Path $env:ProgramData 'YT2Aorg'
+          New-Item -ItemType Directory -Force -Path (Join-Path $serviceHome 'bin') | Out-Null
+          Set-Content -LiteralPath (Join-Path $serviceHome 'ia.ini') -Encoding Ascii -Value '[s3]', 'access = placeholder', 'secret = placeholder'
+          # A service that was taken over could plant tools; the elevated installer must not run them.
+          Set-Content -LiteralPath (Join-Path $serviceHome 'bin\yt-dlp.exe') -Encoding Ascii -Value 'planted'
+
+          foreach ($run in 'install', 'upgrade') {
+            ./deploy/install.ps1 -Version $version -Service
+            Start-Sleep -Seconds 20
+            $service = Get-CimInstance Win32_Service -Filter "Name='YT2Aorg'"
+            $service | Format-List Name, State, ExitCode, StartName, PathName
+            if ([Environment]::GetEnvironmentVariable('Path', 'User').Split(';') -notcontains $app) { throw "${run}: not on the user PATH" }
+            if ($service.State -ne 'Running') { throw "${run}: the service does not run" }
+            if ($service.PathName -ne "`"$app\yt2aorg.exe`"") { throw "${run}: wrong service path" }
+            if ($service.StartName -ne 'NT AUTHORITY\LocalService') { throw "${run}: wrong service account" }
+            foreach ($tool in 'yt-dlp.exe', 'deno.exe') {
+              if (-not (Test-Path -LiteralPath (Join-Path $app "tools\bin\$tool"))) { throw "${run}: $tool is not in the tools directory" }
+              if (Test-Path -LiteralPath (Join-Path $serviceHome "bin\$tool")) { throw "${run}: $tool is in the service home" }
+            }
+          }
+          ./deploy/install.ps1 -Uninstall -Service
+          if (Get-Service -Name YT2Aorg -ErrorAction SilentlyContinue) { throw 'the service is still installed' }
+          if (Test-Path -LiteralPath (Join-Path $app 'yt2aorg.exe')) { throw 'uninstall failed' }

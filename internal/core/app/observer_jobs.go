@@ -1,0 +1,147 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+// errSettingsChanged ends a look at a video that the channel's settings no
+// longer ask for. The next look decides with the new ones.
+var errSettingsChanged = errors.New("channel settings changed during the check")
+
+// jobRescheduler is the optional store capability to move a waiting job.
+type jobRescheduler interface {
+	RescheduleJob(ctx context.Context, id string, notBefore time.Time) error
+}
+
+// observedJob is the job a video needs. size counts towards the daily limits.
+type observedJob struct {
+	kind      domain.JobKind
+	notBefore time.Time
+	size      int64
+}
+
+// enqueue creates the job, or adapts the unfinished one that is already there.
+// Only a new job counts towards the daily limits.
+func (s *channelScan) enqueue(
+	ctx context.Context,
+	video domain.ChannelObservation,
+	info domain.Info,
+	previous domain.Job,
+	want observedJob,
+) (domain.Job, error) {
+	// The requests took a while: a pause, a removal or new settings count now.
+	if err := s.reload(ctx); err != nil || s.stop {
+		return domain.Job{}, err
+	}
+	if selected, known := s.wanted(video, info); !selected || !known ||
+		!observedJobUnfinished(previous) && !observerQuotaAvailable(&s.channel, want.size) {
+		return domain.Job{}, errSettingsChanged
+	}
+	job, err := s.observer.Jobs.Enqueue(ctx, domain.Job{
+		URL: s.address(video),
+		Options: domain.JobOptions{
+			Collection: s.channel.Collection,
+			Fetch:      s.observer.Fetch,
+			Chat:       s.channel.Options.Chat,
+		},
+		Kind: want.kind, UserID: s.channel.UserID, ChatID: s.channel.ChatID,
+		NotBefore: want.notBefore,
+	})
+	if err != nil {
+		return domain.Job{}, err
+	}
+	if job.Existing {
+		s.report.Skipped++
+		return job, s.adapt(ctx, previous, job, want)
+	}
+	s.report.Queued++
+	countDaily(&s.channel, want.size)
+	return job, s.save(ctx)
+}
+
+// adapt gives an existing job that has not started the timing of this video. A
+// blocked live job that became a video job gets its first chance as one.
+func (s *channelScan) adapt(ctx context.Context, previous, job domain.Job, want observedJob) error {
+	converted := previous.ID == job.ID && previous.Kind != job.Kind
+	if job.Kind != want.kind || observedJobRunning(job) {
+		return nil
+	}
+	if converted && job.State == domain.JobBlocked {
+		return s.observer.Jobs.Retry(ctx, job.ID, want.notBefore)
+	}
+	now := s.observer.now()
+	moved := converted || want.kind == domain.JobLive && (want.notBefore.After(now) || job.NotBefore.After(now))
+	scheduler, ok := s.observer.Jobs.(jobRescheduler)
+	if !ok || !moved || job.State != domain.JobQueued || job.NotBefore.Equal(want.notBefore) {
+		return nil
+	}
+	return scheduler.RescheduleJob(ctx, job.ID, want.notBefore)
+}
+
+// latestJob returns the newest job for exactly this address, or a zero job. A
+// job of another user that was cancelled or failed is passed over: it says
+// nothing about what this channel's owner wants.
+func (s *channelScan) latestJob(ctx context.Context, url string) (domain.Job, error) {
+	const limit = 200
+	for offset := 0; ; offset += limit {
+		jobs, err := s.observer.Jobs.List(ctx, domain.JobFilter{Query: url},
+			domain.JobPage{Limit: limit, Offset: offset})
+		if err != nil {
+			return domain.Job{}, err
+		}
+		for _, job := range jobs {
+			if job.URL == url && (s.ownJob(job) || job.State != domain.JobCancelled && job.State != domain.JobFailed) {
+				return job, nil
+			}
+		}
+		if len(jobs) < limit {
+			return domain.Job{}, nil
+		}
+	}
+}
+
+// videoJob returns the newest job that matters for a video. One that ended
+// before this channel found the video does not.
+func (s *channelScan) videoJob(ctx context.Context, video domain.ChannelObservation) (domain.Job, error) {
+	job, err := s.latestJob(ctx, s.address(video))
+	if !streamVideo(video.Availability) && job.CreatedAt.Before(video.CreatedAt) && !observedJobUnfinished(job) {
+		return domain.Job{}, err
+	}
+	return job, err
+}
+
+func (s *channelScan) ownJob(job domain.Job) bool { return job.UserID == s.channel.UserID }
+
+// finishedByJob reports that a job has already decided about the video: it was
+// archived, failed for good or was cancelled by the user. A live job decides
+// only when it left a recording or was cancelled; otherwise the finished video
+// is archived instead. A skipped job says nothing: the archive is asked.
+func (s *channelScan) finishedByJob(ctx context.Context, job domain.Job) (bool, error) {
+	switch {
+	case job.State == domain.JobCancelled:
+		return true, nil
+	case job.Kind == domain.JobVideo:
+		return job.State == domain.JobDone || job.State == domain.JobFailed, nil
+	case job.State != domain.JobDone:
+		return false, nil
+	}
+	store, ok := s.observer.Jobs.(ports.LiveSegmentStore)
+	if !ok {
+		return false, nil
+	}
+	segments, err := store.ListLiveSegments(ctx, job.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, segment := range segments {
+		if !segment.UploadedAt.IsZero() {
+			return true, nil
+		}
+	}
+	return false, nil
+}

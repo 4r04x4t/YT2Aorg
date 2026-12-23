@@ -62,13 +62,18 @@ type Transport struct {
 	client  ports.TelegramClient
 	token   string
 	logger  *slog.Logger
+	gate    *tokenGate
+	// backoffBase and backoffMax pace startup retries.
+	backoffBase time.Duration
+	backoffMax  time.Duration
 
 	mu      sync.Mutex
 	handler UpdateHandler
 }
 
-// New creates a Telegram transport. The bot token is held only in process
-// memory and the Telegram webhook secret is derived from it.
+// New creates a Telegram transport. It makes no request, so Telegram may be
+// down; Run connects. The bot token is held only in process memory and the
+// Telegram webhook secret is derived from it.
 func New(token string, options ...Option) (*Transport, error) {
 	if token == "" {
 		return nil, errors.New("telegram bot token is empty")
@@ -78,19 +83,17 @@ func New(token string, options ...Option) (*Transport, error) {
 		option(&settings)
 	}
 	transport := &Transport{
-		token:  token,
-		logger: settings.logger,
+		token:       token,
+		logger:      settings.logger,
+		backoffBase: connectBackoffBase,
+		backoffMax:  connectBackoffMax,
 	}
 	transport.ensureLogger()
 	botOptions := []tgbot.Option{
+		tgbot.WithSkipGetMe(),
 		tgbot.WithWebhookSecretToken(WebhookSecret(token)),
 		tgbot.WithDefaultHandler(transport.handleUpdate),
-		tgbot.WithErrorsHandler(func(err error) {
-			transport.ensureLogger().Error(
-				"telegram worker failed",
-				"error_type", fmt.Sprintf("%T", err),
-			)
-		}),
+		tgbot.WithErrorsHandler(transport.workerFailed),
 	}
 	if settings.serverURL != "" {
 		botOptions = append(botOptions, tgbot.WithServerURL(settings.serverURL))
@@ -99,14 +102,27 @@ func New(token string, options ...Option) (*Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create Telegram client: %w", redactedError{cause: err, token: token})
 	}
-	transport.backend = backend
-	transport.client = newTelegramClient(
-		backend,
-		token,
-		&http.Client{Timeout: 30 * time.Second},
-		defaultMaxDocument,
-	)
+	transport.setBackend(backend, &http.Client{Timeout: 30 * time.Second})
 	return transport, nil
+}
+
+func (t *Transport) setBackend(backend telegramBackend, httpClient *http.Client) {
+	client := newTelegramClient(backend, t.token, httpClient, defaultMaxDocument)
+	t.backend, t.client, t.gate = backend, client, client.gate
+}
+
+// workerFailed receives the errors of the running bot, which retries by itself.
+// Only a token that Telegram no longer accepts ends the run.
+func (t *Transport) workerFailed(err error) {
+	if tokenRejected(err) {
+		t.gate.reject()
+		return
+	}
+	t.ensureLogger().Error(
+		"telegram worker failed",
+		"reason", failureReason(err),
+		"error_type", fmt.Sprintf("%T", err),
+	)
 }
 
 // Client returns the transport's small bot API used by the core use case.
@@ -114,7 +130,9 @@ func (t *Transport) Client() ports.TelegramClient { return t.client }
 
 // Run receives Telegram updates until ctx is cancelled. Long polling is used
 // when PublicURL is empty; webhook mode registers and verifies the secret
-// header through go-telegram/bot.
+// header through go-telegram/bot. An outage at startup is retried. When Telegram
+// rejects the token, Run logs that once, turns the bot off and returns nil, so
+// that the rest of the server keeps running.
 func (t *Transport) Run(ctx context.Context, handler UpdateHandler, options RunOptions) error {
 	if handler == nil {
 		return errors.New("telegram update handler is nil")
@@ -122,36 +140,41 @@ func (t *Transport) Run(ctx context.Context, handler UpdateHandler, options RunO
 	t.mu.Lock()
 	t.handler = handler
 	t.mu.Unlock()
+	run := t.runPolling
 	if options.PublicURL != "" {
-		return t.runWebhook(ctx, options)
+		run = func(ctx context.Context) error { return t.runWebhook(ctx, options) }
 	}
-	return t.runPolling(ctx)
+	err := run(ctx)
+	switch {
+	case errors.Is(err, errTokenRejected):
+		t.gate.reject()
+		t.ensureLogger().Error("telegram bot is off: Telegram rejected the bot token; " +
+			"get a valid token from BotFather, store it and restart the server")
+		return nil
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return nil
+	default:
+		return err
+	}
 }
 
 func (t *Transport) runPolling(ctx context.Context) error {
-	ok, err := t.backend.DeleteWebhook(ctx, &tgbot.DeleteWebhookParams{})
+	err := t.connect(ctx, "delete webhook", func(ctx context.Context) (bool, error) {
+		return t.backend.DeleteWebhook(ctx, &tgbot.DeleteWebhookParams{})
+	})
 	if err != nil {
-		return t.safeError("delete Telegram webhook", err)
-	}
-	if !ok {
-		return errors.New("delete Telegram webhook: request not accepted")
+		return err
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		t.backend.Start(runCtx)
-	}()
-	select {
-	case <-ctx.Done():
-		cancel()
-		<-done
-		return nil
-	case <-done:
-		cancel()
-		if ctx.Err() == nil {
-			return errors.New("telegram long polling stopped")
-		}
+	defer cancel()
+	t.gate.onReject(cancel)
+	t.backend.Start(runCtx)
+	switch {
+	case t.gate.isRejected():
+		return errTokenRejected
+	case ctx.Err() == nil:
+		return errors.New("telegram long polling stopped")
+	default:
 		return nil
 	}
 }
@@ -176,16 +199,14 @@ func (t *Transport) prepareWebhook(
 	if listen == "" {
 		listen = "127.0.0.1:8090"
 	}
-	secret := WebhookSecret(t.token)
-	ok, err := t.backend.SetWebhook(ctx, &tgbot.SetWebhookParams{
-		URL:         options.PublicURL,
-		SecretToken: secret,
+	err := t.connect(ctx, setWebhookOperation, func(ctx context.Context) (bool, error) {
+		return t.backend.SetWebhook(ctx, &tgbot.SetWebhookParams{
+			URL:         options.PublicURL,
+			SecretToken: WebhookSecret(t.token),
+		})
 	})
 	if err != nil {
-		return nil, nil, t.safeError("set Telegram webhook", err)
-	}
-	if !ok {
-		return nil, nil, errors.New("set Telegram webhook: request not accepted")
+		return nil, nil, err
 	}
 	listener, err := net.Listen("tcp", listen)
 	if err != nil {
@@ -194,6 +215,7 @@ func (t *Transport) prepareWebhook(
 	server := &http.Server{
 		Handler:           t.webhookHandler(t.backend.WebhookHandler()),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       30 * time.Second,
 	}
@@ -204,16 +226,16 @@ func (t *Transport) webhookHandler(next http.Handler) http.Handler {
 	secret := []byte(WebhookSecret(t.token))
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			refuseRequest(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		provided := []byte(request.Header.Get("X-Telegram-Bot-Api-Secret-Token"))
 		if subtle.ConstantTimeCompare(provided, secret) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			refuseRequest(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		if request.ContentLength > maxWebhookBody {
-			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			refuseRequest(w, "request too large", http.StatusRequestEntityTooLarge)
 			return
 		}
 		body := http.MaxBytesReader(w, request.Body, maxWebhookBody)
@@ -239,10 +261,18 @@ func (t *Transport) webhookHandler(next http.Handler) http.Handler {
 	})
 }
 
+// refuseRequest answers without waiting for the rest of the body, which an
+// unauthorized client could hold back to keep the connection open.
+func refuseRequest(w http.ResponseWriter, message string, status int) {
+	w.Header().Set("Connection", "close")
+	http.Error(w, message, status)
+}
+
 func (t *Transport) waitWebhook(ctx context.Context, server *http.Server, listener net.Listener) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	botDone := make(chan struct{})
 	serverDone := make(chan error, 1)
+	t.gate.onReject(cancel)
 	go func() {
 		defer close(botDone)
 		t.backend.StartWebhook(runCtx)
@@ -255,7 +285,10 @@ func (t *Transport) waitWebhook(ctx context.Context, server *http.Server, listen
 	select {
 	case <-ctx.Done():
 	case <-botDone:
-		if ctx.Err() == nil {
+		switch {
+		case t.gate.isRejected():
+			runErr = errTokenRejected
+		case ctx.Err() == nil:
 			runErr = errors.New("telegram webhook worker stopped")
 		}
 	case serveErr := <-serverDone:
@@ -267,7 +300,7 @@ func (t *Transport) waitWebhook(ctx context.Context, server *http.Server, listen
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("stop Telegram webhook server: %w", err))
+		runErr = errors.Join(runErr, fmt.Errorf("stop Telegram webhook server: %w", err), server.Close())
 	}
 	<-botDone
 	return runErr
@@ -293,16 +326,9 @@ func (t *Transport) handleUpdate(ctx context.Context, _ *tgbot.Bot, update *mode
 	}
 }
 
-func (t *Transport) safeError(operation string, err error) error {
-	return fmt.Errorf("%s: %w", operation, redactedError{cause: err, token: t.token})
-}
-
 func newTransport(backend telegramBackend, token string) *Transport {
-	transport := &Transport{
-		backend: backend,
-		client:  newTelegramClient(backend, token, &http.Client{Timeout: 5 * time.Second}, defaultMaxDocument),
-		token:   token,
-	}
+	transport := &Transport{token: token, backoffBase: time.Millisecond, backoffMax: 5 * time.Millisecond}
+	transport.setBackend(backend, &http.Client{Timeout: 5 * time.Second})
 	return transport
 }
 

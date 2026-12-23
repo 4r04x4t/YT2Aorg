@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,8 @@ type fakeConfig struct {
 	Log     string                  `json:"log"` // one JSON array of arguments per line
 	Default fakeResponse            `json:"default"`
 	ByURL   map[string]fakeResponse `json:"byURL"`
+	// NoFormats, when set, answers every call with --ignore-no-formats-error.
+	NoFormats *fakeResponse `json:"noFormats"`
 }
 
 func TestMain(m *testing.M) {
@@ -45,6 +48,9 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(pidFile, []byte(fmt.Sprint(os.Getpid())), 0o600) //nolint:gosec // test helper, path from the test
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	}
+	if cfg := os.Getenv(fakeLiveEnv); cfg != "" {
+		os.Exit(fakeLiveMain(cfg, os.Args[1:]))
 	}
 	if cfg := os.Getenv(fakeFFmpegEnv); cfg != "" {
 		os.Exit(fakeFFmpegMain(cfg, os.Args[1:]))
@@ -124,9 +130,16 @@ func fakeMain(cfgPath string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
 	}
+	if err := fakeUseCookies(cfg.Log, argValue(args, "--cookies")); err != nil {
+		fmt.Fprintln(os.Stderr, "fake:", err)
+		return 99
+	}
 	resp, ok := cfg.ByURL[args[len(args)-1]]
 	if !ok {
 		resp = cfg.Default
+	}
+	if cfg.NoFormats != nil && slices.Contains(args, "--ignore-no-formats-error") {
+		resp = *cfg.NoFormats
 	}
 	if err := fakeAct(resp, argValue(args, "-P")); err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)

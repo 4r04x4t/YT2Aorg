@@ -23,6 +23,8 @@ type fakeLiveRecorder struct {
 	liveStart       bool
 	chatFile        bool
 	unknownCoverage bool
+	// interruptions is how many recordings stop before the stream ends.
+	interruptions int
 }
 
 func livePublicInfo(url string) domain.Info {
@@ -74,7 +76,7 @@ func (r *fakeLiveRecorder) Record(
 		CoverageKnown:   !r.unknownCoverage,
 		LiveFromStart:   r.liveStart,
 		FirstCapturedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-		Ended:           true,
+		Ended:           index >= r.interruptions,
 	}
 	if r.unknownCoverage {
 		result.FirstCapturedAt = time.Time{}
@@ -161,6 +163,17 @@ func (a *liveArchive) Verify(_ context.Context, item domain.Item) error {
 	return nil
 }
 
+func (a *liveArchive) Present(_ context.Context, item domain.Item) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, file := range item.Files {
+		if !a.files[file.Name] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 type liveFetchResolver struct {
 	*fakeResolver
 	fetch domain.FetchOptions
@@ -196,54 +209,43 @@ func (r *changingLiveResolver) Probe(ctx context.Context, url string, fetch doma
 }
 
 func TestLiveArchiverBlocksPublicationWhenAccessChanges(t *testing.T) {
-	for _, ancillary := range []bool{false, true} {
-		t.Run(fmt.Sprintf("ancillary=%t", ancillary), func(t *testing.T) {
-			store := openDispatchStore(t, time.Now)
-			job, err := store.Enqueue(t.Context(), domain.Job{
-				ID: "live-changing", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			resolver := &changingLiveResolver{
-				fakeResolver: &fakeResolver{infos: map[string]domain.Info{job.URL: livePublicInfo(job.URL)}},
-				changeAt:     3,
-			}
-			batch := []int{1, 2}
-			if ancillary {
-				batch = []int{1}
-			}
-			recorder := &fakeLiveRecorder{batches: [][]int{batch}, chatFile: ancillary}
-			archive := &liveArchive{files: make(map[string]bool)}
-			runner := LiveArchiver{
-				Job: job, Recorder: recorder, Resolver: resolver, Archive: archive,
-				Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(), Chat: domain.ChatMessages,
-				ChatProcessor: &livechat.Processor{},
-			}
-			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			requireLiveResult(t, report, StatusBlocked)
-			if !errors.Is(report.Results[0].Err, domain.ErrMembersOnly) {
-				t.Fatalf("result = %+v", report.Results[0])
-			}
-			if len(archive.uploads) != 1 || len(archive.appends) != 0 {
-				t.Fatalf("restricted content published: uploads=%d appends=%d", len(archive.uploads), len(archive.appends))
-			}
-			if !ancillary {
-				segments, err := store.ListLiveSegments(t.Context(), job.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(segments) != 2 || !segments[1].UploadedAt.IsZero() {
-					t.Fatalf("restricted segment checkpoint = %+v", segments)
-				}
-				if _, err := os.Stat(segments[1].Path); err != nil {
-					t.Fatalf("restricted segment not retained: %v", err)
-				}
-			}
-		})
+	store := openDispatchStore(t, time.Now)
+	job, err := store.Enqueue(t.Context(), domain.Job{
+		ID: "live-changing", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &changingLiveResolver{
+		fakeResolver: &fakeResolver{infos: map[string]domain.Info{job.URL: livePublicInfo(job.URL)}},
+		changeAt:     3,
+	}
+	archive := &liveArchive{files: make(map[string]bool)}
+	runner := LiveArchiver{
+		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1, 2}}}, Resolver: resolver, Archive: archive,
+		Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(), Chat: domain.ChatMessages,
+		ChatProcessor: &livechat.Processor{},
+	}
+	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusBlocked)
+	if !errors.Is(report.Results[0].Err, domain.ErrMembersOnly) {
+		t.Fatalf("result = %+v", report.Results[0])
+	}
+	if len(archive.uploads) != 1 || len(archive.appends) != 0 {
+		t.Fatalf("restricted content published: uploads=%d appends=%d", len(archive.uploads), len(archive.appends))
+	}
+	segments, err := store.ListLiveSegments(t.Context(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segments) != 2 || !segments[1].UploadedAt.IsZero() {
+		t.Fatalf("restricted segment checkpoint = %+v", segments)
+	}
+	if _, err := os.Stat(segments[1].Path); err != nil {
+		t.Fatalf("restricted segment not retained: %v", err)
 	}
 }
 
@@ -292,7 +294,7 @@ func TestLiveArchiverRechecksAccessBeforeRecoveringSegment(t *testing.T) {
 			archive := &liveArchive{files: make(map[string]bool)}
 			runner := LiveArchiver{
 				Job: job, Recorder: recorder, Resolver: resolver, Archive: archive,
-				Segments: store, Items: fakeItems{}, WorkDir: work,
+				Segments: store, Items: fakeItems{}, WorkDir: work, MaxTries: 1,
 			}
 			report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
 			if err != nil {
@@ -488,9 +490,9 @@ func TestLiveArchiverRecoversOwnIncompleteItem(t *testing.T) {
 		files: make(map[string]bool), appendFails: 1,
 	}}
 	runner := LiveArchiver{
-		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1}, {}}},
+		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1}, {}}, interruptions: 1},
 		Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: livePublicInfo(job.URL)}},
-		Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
+		Archive:  archive, Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(), MaxTries: 1,
 	}
 	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{FillIncomplete: true})
 	if err != nil {
@@ -526,18 +528,18 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	info.LiveStatus = "is_live"
 	resolver := &fakeResolver{infos: map[string]domain.Info{job.URL: info}}
 	recorder := &fakeLiveRecorder{
-		batches:   [][]int{{1, 2}, {3}},
-		liveStart: true,
+		batches:   [][]int{{1, 2}, {}, {3}},
+		liveStart: true, interruptions: 2,
 	}
 	archive := &liveArchive{
 		files:       make(map[string]bool),
-		appendFails: 1,
+		appendFails: 2,
 	}
 	var done Event
 	runner := LiveArchiver{
 		Job: job, Recorder: recorder, Resolver: resolver, Archive: archive,
 		Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(),
-		SegmentDuration: 30 * time.Minute,
+		SegmentDuration: 30 * time.Minute, MaxTries: 1,
 		OnEvent: func(event Event) {
 			if event.Kind == EventDone {
 				done = event
@@ -560,7 +562,7 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	}
 
 	archive.mu.Lock()
-	archive.appendFails = 1
+	archive.appendFails = 2
 	archive.mu.Unlock()
 	report, err = runner.ArchiveMany(t.Context(), []string{job.URL}, jobOptions(job.Options))
 	if err != nil {
@@ -570,8 +572,8 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	recorder.mu.Lock()
 	requests := len(recorder.requests)
 	recorder.mu.Unlock()
-	if requests != 1 {
-		t.Fatalf("recordings started despite failed recovery: %d", requests)
+	if requests != 2 {
+		t.Fatalf("recordings = %d; a failed upload must not keep the stream from being recorded", requests)
 	}
 
 	report, err = runner.ArchiveMany(t.Context(), []string{job.URL}, jobOptions(job.Options))
@@ -589,11 +591,11 @@ func TestLiveArchiverRetriesOnlyFailedSegment(t *testing.T) {
 	uploads, appends := len(archive.uploads), len(archive.appends)
 	data := append([]string(nil), archive.appendData...)
 	archive.mu.Unlock()
-	if uploads != 1 || appends != 4 || len(data) != 2 || data[0] != "original segment" {
+	if uploads != 1 || appends != 6 || len(data) != 2 || data[0] != "original segment" {
 		t.Fatalf("uploads=%d appends(attempts)=%d data=%q", uploads, appends, data)
 	}
 	recorder.mu.Lock()
-	resume := recorder.requests[1].ResumeSequence
+	resume := recorder.requests[2].ResumeSequence
 	recorder.mu.Unlock()
 	if resume != 3 {
 		t.Fatalf("resume sequence = %d, want 3", resume)

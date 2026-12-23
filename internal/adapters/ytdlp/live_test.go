@@ -1,13 +1,13 @@
 package ytdlp
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,153 +16,283 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
-func TestLiveFFmpegRejectsSingleStreamInput(t *testing.T) {
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg is not installed")
+func TestRecordSeparateFormatsFromTheStart(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t, []fakeRun{{Fragments: 10}}, []fakeRun{{Fragments: 10}})
+	result := setup.mustRecord()
+	if !result.Ended || !result.CoverageKnown || !result.LiveFromStart || !result.FirstCapturedAt.Equal(liveBegan) {
+		t.Errorf("result = %+v", result)
 	}
+	setup.checkTaken(20)
+	if len(setup.taken) != 3 {
+		t.Fatalf("segments = %d, want 3", len(setup.taken))
+	}
+	last := setup.taken[2]
+	if !last.StartedAt.Equal(liveBegan.Add(16*time.Second)) || !last.EndedAt.Equal(liveBegan.Add(20*time.Second)) {
+		t.Errorf("last segment covers %s to %s", last.StartedAt, last.EndedAt)
+	}
+	if !last.CoverageKnown || !last.LiveFromStart || !last.CapturedAt.Equal(liveBegan) || last.JobID != "job" || last.Size == 0 {
+		t.Errorf("last segment = %+v", last.LiveSegment)
+	}
+	if files := setup.files(); len(files) != 0 {
+		t.Errorf("files left: %q", files)
+	}
+	if calls := setup.recordings(); len(calls) != 1 {
+		t.Errorf("ffmpeg ran %d times, want once", len(calls))
+	}
+}
+
+// Fragments of two processes in one directory would replace each other, and a
+// fragment left by an earlier recording would be taken for a new one.
+func TestRecordGivesEveryProcessItsOwnEmptyDirectory(t *testing.T) {
+	before, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup := newLiveSetup(t, []fakeRun{{Fragments: 6}, {Fragments: 8}}, []fakeRun{{Fragments: 6}, {Fragments: 8}})
+	setup.site.Probes = []fakeProbe{liveProbe("is_live"), liveProbe("is_live"), liveProbe("post_live")}
+	setup.request.Chat = domain.ChatMessages
+	for index := range setup.site.Probes {
+		setup.site.Probes[index].Chat = true
+	}
+	setup.mustRecord()
+	// macOS reports the directory of a process without symbolic links, Windows
+	// the way it was given, even with the short name of a user.
+	resolved, err := filepath.EvalSymlinks(setup.request.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, call := range setup.calls("yt-dlp") {
+		if seen[call.Dir] {
+			t.Errorf("directory %s was used twice", call.Dir)
+		}
+		seen[call.Dir] = true
+		resumes := slices.Contains(call.Args, "--keep-fragments")
+		if want := map[bool]int{true: 2}[resumes]; call.Files != want {
+			t.Errorf("directory had %d files at the start, want %d: %q", call.Files, want, call.Args)
+		}
+		inside := func(dir string) bool { return strings.HasPrefix(call.Dir, dir+string(filepath.Separator)) }
+		if !inside(setup.request.Dir) && !inside(resolved) {
+			t.Errorf("process ran in %s, outside the work directory", call.Dir)
+		}
+	}
+	after, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Errorf("the recorder changed its own working directory: %v", after)
+	}
+}
+
+// Exit status 0 only means that nothing new came for a while.
+func TestRecordContinuesWhenTheStreamIsStillLive(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t,
+		[]fakeRun{quiet(10), quiet(17), quiet(25)}, []fakeRun{quiet(10), quiet(17), quiet(25)})
+	setup.site.Probes = []fakeProbe{liveProbe("is_live"), liveProbe("is_live"), liveProbe("is_live"), liveProbe("post_live")}
+	result := setup.mustRecord()
+	if !result.Ended || !result.CoverageKnown || !result.LiveFromStart {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(50)
+	resumed := setup.callsWith("yt-dlp", "--keep-fragments")
+	if len(resumed) < 2 {
+		t.Fatalf("resumed downloads = %d, want at least 2", len(resumed))
+	}
+	for _, segment := range setup.taken[1:] {
+		first := segment.StartedAt
+		previous := setup.taken[segment.Sequence-2].EndedAt
+		if previous.Sub(first) > setup.limits.overlap+2*time.Second {
+			t.Errorf("segment %d repeats %s", segment.Sequence, previous.Sub(first))
+		}
+	}
+}
+
+// A pause without new media must not publish the overlap as a new segment.
+func TestRecordDropsARoundWithoutNewMedia(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t, []fakeRun{quiet(10)}, []fakeRun{quiet(10)})
+	setup.site.Probes = []fakeProbe{liveProbe("is_live"), liveProbe("is_live"), liveProbe("post_live")}
+	result := setup.mustRecord()
+	if !result.Ended || !result.CoverageKnown {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(20)
+	if len(setup.taken) != 3 || len(setup.recordings()) != 2 {
+		t.Errorf("segments = %d, recordings = %d", len(setup.taken), len(setup.recordings()))
+	}
+	if files := setup.files(); len(files) != 0 {
+		t.Errorf("files left: %q", files)
+	}
+}
+
+func TestRecordReturnsWhenALiveStreamServesNothingNew(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t, []fakeRun{quiet(10)}, []fakeRun{quiet(10)})
+	setup.site.Probes = []fakeProbe{liveProbe("is_live")}
+	result := setup.mustRecord()
+	if result.Ended || result.Files != nil {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(20)
+}
+
+// When one format disappears, the other goes on alone. Nothing of that may be
+// published, and the missing part has to be fetched again.
+func TestRecordNeverPublishesOneStreamAlone(t *testing.T) {
+	t.Parallel()
+	const large = 200 << 10 // more than the pipes hold, like real video
+	setup := newLiveSetup(t, []fakeRun{{Fragments: 100, Pad: large}}, []fakeRun{{Fragments: 45}})
+	setup.request.SegmentDuration = 40 * time.Second
+	other := []liveFormat{dashFormat(liveVideoID, "avc1", "none"), dashFormat("251", "none", "opus")}
+	setup.site.Formats[exactFormat("251")] = fakeFormat{Kinds: []string{"audio"}, Fragment: 2, Runs: []fakeRun{{Fragments: 100}}}
+	setup.site.Probes = []fakeProbe{
+		liveProbe("is_live"),
+		// Without a pause the video would go on alone for a second.
+		{Status: "is_live", Release: liveBegan.Unix(), Formats: other, Delay: "1s"},
+		{Status: "post_live", Release: liveBegan.Unix(), Formats: other},
+	}
+	result := setup.mustRecord()
+	if !result.Ended {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(200)
+	for _, segment := range setup.taken {
+		video, audio := packetEnd(segment.packets, "video"), packetEnd(segment.packets, "audio")
+		if difference := video - audio; math.Abs(difference) > liveSkew {
+			t.Errorf("segment %d: video ends at %.1f, audio at %.1f", segment.Sequence, video, audio)
+		}
+	}
+}
+
+func packetEnd(packets []fakePacket, kind string) float64 {
+	end := 0.0
+	for _, packet := range packets {
+		if packet.kind == kind {
+			end = max(end, packet.start+packet.duration)
+		}
+	}
+	return end
+}
+
+func TestRecordStreamsWithOneKindOfMedia(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
-		name       string
-		video      bool
-		audio      bool
-		wantOutput bool
+		name   string
+		format liveFormat
+		kind   string
+		maps   string
 	}{
-		{name: "video and audio", video: true, audio: true, wantOutput: true},
-		{name: "video only", video: true},
-		{name: "audio only", audio: true},
+		{"audio only", dashFormat(liveAudioID, "none", "mp4a"), "audio", "0:a:0"},
+		{"video only", dashFormat(liveVideoID, "avc1", "none"), "video", "0:v:0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			args := []string{"-hide_banner", "-loglevel", "error"}
-			if tc.video {
-				args = append(args, "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5")
+			setup := newLiveSetup(t, []fakeRun{{Fragments: 6}}, []fakeRun{{Fragments: 6}})
+			for index := range setup.site.Probes {
+				setup.site.Probes[index].Formats = []liveFormat{tc.format}
 			}
-			if tc.audio {
-				args = append(args, "-f", "lavfi", "-i", "sine=frequency=1000")
+			if result := setup.mustRecord(); !result.Ended || !result.LiveFromStart {
+				t.Errorf("result = %+v", result)
 			}
-			args = append(args, "-t", "1")
-			if tc.video {
-				args = append(args, "-c:v", "mpeg2video")
+			if len(setup.taken) != 2 || packetEnd(setup.taken[1].packets, tc.kind) != 4 {
+				t.Errorf("segments = %+v", setup.taken)
 			}
-			if tc.audio {
-				args = append(args, "-c:a", "mp2")
-			}
-			args = append(args, "-f", "mpegts", "pipe:1")
-			fixture := exec.CommandContext(ctx, ffmpeg, args...) //nolint:gosec // test executable and fixed arguments
-			var media, fixtureErr bytes.Buffer
-			fixture.Stdout, fixture.Stderr = &media, &fixtureErr
-			if err := fixture.Run(); err != nil {
-				t.Fatalf("create fixture: %v: %s", err, fixtureErr.String())
-			}
-			request := ports.LiveRecordRequest{
-				ID: "video", Dir: t.TempDir(), SegmentDuration: time.Minute, ResumeSequence: 1,
-			}
-			cmd := exec.CommandContext(ctx, ffmpeg, liveFFmpegArgs(request)...) //nolint:gosec // test executable and generated arguments
-			cmd.Stdin = &media
-			output, err := cmd.CombinedOutput()
-			if (err == nil) != tc.wantOutput {
-				t.Fatalf("ffmpeg error = %v, output = %s", err, output)
-			}
-			segments, err := closedLiveSegments(request.Dir, request.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (len(segments) > 0) != tc.wantOutput {
-				t.Fatalf("segments = %+v, want output %t", segments, tc.wantOutput)
-			}
-			if tc.wantOutput {
-				for _, stream := range []string{"0:v:1", "0:a:1"} {
-					check := exec.CommandContext(ctx, ffmpeg, //nolint:gosec // test executable and generated arguments
-						"-v", "error", "-i", segments[0].path, "-map", stream, "-f", "null", "-")
-					if output, err := check.CombinedOutput(); err == nil {
-						t.Fatalf("unexpected duplicate stream %s: %s", stream, output)
-					}
-				}
+			if got := argValue(setup.recordings()[0].Args, "-map"); got != tc.maps {
+				t.Errorf("map = %q, want %q", got, tc.maps)
 			}
 		})
 	}
 }
 
-func TestRecordPipesYtDlpIntoSegmentingFFmpeg(t *testing.T) {
+func TestRecordFailsWhenAnAnnouncedStreamIsMissing(t *testing.T) {
 	t.Parallel()
-
-	request := ports.LiveRecordRequest{
-		JobID: "job", ID: "video", URL: "https://example.test/live",
-		Dir: t.TempDir(), SegmentDuration: 30 * time.Minute, ResumeSequence: 1,
-		Chat: domain.ChatMessages,
+	setup := newLiveSetup(t, []fakeRun{{Fragments: 6}}, []fakeRun{{Fragments: 6}})
+	setup.site.Formats[exactFormat(liveAudioID)] = setup.site.Formats[exactFormat(liveVideoID)]
+	_, err := setup.record(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "matches no streams") {
+		t.Fatalf("error = %v", err)
 	}
-	chatPath := filepath.Join(request.Dir, "video.live_chat.json")
-	if err := os.WriteFile(chatPath, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runner := fakeLiveRunner(t, fakeFFmpegConfig{Segments: 2})
-	var sequences []int
-	result, err := runner.Record(t.Context(), request,
-		func(_ context.Context, segment domain.LiveSegment) error {
-			if segment.CoverageKnown || segment.LiveFromStart || !segment.CapturedAt.IsZero() {
-				t.Fatalf("recorder invented segment coverage: %+v", segment)
-			}
-			sequences = append(sequences, segment.Sequence)
-			return os.Remove(segment.Path)
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.CoverageKnown || result.LiveFromStart || !result.FirstCapturedAt.IsZero() ||
-		!result.Ended || len(sequences) != 2 ||
-		sequences[0] != 1 || sequences[1] != 2 || len(result.Files) != 1 ||
-		result.Files[0].Name != filepath.Base(chatPath) {
-		t.Fatalf("result=%+v sequences=%v", result, sequences)
+	if len(setup.taken) != 0 || len(setup.recordings()) != 1 {
+		t.Errorf("segments = %d, recordings = %d", len(setup.taken), len(setup.recordings()))
 	}
 }
 
-func TestRecordPreservesUnrecoveredSegment(t *testing.T) {
-	request := liveTestRequest(t)
-	path := filepath.Join(request.Dir, request.ID+"-000001.mkv")
-	if err := os.WriteFile(path, []byte("unrecovered"), 0o600); err != nil {
-		t.Fatal(err)
+// Live HLS has no beginning to go back to. yt-dlp merges it itself.
+func TestRecordMergedStreamFromNow(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t, nil, nil)
+	formats := []liveFormat{
+		{ID: "hlsV", Protocol: "m3u8_native", Video: "avc1", Audio: "none"},
+		{ID: "hlsA", Protocol: "m3u8_native", Video: "none", Audio: "mp4a"},
 	}
-	runner := fakeLiveRunner(t, fakeFFmpegConfig{Segments: 1})
-	_, err := runner.Record(t.Context(), request, func(context.Context, domain.LiveSegment) error {
-		t.Fatal("unrecovered segment was reported as newly recorded")
-		return nil
-	})
-	if err == nil || !strings.Contains(err.Error(), "unrecovered segment") {
-		t.Fatalf("record with leftover file = %v", err)
+	selector := exactFormat("hlsV") + "+" + exactFormat("hlsA")
+	setup.site.Formats = map[string]fakeFormat{selector: {
+		Kinds: []string{"video", "audio"}, Begin: 5000, Fragment: 2, Runs: []fakeRun{{Fragments: 6}},
+	}}
+	setup.site.Probes = []fakeProbe{
+		{Status: "is_live", NeedsNow: true, Formats: formats},
+		{Status: "is_live", Formats: formats},
+		{Error: "The channel is not currently live"},
 	}
-	content, err := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir
-	if err != nil || string(content) != "unrecovered" {
-		t.Fatalf("leftover segment was changed: %q, %v", content, err)
+	before := time.Now().Add(-time.Second)
+	result := setup.mustRecord()
+	if !result.Ended || !result.CoverageKnown || result.LiveFromStart || result.FirstCapturedAt.Before(before) {
+		t.Errorf("result = %+v", result)
+	}
+	if len(setup.taken) != 2 || setup.taken[1].StartedAt.Sub(setup.taken[0].StartedAt) != 8*time.Second {
+		t.Fatalf("segments = %+v", setup.taken)
+	}
+	recording := setup.recordings()[0].Args
+	if slices.Contains(recording, "-copyts") || !strings.Contains(strings.Join(recording, " "), "-map 0:v:0 -map 0:a:0") {
+		t.Errorf("ffmpeg arguments = %q", recording)
+	}
+	for _, call := range setup.downloads() {
+		if !slices.Contains(call.Args, "--no-live-from-start") {
+			t.Errorf("download arguments = %q", call.Args)
+		}
 	}
 }
 
-func TestRecordPropagatesFFmpegAndCallbackFailures(t *testing.T) {
+func TestRecordReportsTheGapOfAStreamThatCannotBeRewound(t *testing.T) {
 	t.Parallel()
+	setup := newLiveSetup(t, nil, nil)
+	formats := []liveFormat{{ID: "hls", Protocol: "m3u8_native", Video: "avc1", Audio: "mp4a"}}
+	setup.site.Formats = map[string]fakeFormat{exactFormat("hls"): {
+		Kinds: []string{"video", "audio"}, Fragment: 2, Runs: []fakeRun{{Fragments: 4}},
+	}}
+	live, over := fakeProbe{Status: "is_live", Formats: formats}, fakeProbe{Status: "was_live", Formats: formats}
+	setup.site.Probes = []fakeProbe{live, live, over}
+	result := setup.mustRecord()
+	if !result.Ended || result.CoverageKnown || result.LiveFromStart {
+		t.Errorf("result = %+v", result)
+	}
+	if len(setup.taken) != 2 || !setup.taken[0].CoverageKnown || setup.taken[1].CoverageKnown {
+		t.Errorf("segments = %+v", setup.taken)
+	}
+}
 
-	t.Run("ffmpeg", func(t *testing.T) {
-		runner := fakeLiveRunner(t, fakeFFmpegConfig{Exit: 4, Stderr: "mux failed"})
-		_, err := runner.Record(t.Context(), liveTestRequest(t),
-			func(context.Context, domain.LiveSegment) error { return nil })
-		if err == nil {
-			t.Fatal("ffmpeg failure ignored")
-		}
-	})
-
-	t.Run("segment callback", func(t *testing.T) {
-		runner := fakeLiveRunner(t, fakeFFmpegConfig{Segments: 1})
-		callbackErr := errors.New("append failed")
-		_, err := runner.Record(t.Context(), liveTestRequest(t),
-			func(context.Context, domain.LiveSegment) error { return callbackErr })
-		if !errors.Is(err, callbackErr) {
-			t.Fatalf("callback error = %v", err)
-		}
-	})
+// The second pipe does not exist on Windows; the loopback input must give the
+// same result everywhere.
+func TestRecordThroughLoopbackInput(t *testing.T) {
+	goroutines := runtime.NumGoroutine()
+	setup := newLiveSetup(t, []fakeRun{quiet(10), quiet(17)}, []fakeRun{quiet(10), quiet(17)})
+	setup.site.Probes = []fakeProbe{liveProbe("is_live"), liveProbe("is_live"), liveProbe("post_live")}
+	setup.limits.pipe = newHTTPInput
+	setup.request.SegmentDuration = 20 * time.Second // the sockets hold much more than pipes
+	if result := setup.mustRecord(); !result.Ended || !result.LiveFromStart {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(34)
+	setup.checkNothingLeft(goroutines)
+	if got := strings.Join(setup.recordings()[0].Args, " "); !strings.Contains(got, "-i http://127.0.0.1:") {
+		t.Errorf("ffmpeg arguments = %s", got)
+	}
 }
 
 func TestRecordRejectsUnsafeVideoIDsBeforeCreatingFiles(t *testing.T) {
 	t.Parallel()
-
 	ids := []string{
 		"../escape", `..\escape`, "/absolute", `C:\absolute`, "video%06d",
 		"video%(title)s", "video\nname", "..", ".hidden", "video.",
@@ -186,90 +316,15 @@ func TestRecordRejectsUnsafeVideoIDsBeforeCreatingFiles(t *testing.T) {
 	}
 }
 
-func TestValidateLiveRequestAcceptsPortableVideoIDs(t *testing.T) {
+// Record itself, with the limits of the real program.
+func TestRecordWithDefaultLimits(t *testing.T) {
 	t.Parallel()
-
-	for _, id := range []string{"abcdefghijk", "clip-123_45", "clip.v1", "COM10", "árvíz123"} {
-		t.Run(id, func(t *testing.T) {
-			request := ports.LiveRecordRequest{
-				JobID: "job", ID: id, URL: "https://example.test/live",
-				Dir: "work", SegmentDuration: time.Minute, ResumeSequence: 1,
-			}
-			if err := validateLiveRequest(request); err != nil {
-				t.Fatalf("portable ID rejected: %v", err)
-			}
-		})
+	setup := newLiveSetup(t, []fakeRun{{Fragments: 5}}, []fakeRun{{Fragments: 5}})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	result, err := setup.runner().Record(ctx, setup.request, setup.accept)
+	if err != nil || !result.Ended {
+		t.Fatalf("result = %+v, %v", result, err)
 	}
-}
-
-func TestLiveTemplatesEscapeWorkDirectory(t *testing.T) {
-	dir := filepath.Join("work %(title)s", "100%")
-	request := ports.LiveRecordRequest{
-		ID: "video", Dir: dir, SegmentDuration: time.Minute,
-		ResumeSequence: 1, Chat: domain.ChatMessages,
-	}
-	escapedDir := filepath.Join("work %%(title)s", "100%%")
-	ytArgs := liveYtDlpArgs(request)
-	wantSubtitle := "subtitle:" + filepath.Join(escapedDir, "video.%(ext)s")
-	found := false
-	for _, arg := range ytArgs {
-		if arg == wantSubtitle {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("yt-dlp args %q lack subtitle template %q", ytArgs, wantSubtitle)
-	}
-	ffArgs := liveFFmpegArgs(request)
-	wantSegment := filepath.Join(escapedDir, "video-%06d.mkv")
-	if got := ffArgs[len(ffArgs)-1]; got != wantSegment {
-		t.Errorf("ffmpeg template = %q, want %q", got, wantSegment)
-	}
-}
-
-func FuzzLiveVideoID(f *testing.F) {
-	for _, id := range []string{"abcdefghijk", "../escape", `..\escape`, "video%(title)s", "COM¹"} {
-		f.Add(id)
-	}
-	f.Fuzz(func(t *testing.T, id string) {
-		if !validLiveID(id) {
-			return
-		}
-		request := ports.LiveRecordRequest{ID: id, Dir: "parent", SegmentDuration: time.Minute}
-		pattern := liveFFmpegArgs(request)
-		output := pattern[len(pattern)-1]
-		if filepath.Dir(output) != "parent" || strings.Count(output, "%") != 1 {
-			t.Fatalf("unsafe segment template for ID %q: %q", id, output)
-		}
-	})
-}
-
-func fakeLiveRunner(t *testing.T, ffmpeg fakeFFmpegConfig) *Runner {
-	t.Helper()
-	dir := t.TempDir()
-	ffmpeg.Log = filepath.Join(dir, "ffmpeg.jsonl")
-	data, err := json.Marshal(ffmpeg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfgPath := filepath.Join(dir, "ffmpeg.json")
-	if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runner, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: "stream"}}, Options{
-		FFmpegBinary: os.Args[0],
-		FFmpegEnv: []string{
-			fakeFFmpegEnv + "=" + cfgPath,
-			"GORACE=atexit_sleep_ms=0",
-		},
-	})
-	return runner
-}
-
-func liveTestRequest(t *testing.T) ports.LiveRecordRequest {
-	t.Helper()
-	return ports.LiveRecordRequest{
-		JobID: "job", ID: "video", URL: "https://example.test/live",
-		Dir: t.TempDir(), SegmentDuration: 30 * time.Minute, ResumeSequence: 1,
-	}
+	setup.checkTaken(10)
 }

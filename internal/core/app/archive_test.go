@@ -1143,6 +1143,8 @@ func (a *partialUploadArchive) Verify(_ context.Context, item domain.Item) error
 	return nil
 }
 
+func (a *partialUploadArchive) Present(context.Context, domain.Item) (bool, error) { return false, nil }
+
 func hasTestMedia(files []string) bool {
 	for _, file := range files {
 		switch filepath.Ext(file) {

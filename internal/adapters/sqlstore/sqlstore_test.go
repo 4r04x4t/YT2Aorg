@@ -85,6 +85,9 @@ func TestEnqueueDeduplicatesUnfinishedURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second enqueue: %v", err)
 	}
+	if first.Existing || !second.Existing {
+		t.Errorf("Existing = %t, then %t; want false, then true", first.Existing, second.Existing)
+	}
 	if second.ID != first.ID {
 		t.Fatalf("second ID = %q, want existing %q", second.ID, first.ID)
 	}

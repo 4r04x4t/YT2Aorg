@@ -72,6 +72,9 @@ type Job struct {
 	LiveFromStart bool
 	// FirstCapturedAt is the first timestamp present in a live recording.
 	FirstCapturedAt time.Time
+	// Existing is set by JobStore.Enqueue when the link already had an
+	// unfinished job, which was returned instead of a new one. Not persisted.
+	Existing bool
 }
 
 // JobFilter selects jobs for List.
