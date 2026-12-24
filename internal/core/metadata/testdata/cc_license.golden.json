@@ -1,0 +1,17 @@
+{
+  "identifier": "youtube-AAAAAAAAAAA",
+  "metadata": {
+    "channel": "https://www.youtube.com/channel/UCAAAAAAAAAAAAAAAAAAAAAA",
+    "collection": "opensource_movies",
+    "creator": "Licensor",
+    "date": "1999-12-31",
+    "description": "",
+    "licenseurl": "https://creativecommons.org/licenses/by-nc-sa/2.0/",
+    "mediatype": "movies",
+    "originalurl": "https://www.youtube.com/watch?v=AAAAAAAAAAA",
+    "scanner": "TubeUp Video Stream Mirroring Application 2026.5.8",
+    "subject": "Youtube;video;",
+    "title": "Licensed video",
+    "year": "1999"
+  }
+}

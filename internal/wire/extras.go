@@ -1,0 +1,25 @@
+package wire
+
+import (
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/avatar"
+	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+// extras returns the pipeline for comments and chat replays. What a video really
+// gets depends on the options of its job. The chat pictures are fetched through
+// the configured proxy, like everything else from the site.
+func (w *wiring) extras(cfg config.Config, fetcher ports.ExtrasFetcher) (*app.ExtrasPipeline, error) {
+	transport, err := proxyTransport(cfg.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	return &app.ExtrasPipeline{
+		Fetcher: fetcher,
+		Chat:    &livechat.Processor{AvatarFetcher: avatar.New(0, avatar.WithTransport(transport))},
+		Timeout: cfg.ExtrasTimeout.Std(),
+		Now:     w.sys.Now,
+	}, nil
+}

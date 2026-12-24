@@ -1,0 +1,450 @@
+package wire
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/rss"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
+	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/urlcheck"
+	"github.com/4r04x4t/YT2Aorg/internal/cli"
+	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	corebot "github.com/4r04x4t/YT2Aorg/internal/core/bot"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths config.Paths) (cli.JobService, error) {
+	store, err := w.openJobs(ctx, cfg, paths)
+	if err != nil {
+		return nil, err
+	}
+	return &queueService{
+		Store: store,
+		newResolver: func(ctx context.Context) (ports.Resolver, error) {
+			// yt-dlp's private proxy file needs the work directory, which may
+			// not exist before the first archive run.
+			workDir, err := w.workDir(cfg, paths)
+			if err != nil {
+				return nil, err
+			}
+			if err := ensureDirs(workDir); err != nil {
+				return nil, err
+			}
+			return w.newYtDlp(ctx, cfg, paths)
+		},
+	}, nil
+}
+
+type queueService struct {
+	*sqlstore.Store
+	newResolver func(context.Context) (ports.Resolver, error)
+	once        sync.Once
+	resolver    ports.Resolver
+	resolverErr error
+}
+
+func (s *queueService) Add(
+	ctx context.Context,
+	urls []string,
+	options app.Options,
+) ([]domain.Job, error) {
+	s.once.Do(func() { s.resolver, s.resolverErr = s.newResolver(ctx) })
+	if s.resolverErr != nil {
+		return nil, fmt.Errorf("open job resolver: %w", s.resolverErr)
+	}
+	return (app.JobSubmitter{Store: s.Store, Resolver: s.resolver}).Submit(
+		ctx, urls, options, 0, 0)
+}
+
+func (w *wiring) jobRunner(cfg config.Config, paths config.Paths) app.JobRunnerFactory {
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths}
+	return shared.runner
+}
+
+func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
+	path, err := jobDatabasePath(cfg.Server.Database, paths.Data)
+	if err != nil {
+		return nil, err
+	}
+	var opts []sqlstore.Option
+	if w.sys.Now != nil {
+		opts = append(opts, sqlstore.WithNow(w.sys.Now))
+	}
+	store, err := sqlstore.Open(ctx, path, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("open job queue %s: %w", path, err)
+	}
+	if cfg.Server.Retention > 0 {
+		now := time.Now()
+		if w.sys.Now != nil {
+			now = w.sys.Now()
+		}
+		if _, err := store.Prune(ctx, now.Add(-cfg.Server.Retention.Std())); err != nil {
+			_ = store.Close()
+			return nil, err
+		}
+	}
+	return store, nil
+}
+
+func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Paths) (err error) {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		return err
+	}
+	status, err := w.serverStatus(ctx, cfg, paths)
+	if err != nil {
+		return err
+	}
+	if !status.Ready {
+		return errors.New("server is not ready; run `yt2aorg setup`")
+	}
+	logger.Info(
+		"server ready",
+		"version", w.info.Version,
+		"database", status.Database,
+		"workers", max(cfg.Threads.Downloads, 1),
+		"live_workers", max(cfg.Threads.Live, 1),
+	)
+	components, closer, err := w.buildServer(ctx, cfg, paths, logger)
+	if err != nil {
+		if closer != nil {
+			err = errors.Join(err, closer.Close())
+		}
+		return err
+	}
+	defer func() {
+		if closer != nil {
+			err = errors.Join(err, closer.Close())
+		}
+	}()
+	return runServerComponents(ctx, components)
+}
+
+func (w *wiring) buildServer(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	logger *slog.Logger,
+) ([]ServerComponent, io.Closer, error) {
+	if w.sys.BuildServer != nil {
+		return w.sys.BuildServer(ctx, cfg, paths, logger)
+	}
+	return w.buildDefaultServer(ctx, cfg, paths, logger)
+}
+
+func (w *wiring) buildDefaultServer(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	logger *slog.Logger,
+) (components []ServerComponent, closer io.Closer, err error) {
+	store, err := w.openJobs(ctx, cfg, paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	closer = store
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, store.Close())
+			closer = nil
+		}
+	}()
+	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: store}
+	running := &app.RunningJobs{}
+	telegramBot, telegramTransport, err := w.telegram(ctx, cfg, paths, running.Store(store), store, shared, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	cooldown := &app.SiteCooldown{}
+	dispatchers, err := newDispatchers(cfg, dispatcherParts{
+		store:    store,
+		runner:   shared.runner,
+		notifier: jobNotifier(telegramBot),
+		cooldown: cooldown,
+		pacer:    &app.SitePacer{},
+		running:  running,
+		logger:   logger,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, dispatcher := range dispatchers {
+		components = append(components, dispatcher.Run)
+	}
+	observer := &app.Observer{
+		Channels: store,
+		Jobs:     store,
+		Feed:     rss.New("https://www.youtube.com"),
+		Resolver: shared,
+		Archive:  shared,
+		Cooldown: cooldown,
+		Fetch: domain.FetchOptions{
+			CookiesFile:   cfg.Cookies,
+			Proxy:         cfg.Proxy,
+			Streams:       domain.StreamMode(cfg.Streams),
+			SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+		},
+		Comments: cfg.CommentOptions(),
+		Chat:     cfg.ChatMode(),
+		Now:      w.sys.Now,
+		OnErr: func(err error) {
+			logger.Error("observer check failed", "error", err)
+		},
+	}
+	components = append(components, func(ctx context.Context) error {
+		return observer.Run(ctx, 30*time.Second)
+	})
+	if telegramTransport != nil {
+		components = append(components, func(ctx context.Context) error {
+			return telegramTransport.Run(ctx, telegramBot, telegramadapter.RunOptions{
+				PublicURL: cfg.Telegram.PublicURL,
+				Listen:    cfg.Telegram.WebhookListen,
+			})
+		})
+	}
+	return components, closer, nil
+}
+
+// jobNotifier returns nil when Telegram is off. Storing the nil *Bot in the
+// interface instead would make it non-nil and crash the dispatcher.
+func jobNotifier(telegramBot *corebot.Bot) ports.Notifier {
+	if telegramBot == nil {
+		return nil
+	}
+	return telegramBot
+}
+
+func runServerComponents(ctx context.Context, components []ServerComponent) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan error, len(components))
+	for _, component := range components {
+		component := component
+		go func() { results <- component(runCtx) }()
+	}
+	var runErr error
+	for range components {
+		workerErr := <-results
+		// Once the server stops, a cancellation is only the echo of that stop.
+		// Reporting it would make a fatal error look like a normal shutdown.
+		if workerErr != nil && (runCtx.Err() == nil || !errors.Is(workerErr, context.Canceled)) {
+			runErr = errors.Join(runErr, workerErr)
+			cancel()
+		}
+	}
+	return runErr
+}
+
+func (w *wiring) serverStatus(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+) (cli.ServerStatus, error) {
+	manager := w.tools(paths)
+	checks := []cli.CheckItem{
+		w.toolItem(ctx, manager, tools.YtDlp, "run `yt2aorg setup`"),
+		w.toolItem(ctx, manager, tools.Deno, "run `yt2aorg setup`"),
+		w.toolItem(ctx, manager, tools.FFmpeg, ffmpegHint(w.sys.GOOS)),
+		w.keysItem(),
+		workDirItem(cfg, paths),
+	}
+	if cfg.MaxWork > 0 {
+		checks = append(checks, cli.CheckItem{
+			Name: "storage cap", OK: true, Optional: true,
+			Detail: fmt.Sprintf("%s maximum work size", cfg.MaxWork),
+		})
+	}
+	if cfg.DataCap.Limit > 0 {
+		checks = append(checks, dataCapItem(ctx, cfg, paths))
+	}
+	database, err := jobDatabasePath(cfg.Server.Database, paths.Data)
+	if err != nil {
+		return cli.ServerStatus{}, err
+	}
+	status := cli.ServerStatus{
+		Version:   w.info.Version,
+		DataDir:   paths.Data,
+		Database:  database,
+		Workers:   cfg.Threads.Downloads,
+		Checks:    checks,
+		BotUsers:  len(cfg.Telegram.Users),
+		BotReason: "no_users",
+	}
+	status.Ready = checkNamed(checks, "yt-dlp") && checkNamed(checks, "Internet Archive keys") &&
+		checkNamed(checks, "work directory")
+	if len(cfg.Telegram.Users) > 0 {
+		tokenPath, err := telegramTokenPath(cfg.Telegram.TokenFile, paths.Config)
+		switch {
+		case err != nil:
+			status.BotReason = "invalid_config"
+		case tokenMissing(w.sys.Getenv, tokenPath):
+			status.BotReason = "missing_token"
+		default:
+			status.BotEnabled = true
+			status.BotReason = ""
+		}
+	}
+	return status, nil
+}
+
+func tokenMissing(getenv func(string) string, path string) bool {
+	_, err := telegramadapter.LoadToken(getenv, path)
+	return err != nil
+}
+
+func checkNamed(checks []cli.CheckItem, name string) bool {
+	for _, check := range checks {
+		if check.Name == name {
+			return check.OK
+		}
+	}
+	return false
+}
+
+func (w *wiring) telegram(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	jobs ports.JobStore,
+	channels ports.ChannelStore,
+	resolver ports.Resolver,
+	logger *slog.Logger,
+) (*corebot.Bot, *telegramadapter.Transport, error) {
+	if len(cfg.Telegram.Users) == 0 {
+		return nil, nil, nil
+	}
+	tokenPath, err := telegramTokenPath(cfg.Telegram.TokenFile, paths.Config)
+	if err != nil {
+		return nil, nil, err
+	}
+	token, err := telegramadapter.LoadToken(w.sys.Getenv, tokenPath)
+	if err != nil {
+		return nil, nil, nil
+	}
+	transportOptions := append([]telegramadapter.Option(nil), w.sys.TelegramOptions...)
+	transportOptions = append(transportOptions, telegramadapter.WithLogger(logger))
+	transport, err := telegramadapter.New(token, transportOptions...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resolver == nil {
+		resolver, err = w.newYtDlp(ctx, cfg, paths)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	users := make([]corebot.User, len(cfg.Telegram.Users))
+	for i, user := range cfg.Telegram.Users {
+		users[i] = corebot.User{ID: user.ID, Role: user.Role, Language: user.Language}
+	}
+	service, err := corebot.New(corebot.Options{
+		Store:    jobs,
+		Resolver: resolver,
+		Client:   transport.Client(),
+		Users:    users,
+		Channels: &app.ChannelManager{
+			Channels: channels,
+			Resolver: resolver,
+			Fetch: domain.FetchOptions{
+				CookiesFile:   cfg.Cookies,
+				Proxy:         cfg.Proxy,
+				Streams:       domain.StreamMode(cfg.Streams),
+				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+			},
+			Now: w.sys.Now,
+		},
+		DefaultOptions: domain.JobOptions{
+			Collection: cfg.Collection,
+			Fetch: domain.FetchOptions{
+				CookiesFile:   cfg.Cookies,
+				Proxy:         cfg.Proxy,
+				Streams:       domain.StreamMode(cfg.Streams),
+				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+			},
+			IncludeMembersOnly: cfg.IncludeMembersOnly,
+			Comments:           cfg.CommentOptions(),
+			Chat:               cfg.ChatMode(),
+		},
+		MaxPendingPreviews:    cfg.Telegram.MaxPendingPreviews,
+		MaxQueuedJobs:         cfg.Telegram.MaxQueuedJobs,
+		MaxEntriesPerLink:     cfg.Telegram.MaxEntriesPerLink,
+		MaxConcurrentResolves: cfg.Telegram.MaxConcurrentResolves,
+		ResolveTimeout:        cfg.Telegram.ResolveTimeout.Std(),
+		PreviewTTL:            cfg.Telegram.PreviewTTL.Std(),
+		URLPolicy:             urlcheck.New(urlcheck.WithAllowGeneric(cfg.Telegram.AllowGenericURLs)),
+		Check: func(ctx context.Context) (string, error) {
+			return w.telegramCheck(ctx, paths)
+		},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return service, transport, nil
+}
+
+func (w *wiring) telegramCheck(ctx context.Context, paths config.Paths) (string, error) {
+	items, err := w.Check(ctx, paths)
+	if err != nil {
+		return "", err
+	}
+	lines := make([]string, 0, len(items))
+	for _, item := range items {
+		status := "!"
+		if item.OK {
+			status = "✓"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s: %s", status, item.Name, item.Detail))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func telegramTokenPath(setting, configDir string) (string, error) {
+	path := setting
+	if path == "" {
+		path = "telegram-token"
+	}
+	return pathInside(configDir, path, "telegram.token_file")
+}
+
+func jobDatabasePath(setting, dataDir string) (string, error) {
+	path := setting
+	if path == "" {
+		path = "jobs.sqlite"
+	}
+	return pathInside(dataDir, path, "server.database")
+}
+
+func pathInside(baseDir, path, name string) (string, error) {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	base, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s directory: %w", name, err)
+	}
+	absolute := filepath.Clean(filepath.Join(base, path))
+	relative, err := filepath.Rel(base, absolute)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", name, err)
+	}
+	if relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("%s must stay inside its configured directory when relative", name)
+	}
+	return absolute, nil
+}

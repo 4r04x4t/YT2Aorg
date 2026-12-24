@@ -1,0 +1,17 @@
+{
+  "identifier": "twitch-vod-v1234567890",
+  "metadata": {
+    "channel": null,
+    "collection": "opensource_movies",
+    "creator": "tubeup.py",
+    "date": "2023-11-05",
+    "description": "VOD",
+    "licenseurl": "",
+    "mediatype": "movies",
+    "originalurl": "https://www.twitch.tv/videos/1234567890",
+    "scanner": "TubeUp Video Stream Mirroring Application 2026.5.8",
+    "subject": "TwitchVod;video;",
+    "title": "Stream VOD",
+    "year": "2023"
+  }
+}

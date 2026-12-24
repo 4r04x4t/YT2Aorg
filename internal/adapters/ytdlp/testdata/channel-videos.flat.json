@@ -1,0 +1,130 @@
+{
+ "__files_to_move": {},
+ "_type": "playlist",
+ "_version": {
+  "current_git_head": null,
+  "release_git_head": "c91f8de0bfb3577894abad716eaaa01659e6bd14",
+  "repository": "yt-dlp/yt-dlp",
+  "version": "2026.10.26"
+ },
+ "availability": "public",
+ "channel": "jawed",
+ "channel_follower_count": 6760000,
+ "channel_id": "UC4QobU6STFB0P71PMvOGN5A",
+ "channel_is_verified": true,
+ "channel_url": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A",
+ "description": "",
+ "entries": [
+  {
+   "__x_forwarded_for_ip": null,
+   "_type": "url",
+   "availability": null,
+   "channel_url": null,
+   "creators": null,
+   "duration": 19,
+   "id": "jNQXAC9IVRw",
+   "ie_key": "Youtube",
+   "live_status": null,
+   "thumbnails": [
+    {
+     "height": 270,
+     "url": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg?sqp=-oaymwE6COADEI4CSFXyq4qpAywIARUAAIhCGAFwAcABBvABAfgBvgKAAvABigIMCAAQARhVIFkoZTAPuALzGA==&rs=AOn4CLDMtb67_abSwLtt_PolWTwtdBk_3g",
+     "width": 480
+    }
+   ],
+   "timestamp": null,
+   "title": "Me at the zoo",
+   "uploader_url": null,
+   "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+   "view_count": 450000000
+  }
+ ],
+ "epoch": 1796899942,
+ "extractor": "youtube:tab",
+ "extractor_key": "YoutubeTab",
+ "id": "UC4QobU6STFB0P71PMvOGN5A",
+ "modified_date": null,
+ "original_url": "https://www.youtube.com/@jawed",
+ "playlist_count": 1,
+ "release_year": null,
+ "tags": [
+  "me at the zoo",
+  "jawed karim",
+  "first youtube video"
+ ],
+ "thumbnails": [
+  {
+   "height": 175,
+   "id": "0",
+   "preference": -10,
+   "resolution": "1060x175",
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=w1060-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "width": 1060
+  },
+  {
+   "height": 188,
+   "id": "1",
+   "preference": -10,
+   "resolution": "1138x188",
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=w1138-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "width": 1138
+  },
+  {
+   "height": 283,
+   "id": "2",
+   "preference": -10,
+   "resolution": "1707x283",
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=w1707-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "width": 1707
+  },
+  {
+   "height": 351,
+   "id": "3",
+   "preference": -10,
+   "resolution": "2120x351",
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=w2120-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "width": 2120
+  },
+  {
+   "height": 377,
+   "id": "4",
+   "preference": -10,
+   "resolution": "2276x377",
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=w2276-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "width": 2276
+  },
+  {
+   "height": 424,
+   "id": "5",
+   "preference": -10,
+   "resolution": "2560x424",
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+   "width": 2560
+  },
+  {
+   "id": "banner_uncropped",
+   "preference": -5,
+   "url": "https://yt3.googleusercontent.com/9oxdo7zGCuEofTfnBIuUAf7B0ynncs-aQmgx9lXQ33VRwrJyQlHmYpH6wfczKgGYfVThQ31dhg=s0"
+  },
+  {
+   "height": 900,
+   "id": "7",
+   "resolution": "900x900",
+   "url": "https://yt3.googleusercontent.com/uI3VE4PVqvCy0xnWLqMJnEzyBUm3T8VHOCp4ee-1RxdHqKXCdUE_qXYQnpf9AfuEoIPactVyDhM=s900-c-k-c0x00ffffff-no-rj",
+   "width": 900
+  },
+  {
+   "id": "avatar_uncropped",
+   "preference": 1,
+   "url": "https://yt3.googleusercontent.com/uI3VE4PVqvCy0xnWLqMJnEzyBUm3T8VHOCp4ee-1RxdHqKXCdUE_qXYQnpf9AfuEoIPactVyDhM=s0"
+  }
+ ],
+ "title": "jawed - Videos",
+ "uploader": "jawed",
+ "uploader_id": "@jawed",
+ "uploader_url": "https://www.youtube.com/@jawed",
+ "view_count": null,
+ "webpage_url": "https://www.youtube.com/@jawed/videos",
+ "webpage_url_basename": "videos",
+ "webpage_url_domain": "youtube.com"
+}
