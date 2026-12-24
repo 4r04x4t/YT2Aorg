@@ -56,6 +56,11 @@ var (
 	// before it stored anything, so the upload created no item. Without it, a
 	// failed upload may have left files behind.
 	ErrNothingUploaded = errors.New("nothing was uploaded")
+	// ErrArchiveBusy reports that the Internet Archive kept answering that it
+	// is too busy to take an upload (IA-S3's "503 SlowDown") for as long as the
+	// upload was prepared to wait. Nothing is wrong with the video or the
+	// account: the same upload works once the archive has room again.
+	ErrArchiveBusy = errors.New("the internet archive is too busy to accept uploads")
 	// ErrArchiveAccess reports that the Internet Archive refused the account or
 	// the target collection. It is permanent: retrying, and downloading again,
 	// cannot help until the user changes something.
