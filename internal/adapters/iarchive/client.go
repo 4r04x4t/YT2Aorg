@@ -40,30 +40,100 @@ var errTooManyRedirects = errors.New("stopped after 10 redirects")
 // and 5xx (including IA-S3's 503 SlowDown). The n-th retry waits a random
 // time in [d/2, d] with d = BaseDelay·2^(n-1) capped at MaxDelay, or longer
 // when the server sends Retry-After.
+//
+// An upload has more patience with an archive that answers that it is busy
+// (HTTP 503 or 429): see BusyPatience. Lookups never have it, so that they
+// cannot hang for hours.
 type RetryPolicy struct {
 	// MaxAttempts is the total number of tries, at least 1.
 	MaxAttempts int
 	BaseDelay   time.Duration
 	MaxDelay    time.Duration
+	// BusyPatience is how long an upload keeps trying while the archive
+	// answers that it is busy. It is the sum of the waits between those
+	// tries, not time on the clock, so that it does not depend on how long
+	// the tries take or on a clock that jumps. While patience is left, a
+	// busy answer is not one of MaxAttempts. Zero keeps the old behaviour: a
+	// busy answer is one of MaxAttempts.
+	BusyPatience time.Duration
+	// BusyMaxDelay caps one wait while the archive is busy: the n-th busy
+	// answer is followed by a random wait in [d/2, d] with
+	// d = BaseDelay·2^(n-1) capped at BusyMaxDelay. Zero means MaxDelay.
+	BusyMaxDelay time.Duration
 }
 
-// DefaultRetryPolicy returns the policy used when none is configured.
+// DefaultRetryPolicy returns the policy used when none is configured. It
+// waits out a busy archive for a day: archive.org has been overloaded for
+// that long, and giving up earlier means downloading the video again.
 func DefaultRetryPolicy() RetryPolicy {
-	return RetryPolicy{MaxAttempts: 8, BaseDelay: 2 * time.Second, MaxDelay: 2 * time.Minute}
+	return RetryPolicy{
+		MaxAttempts: 8, BaseDelay: 2 * time.Second, MaxDelay: 2 * time.Minute,
+		BusyPatience: 24 * time.Hour, BusyMaxDelay: 10 * time.Minute,
+	}
 }
+
+// minBusyWait is the wait after a busy answer when the policy has no delays.
+// Without it such a policy would never use up its patience.
+const minBusyWait = time.Second
 
 // backoff returns the jittered delay before retry number attempt (1-based).
 func (p RetryPolicy) backoff(attempt int) time.Duration {
-	d := p.BaseDelay
-	for i := 1; i < attempt && d < p.MaxDelay; i++ {
+	return jittered(p.BaseDelay, p.MaxDelay, attempt)
+}
+
+// busyBackoff returns the jittered delay after the n-th busy answer (1-based).
+func (p RetryPolicy) busyBackoff(n int) time.Duration {
+	limit := p.BusyMaxDelay
+	if limit <= 0 {
+		limit = p.MaxDelay
+	}
+	return jittered(p.BaseDelay, limit, n)
+}
+
+// busyWait returns the wait after the n-th busy answer: the longer of the
+// server's Retry-After and the busy backoff, but never more than the patience
+// that is left.
+func (p RetryPolicy) busyWait(n int, retryAfter, left time.Duration) time.Duration {
+	wait := max(retryAfter, p.busyBackoff(n))
+	if wait <= 0 {
+		wait = minBusyWait
+	}
+	return min(wait, left)
+}
+
+// jittered returns a random time in [d/2, d] with d = base·2^(n-1) capped at
+// limit, and 0 when d is not positive.
+func jittered(base, limit time.Duration, n int) time.Duration {
+	d := base
+	for i := 1; i < n && d < limit; i++ {
 		d *= 2
 	}
-	d = min(d, p.MaxDelay)
+	d = min(d, limit)
 	if d <= 0 {
 		return 0
 	}
 	half := d / 2
 	return half + rand.N(d-half+1) // #nosec G404 -- jitter needs no cryptographic randomness
+}
+
+// BusyNotice describes one wait of an upload for an archive that answered
+// that it is busy. It never holds the access keys.
+type BusyNotice struct {
+	// Method and URL name the request. The URL is without a password and
+	// without the keys.
+	Method string
+	URL    string
+	// Status is the HTTP status of the answer, 503 or 429, and Code its S3
+	// error code, such as "SlowDown", when the answer has one.
+	Status int
+	Code   string
+	// Wait is the wait that starts now, Waited the sum of the waits of this
+	// request before it, and Patience the most that the request waits in all.
+	Wait     time.Duration
+	Waited   time.Duration
+	Patience time.Duration
+	// Try counts the tries of this request so far, this one included.
+	Try int
 }
 
 // Client talks to archive.org. It implements ports.Archive. A Client is safe
@@ -92,6 +162,8 @@ type Client struct {
 	// requestTimeout bounds each attempt of a metadata or search GET.
 	// Zero means no limit (a client from WithHTTPClient sets its own).
 	requestTimeout time.Duration
+	// busyNotice, when set, is told about every wait for a busy archive.
+	busyNotice func(BusyNotice)
 }
 
 // Client implements the Archive port.
@@ -132,6 +204,14 @@ func WithRetry(p RetryPolicy) Option {
 			c.retry = p
 		}
 	}
+}
+
+// WithBusyNotice sets a function that is called once before every wait of an
+// upload for a busy archive (RetryPolicy.BusyPatience), so that the caller
+// can log it. It runs on the goroutine of the upload, which goes on only when
+// it returns: it must not block. nil means no notice.
+func WithBusyNotice(notice func(BusyNotice)) Option {
+	return func(c *Client) { c.busyNotice = notice }
 }
 
 // WithSleep replaces the function used to wait between retries and polls.
@@ -373,69 +453,170 @@ func turnedDown(status int) bool {
 	return status == http.StatusServiceUnavailable || status < 500
 }
 
+// busy reports whether status means that the archive has no room for the
+// request right now: IA-S3's "503 SlowDown", or 429.
+func busy(status int) bool {
+	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
+}
+
+// exchange says how doAttempts sends one request.
+type exchange struct {
+	// build makes the request of one attempt, so that a body can be reopened.
+	build func(context.Context) (*http.Request, error)
+	// timeout, when > 0, ends each attempt, reading the answer included.
+	timeout time.Duration
+	// limit, when > 0, keeps at most this many bytes of the answer, in memory.
+	limit int64
+	// patient waits out a busy archive (RetryPolicy.BusyPatience). Only
+	// uploads are patient: a lookup must never hang for hours.
+	patient bool
+}
+
+// failure is an attempt that may be tried again.
+type failure struct {
+	// err says what went wrong, without the keys.
+	err error
+	// status is the HTTP status of the answer, 0 when none arrived, and code
+	// its S3 error code, if any.
+	status int
+	code   string
+	// retryAfter is the wait that the server asked for, or 0.
+	retryAfter time.Duration
+}
+
+// attempts is what doAttempts remembers between the attempts of one request.
+type attempts struct {
+	// tries counts all attempts, failures those that count toward
+	// MaxAttempts, and busyWaits the busy answers that were waited out.
+	tries, failures, busyWaits int
+	// waited is the sum of the waits for a busy archive.
+	waited time.Duration
+	// refused stays true while every attempt was turned down.
+	refused bool
+}
+
+// mark adds the refusedError mark to err when every attempt was turned down.
+func (a *attempts) mark(err error) error {
+	if a.refused {
+		return &refusedError{err}
+	}
+	return err
+}
+
 // do sends the request built by build, retrying per the policy. build is
 // called once per attempt so request bodies can be reopened. Any response
 // that is not retryable is returned to the caller, who must close its body.
+// Uploads are sent this way, and only this way waits out a busy archive as
+// the policy says.
 func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
-	return c.doAttempts(ctx, build, 0, 0)
+	return c.doAttempts(ctx, exchange{build: build, patient: true})
 }
 
 // doBuffered is do for small answers: each attempt, reading the body
 // included, ends after timeout (when > 0), and the returned response holds
 // at most limit bytes of the body in memory. A timed-out or broken attempt
-// is retried like any transient network error.
+// is retried like any transient network error. It has no patience with a
+// busy archive: a busy answer is one of MaxAttempts.
 func (c *Client) doBuffered(ctx context.Context, timeout time.Duration, limit int64, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
-	return c.doAttempts(ctx, build, timeout, limit)
+	return c.doAttempts(ctx, exchange{build: build, timeout: timeout, limit: limit})
 }
 
-// doAttempts implements do and doBuffered; limit > 0 selects buffering.
-func (c *Client) doAttempts(ctx context.Context, build func(context.Context) (*http.Request, error), timeout time.Duration, limit int64) (*http.Response, error) {
-	refused := true
-	for attempt := 1; ; attempt++ {
-		actx, cancel := ctx, context.CancelFunc(func() {})
-		if timeout > 0 {
-			actx, cancel = context.WithTimeout(ctx, timeout)
-		}
-		req, err := build(actx)
-		if err != nil {
-			cancel()
+// doAttempts implements do and doBuffered.
+func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, error) {
+	state := attempts{refused: true}
+	for {
+		req, resp, err := c.attempt(ctx, x)
+		if req == nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", c.userAgent)
-		var wait time.Duration
-		resp, err := c.http.Do(req)
-		if err == nil && limit > 0 && !retryable(resp.StatusCode) {
-			resp, err = buffer(resp, limit)
-		}
-		cancel()
+		state.tries++
+		var failed failure
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			refused = false
-			err = c.redactErr(err)
-			if !retryableTransport(err) {
-				return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Redacted(), err)
+			state.refused = false
+			failed.err = c.redactErr(err)
+			if !retryableTransport(failed.err) {
+				return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Redacted(), failed.err)
 			}
 		case retryable(resp.StatusCode):
-			wait = c.retryAfter(resp.Header.Get("Retry-After"))
-			refused = refused && turnedDown(resp.StatusCode)
-			err = c.readHTTPError(resp)
+			failed = c.failedAnswer(resp)
+			state.refused = state.refused && turnedDown(failed.status)
 		default:
 			return resp, nil
 		}
-		if attempt >= c.retry.MaxAttempts {
-			err = fmt.Errorf("%s %s: giving up after %d attempts: %w", req.Method, req.URL.Redacted(), attempt, err)
-			if refused {
-				err = &refusedError{err}
-			}
+		wait, err := c.waitAfter(req, x, &state, failed)
+		if err != nil {
 			return nil, err
 		}
-		if err := c.sleep(ctx, max(wait, c.retry.backoff(attempt))); err != nil {
+		if err := c.sleep(ctx, wait); err != nil {
 			return nil, err
 		}
 	}
+}
+
+// attempt sends the request of x once. The request is nil when it could not
+// be built. The time limit of the attempt ends when attempt returns.
+func (c *Client) attempt(ctx context.Context, x exchange) (*http.Request, *http.Response, error) {
+	actx, cancel := ctx, context.CancelFunc(func() {})
+	if x.timeout > 0 {
+		actx, cancel = context.WithTimeout(ctx, x.timeout)
+	}
+	defer cancel()
+	req, err := x.build(actx)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	resp, err := c.http.Do(req)
+	if err == nil && x.limit > 0 && !retryable(resp.StatusCode) {
+		resp, err = buffer(resp, x.limit)
+	}
+	return req, resp, err
+}
+
+// failedAnswer reads and closes an answer that asks to try again.
+func (c *Client) failedAnswer(resp *http.Response) failure {
+	wait := c.retryAfter(resp.Header.Get("Retry-After"))
+	e := c.readHTTPError(resp)
+	return failure{err: e, status: e.Status, code: e.Code, retryAfter: wait}
+}
+
+// waitAfter decides what follows a failed attempt: the wait before the next
+// one, or the error that ends the request.
+func (c *Client) waitAfter(req *http.Request, x exchange, state *attempts, failed failure) (time.Duration, error) {
+	if x.patient && busy(failed.status) && c.retry.BusyPatience > 0 {
+		return c.waitForRoom(req, state, failed)
+	}
+	state.failures++
+	if state.failures >= c.retry.MaxAttempts {
+		return 0, state.mark(fmt.Errorf("%s %s: giving up after %d attempts: %w",
+			req.Method, req.URL.Redacted(), state.tries, failed.err))
+	}
+	return max(failed.retryAfter, c.retry.backoff(state.failures)), nil
+}
+
+// waitForRoom handles a busy answer to a patient request. It returns the
+// wait before the next attempt and tells the caller's notice about it. When
+// the patience is used up, the error is domain.ErrArchiveBusy.
+func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure) (time.Duration, error) {
+	left := c.retry.BusyPatience - state.waited
+	if left <= 0 {
+		return 0, state.mark(fmt.Errorf("%s %s: %w: waited %s in %d tries: %w",
+			req.Method, req.URL.Redacted(), domain.ErrArchiveBusy, state.waited, state.tries, failed.err))
+	}
+	state.busyWaits++
+	wait := c.retry.busyWait(state.busyWaits, failed.retryAfter, left)
+	if c.busyNotice != nil {
+		c.busyNotice(BusyNotice{
+			Method: req.Method, URL: c.redact(req.URL.Redacted()), Status: failed.status, Code: failed.code,
+			Wait: wait, Waited: state.waited, Patience: c.retry.BusyPatience, Try: state.tries,
+		})
+	}
+	state.waited += wait
+	return wait, nil
 }
 
 // retryAfter parses a Retry-After header (seconds or HTTP date); 0 when

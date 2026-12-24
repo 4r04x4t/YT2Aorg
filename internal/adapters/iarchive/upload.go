@@ -31,8 +31,11 @@ type localFile struct {
 // PUT per file. The first request creates the bucket and carries the item
 // metadata and the total size; derivation is queued only after the last
 // file. Bodies are streamed from disk with a known Content-Length and
-// Content-MD5. Failed requests are retried per the RetryPolicy. When the
-// archive turned down the first file, the error is domain.ErrNothingUploaded.
+// Content-MD5. Failed requests are retried per the RetryPolicy, which waits
+// out an archive that answers that it is busy. When that patience is used
+// up, the error is domain.ErrArchiveBusy. When the archive turned down the
+// first file, the error is domain.ErrNothingUploaded, alone or together with
+// domain.ErrArchiveBusy.
 func (c *Client) Upload(ctx context.Context, item domain.Item) error {
 	return c.upload(ctx, item, nil)
 }
@@ -116,6 +119,9 @@ func chargeGrowth(ctx context.Context, lf localFile, charge func(context.Context
 // file with the item's listing. A file that is already there with the same
 // content is not sent again; one with other content is
 // domain.ErrRemoteFileDiffers, and then nothing is uploaded.
+//
+// A busy archive is waited out as in Upload; when the patience is used up,
+// the error is domain.ErrArchiveBusy.
 func (c *Client) Append(ctx context.Context, item domain.Item) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -268,7 +274,8 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
-// putFile uploads one file. extra holds the per-request IA headers.
+// putFile uploads one file. extra holds the per-request IA headers. It waits
+// out a busy archive as the RetryPolicy says.
 func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, charge func(context.Context, int64) error) error {
 	sum := lf.md5
 	if sum == "" {
