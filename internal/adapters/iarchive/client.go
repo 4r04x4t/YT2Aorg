@@ -249,7 +249,8 @@ func WithUserAgent(ua string) Option {
 }
 
 // WithVerifyPolling sets how often Verify polls the Metadata API and how long
-// it waits in total. Zero values keep the defaults (30 s, 30 min).
+// it waits in total. Zero values keep the defaults (30 s, 6 h). After half an
+// hour of waiting Verify polls five times less often.
 func WithVerifyPolling(interval, timeout time.Duration) Option {
 	return func(c *Client) {
 		if interval > 0 {
@@ -271,8 +272,8 @@ func New(creds Credentials, opts ...Option) (*Client, error) {
 		sleep:         sleepContext,
 		now:           time.Now,
 		userAgent:     "YT2Aorg",
-		pollInterval:  30 * time.Second,
-		verifyTimeout: 30 * time.Minute,
+		pollInterval:  defaultPollInterval,
+		verifyTimeout: defaultVerifyTimeout,
 		maxJSON:       defaultMaxJSON,
 		stallTimeout:  DefaultUploadStallTimeout,
 		timeouts:      defaultTimeouts(),
