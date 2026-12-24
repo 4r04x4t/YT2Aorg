@@ -342,7 +342,16 @@ func (s *Store) Defer(ctx context.Context, job domain.Job, notBefore time.Time) 
 	return leaseResult("defer job", result, err)
 }
 
-// Retry makes a non-active job runnable again with a fresh attempt budget.
+// ownershipBlockKind is the error kind that the dispatcher stores for
+// domain.ErrItemOwnershipUnverified.
+const ownershipBlockKind = "item_ownership_unverified"
+
+// Retry makes a non-active job runnable again with a fresh attempt budget. The
+// job keeps its identifier: it names the item in messages, and it keeps the
+// next run from touching an item that an earlier run may have left behind.
+// Only a job that is blocked for exactly that reason forgets its item:
+// retrying it is the owner's word that the item was looked at, so the next run
+// asks the archive afresh what is there.
 func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
 	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -372,11 +381,15 @@ func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error
 	if unfinished > 0 {
 		return fmt.Errorf("%w: %s", domain.ErrJobAlreadyQueued, id)
 	}
+	// Every right-hand side sees the row as it was, so the CASE reads the state
+	// and the error kind that this statement replaces.
 	result, err := tx.ExecContext(ctx, `UPDATE jobs
 		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
+			identifier = CASE WHEN state = 'blocked' AND error_kind = ? THEN '' ELSE identifier END,
+			item_url = CASE WHEN state = 'blocked' AND error_kind = ? THEN '' ELSE item_url END,
 			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
 		WHERE id = ? AND state IN ('done', 'failed', 'skipped', 'blocked', 'cancelled')`,
-		timeValue(notBefore.UTC()), timeValue(now), id)
+		timeValue(notBefore.UTC()), ownershipBlockKind, ownershipBlockKind, timeValue(now), id)
 	if err != nil {
 		return fmt.Errorf("retry job: %w", err)
 	}

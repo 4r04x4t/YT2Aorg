@@ -135,7 +135,11 @@ type JobStore interface {
 	// Defer releases an owned job without counting the lease as an attempt. It
 	// persists job.StartedAt, which tells how long the job has been waiting.
 	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
-	// Retry makes a terminal or blocked job runnable at notBefore.
+	// Retry makes a terminal or blocked job runnable at notBefore. A job that
+	// is blocked because its item may be a leftover of an earlier attempt
+	// (domain.ErrItemOwnershipUnverified) forgets its identifier and item URL:
+	// the retry says that its owner looked at the item. Every other job keeps
+	// both.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
 	// Cancel marks a job cancelled and invalidates its lease.
 	Cancel(ctx context.Context, id string) error

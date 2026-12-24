@@ -43,7 +43,12 @@ var (
 	// ErrIncompleteItem reports an existing item that holds no video or audio
 	// file, for example after an interrupted upload.
 	ErrIncompleteItem = errors.New("item exists but has no media file")
-	// ErrItemOwnershipUnverified prevents a retry from modifying an item it may not own.
+	// ErrItemOwnershipUnverified stops a run in front of an item that carries
+	// the identifier of an earlier attempt: the identifier alone does not prove
+	// that the item is a leftover of that attempt and not someone else's. The
+	// job is blocked until its owner has looked at the item and retries the job
+	// by hand; that retry forgets the identifier, so the next run takes the item
+	// for what the archive says it is.
 	ErrItemOwnershipUnverified = errors.New("existing item ownership cannot be verified; inspect before retrying")
 	// ErrRemoteFileDiffers reports an archived file whose name matches a local
 	// file but whose content does not, so writing it would destroy data.
