@@ -105,7 +105,8 @@ func (m *miniArchive) set(change func(*miniArchive)) {
 }
 
 // client returns the real client for m. It never sleeps, and gives up
-// verifying when the item is not listed at the first look.
+// verifying when the item is not listed at the first look. It has no patience
+// with a busy archive, so that eight refusals in a row fail an upload.
 func (m *miniArchive) client(t *testing.T) *iarchive.Client {
 	t.Helper()
 	server := httptest.NewTLSServer(m)
@@ -113,6 +114,7 @@ func (m *miniArchive) client(t *testing.T) *iarchive.Client {
 	client, err := iarchive.New(iarchive.Credentials{AccessKey: "test-access", SecretKey: "test-secret"},
 		iarchive.WithArchiveURL(server.URL), iarchive.WithS3URL(server.URL), iarchive.WithHTTPClient(server.Client()),
 		iarchive.WithIdentifier(metadata.Identifier), iarchive.WithVerifyPolling(time.Hour, 2*time.Hour),
+		iarchive.WithRetry(iarchive.RetryPolicy{MaxAttempts: 8, BaseDelay: 2 * time.Second, MaxDelay: 2 * time.Minute}),
 		iarchive.WithSleep(func(_ context.Context, d time.Duration) error {
 			if d == time.Hour {
 				return context.DeadlineExceeded
