@@ -28,36 +28,63 @@ func (d *Dispatcher) logJobState(job domain.Job, state domain.JobState) {
 	if d.Logger == nil {
 		return
 	}
-	site := "unknown"
-	parsed, err := url.Parse(job.URL)
-	if err == nil && parsed.Hostname() != "" {
-		site = strings.ToLower(parsed.Hostname())
-	}
 	d.Logger.Info(
 		"job state changed",
 		"job_id", job.ID,
 		"state", state,
-		"site", site,
+		"site", logSite(job.URL),
 		"identifier", job.Identifier,
 	)
 }
 
+// logJobOutcome reports a job that ended failed or blocked at a level that
+// stands out. The state line alone is one INFO line among those of the jobs
+// that went well, and logJobFailure does not see such a job: its outcome was
+// recorded, so the dispatcher itself did not fail. The line names the kind of
+// the error and never its text, which can hold signed URLs (ADR-0012).
+func (d *Dispatcher) logJobOutcome(job domain.Job) {
+	if d.Logger == nil {
+		return
+	}
+	args := []any{
+		"job_id", job.ID,
+		"site", logSite(job.URL),
+		"identifier", job.Identifier,
+		"error_kind", job.ErrorKind,
+		"attempts", job.Attempts,
+	}
+	switch job.State {
+	case domain.JobFailed:
+		d.Logger.Error("job failed", args...)
+	case domain.JobBlocked:
+		d.Logger.Warn("job blocked", args...)
+	}
+}
+
+// logJobFailure reports that the dispatcher could not handle a job, for
+// example because the store did not take its outcome. A job that ends failed
+// or blocked is not such a case; logJobOutcome reports it.
 func (d *Dispatcher) logJobFailure(job domain.Job, err error) {
 	if d.Logger == nil {
 		return
 	}
-	site := "unknown"
-	parsed, parseErr := url.Parse(job.URL)
-	if parseErr == nil && parsed.Hostname() != "" {
-		site = strings.ToLower(parsed.Hostname())
-	}
 	d.Logger.Warn(
 		"job processing failed",
 		"job_id", job.ID,
-		"site", site,
+		"site", logSite(job.URL),
 		"identifier", job.Identifier,
 		"error_type", fmt.Sprintf("%T", err),
 	)
+}
+
+// logSite names the site of a job by its host alone: the rest of an address
+// can hold tokens.
+func logSite(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Hostname() == "" {
+		return "unknown"
+	}
+	return strings.ToLower(parsed.Hostname())
 }
 
 // logStoreFailure reports trouble with the job store that the dispatcher is

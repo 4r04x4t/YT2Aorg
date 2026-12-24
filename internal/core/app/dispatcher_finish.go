@@ -257,6 +257,7 @@ func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
 		return fmt.Errorf("complete job: %w", err)
 	}
 	d.logJobState(*job, job.State)
+	d.logJobOutcome(*job)
 	if d.Notifier != nil {
 		if err := d.Notifier.Complete(ctx, job); err != nil {
 			d.logNotificationError(job.ID, err)
