@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -138,11 +139,16 @@ func (u *ui) existingJob(job domain.Job) string {
 }
 
 // jobProblem says in the user's language why a blocked job stopped and what to
-// do. For every other job, and for reasons without a text, it is the stored
-// message.
+// do, and why a job waits for the Internet Archive. For every other job, and
+// for reasons without a text, it is the stored message.
 func (u *ui) jobProblem(job domain.Job) string {
 	if job.State == domain.JobDone && job.ErrorKind == app.ExtrasIncompleteKind {
 		return u.t("cli.jobs.reason."+app.ExtrasIncompleteKind, "error", job.ErrorMessage)
+	}
+	// Only a queued job still waits: the kind stays with a job that was
+	// cancelled in the meantime.
+	if job.State == domain.JobQueued && job.ErrorKind == app.ArchiveBusyKind {
+		return u.t("cli.jobs.reason." + app.ArchiveBusyKind)
 	}
 	if job.State != domain.JobBlocked {
 		return job.ErrorMessage
@@ -150,6 +156,8 @@ func (u *ui) jobProblem(job domain.Job) string {
 	switch job.ErrorKind {
 	case "stream_not_started", "live_not_finished":
 		return u.t("cli.jobs.reason." + job.ErrorKind)
+	case "item_ownership_unverified":
+		return u.t("cli.jobs.reason.item_ownership_unverified", "id", job.ID, "url", jobItemPage(job))
 	case "data_cap":
 		if need, dataCap, ok := app.DataCapNeed(job.ErrorMessage); ok {
 			return u.t("cli.jobs.reason.data_cap",
@@ -157,6 +165,15 @@ func (u *ui) jobProblem(job domain.Job) string {
 		}
 	}
 	return job.ErrorMessage
+}
+
+// jobItemPage is the archive.org page of a job's item, also when the job only
+// knows the identifier, as it does before an upload is verified.
+func jobItemPage(job domain.Job) string {
+	if job.ItemURL != "" || job.Identifier == "" {
+		return job.ItemURL
+	}
+	return "https://archive.org/details/" + url.PathEscape(job.Identifier)
 }
 
 // refusedJob names the state of a job that cannot be retried or cancelled now;

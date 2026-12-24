@@ -139,7 +139,7 @@ func TestJobRepliesNameStateAndNextStep(t *testing.T) {
 	send(t, bot, 1, "/job capped")
 	reply := lastSent(t, client)
 	wantText(t, reply.message.Text, "Blocked: capped", "https://archive.org/details/youtube-aaaaaaaaaaa", "Next step:",
-		"/cancel capped", "/retry capped")
+		"Look at the item on archive.org", "/retry capped")
 	if len(reply.message.Buttons) != 1 {
 		t.Error("a blocked job has no Retry button")
 	}

@@ -30,6 +30,7 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 		"members_only":              "public",
 		"needs_space":               "max_work",
 		"data_cap":                  "data_cap",
+		"archive_busy":              "tries again by itself",
 		"dry_run_plan":              "/cancel job-1",
 		"item_ownership_unverified": "https://archive.org/details/youtube-x",
 		"incomplete_item":           "--fill-incomplete",
@@ -62,6 +63,41 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 			job.State = state
 			checkRendered(t, bot.completionText("en", job))
 			checkRendered(t, bot.completionText("hu", job))
+		}
+	}
+}
+
+// A retry is what lets a job go on whose item may be a leftover, so the text
+// must name it and must not send the owner away to cancel the job.
+func TestOwnershipBlockSaysHowToGoOn(t *testing.T) {
+	t.Parallel()
+
+	bot, _, _ := newTestBot(t)
+	job := domain.Job{ID: "job-1", State: domain.JobBlocked, ErrorKind: "item_ownership_unverified", Identifier: "youtube-x"}
+	for lang, look := range map[string]string{
+		"en": "Look at the item on archive.org", "hu": "Nézze meg az elemet az archive.org-on",
+	} {
+		text := bot.completionText(lang, job)
+		wantText(t, text, "https://archive.org/details/youtube-x", look, "/retry job-1", "yt2aorg jobs retry job-1")
+		rejectText(t, text, "/cancel")
+		checkRendered(t, text)
+	}
+}
+
+func TestJobThatWaitsForTheArchiveSaysSo(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+	bot, _, _ := newTestBot(t)
+	bot.Now = func() time.Time { return now }
+	job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "archive_busy", NotBefore: now.Add(time.Hour)}
+	for lang, want := range map[string][]string{
+		"en": {"Paused until 2026-12-24 13:00 UTC", "Archive.org is too busy to take uploads right now", "continues by itself"},
+		"hu": {"2026-12-24 13:00 UTC", "Az archive.org most túl leterhelt a feltöltésekhez", "Magától folytatódik"},
+	} {
+		for _, text := range []string{bot.progressText(lang, job), bot.formatTelegramJob(lang, job)} {
+			wantText(t, text, want...)
+			checkRendered(t, text)
 		}
 	}
 }

@@ -218,11 +218,22 @@ func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
 		{lang: "hu", kind: "data_cap", message: "data cap reached: need 9 bytes, 1 left", want: "need 9 bytes"},
 		{lang: "hu", kind: "needs_space", message: "disk is full", want: "disk is full"},
 		{lang: "hu", kind: "live_not_finished", state: domain.JobQueued, message: "network unreachable", want: "network unreachable"},
+		{lang: "en", kind: "item_ownership_unverified", message: "raw", unwanted: "raw",
+			want: "look at the item on archive.org, then run: yt2aorg jobs retry job-1"},
+		{lang: "en", kind: "item_ownership_unverified", want: "https://archive.org/details/youtube-x"},
+		{lang: "hu", kind: "item_ownership_unverified", message: "raw", unwanted: "raw",
+			want: "nézze meg az elemet az archive.org-on, majd futtassa: yt2aorg jobs retry job-1"},
+		{lang: "en", kind: "archive_busy", state: domain.JobQueued, message: "raw", unwanted: "raw",
+			want: "archive.org is too busy to take uploads right now; the job waits and tries again by itself"},
+		{lang: "hu", kind: "archive_busy", state: domain.JobQueued, message: "raw", unwanted: "raw",
+			want: "az archive.org most túl leterhelt a feltöltésekhez; a feladat vár, és magától újrapróbálja"},
+		// A job that was cancelled while it waited does not try again.
+		{lang: "en", kind: "archive_busy", state: domain.JobCancelled, message: "upload: too busy", want: "upload: too busy"},
 	} {
 		t.Run(tt.lang+" "+tt.kind, func(t *testing.T) {
 			t.Parallel()
 			job := domain.Job{ID: "job-1", URL: "https://example.test/a", State: domain.JobBlocked, Existing: true,
-				ErrorKind: tt.kind, ErrorMessage: tt.message}
+				Identifier: "youtube-x", ErrorKind: tt.kind, ErrorMessage: tt.message}
 			commands := [][]string{{"show", "job-1"}, {"add", job.URL}}
 			if tt.state != "" {
 				job.State, commands = tt.state, commands[:1]
