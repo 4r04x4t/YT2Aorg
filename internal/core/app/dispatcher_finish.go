@@ -98,18 +98,44 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusBlocked:
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
+	case archiveBusy(result):
+		return d.waitForArchive(ctx, job, requeuedKind(leased, job.ErrorKind))
 	case result.Status == StatusFailed && result.Err == nil:
 		result.Err = errors.New("archive failed without a reason")
 		job.ErrorKind = jobErrorKind(result.Err)
 		job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 	}
+	return d.failOrRetry(ctx, job, requeuedKind(leased, job.ErrorKind))
+}
 
+// failOrRetry ends a job whose attempts are used up as failed, and queues any
+// other job again as requeueKind.
+func (d *Dispatcher) failOrRetry(ctx context.Context, job domain.Job, requeueKind string) error {
 	if job.Attempts >= d.maxAttempts() {
 		job.State = domain.JobFailed
 		return d.complete(ctx, &job)
 	}
-	job.ErrorKind = requeuedKind(leased, job.ErrorKind)
+	job.ErrorKind = requeueKind
 	return d.retry(ctx, job)
+}
+
+// archiveBusyRecheck is the shortest pause of a job after the Internet Archive
+// was too busy for its upload. The upload itself already waited for a long
+// time, and the next run downloads the video again, so there is no hurry.
+const archiveBusyRecheck = time.Hour
+
+// archiveBusy reports whether the run failed only because the Internet Archive
+// took no upload.
+func archiveBusy(result Result) bool {
+	return result.Status == StatusFailed && errors.Is(result.Err, domain.ErrArchiveBusy)
+}
+
+// waitForArchive queues the job again as requeueKind for a later time. A busy
+// archive is not the job's fault, so the run uses up no attempt and the job
+// never fails for it, however long the archive stays busy.
+func (d *Dispatcher) waitForArchive(ctx context.Context, job domain.Job, requeueKind string) error {
+	job.ErrorKind = requeueKind
+	return d.deferJob(ctx, job, d.now().Add(archiveBusyRecheck+d.jitter(d.backoffBase())))
 }
 
 // finishDataCap defers a job to the next period, unless even an unused period

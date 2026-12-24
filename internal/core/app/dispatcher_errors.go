@@ -10,6 +10,10 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
+// ArchiveBusyKind is the error kind of a job that waits because the Internet
+// Archive takes no uploads for now. Such a job runs again by itself.
+const ArchiveBusyKind = "archive_busy"
+
 func (d *Dispatcher) logNotificationError(jobID string, err error) {
 	if d.Logger != nil {
 		d.Logger.Warn(
@@ -85,6 +89,10 @@ func jobErrorKind(err error) string {
 		return "needs_space"
 	case errors.Is(err, domain.ErrDataCap):
 		return "data_cap"
+	case errors.Is(err, domain.ErrArchiveBusy):
+		// Before the kinds of a transfer: whatever else went wrong on the way,
+		// the job waits for the archive.
+		return ArchiveBusyKind
 	default:
 		return jobTransferErrorKind(err)
 	}
