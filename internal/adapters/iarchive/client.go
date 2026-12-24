@@ -463,6 +463,10 @@ func busy(status int) bool {
 type exchange struct {
 	// build makes the request of one attempt, so that a body can be reopened.
 	build func(context.Context) (*http.Request, error)
+	// beforeRetry, when set, is asked before every attempt but the first.
+	// afterBusy says that the attempt before it was turned down by a busy
+	// archive. An error ends the request.
+	beforeRetry func(ctx context.Context, afterBusy bool) error
 	// timeout, when > 0, ends each attempt, reading the answer included.
 	timeout time.Duration
 	// limit, when > 0, keeps at most this many bytes of the answer, in memory.
@@ -470,6 +474,15 @@ type exchange struct {
 	// patient waits out a busy archive (RetryPolicy.BusyPatience). Only
 	// uploads are patient: a lookup must never hang for hours.
 	patient bool
+}
+
+// askBeforeRetry asks x.beforeRetry, if there is one, before every attempt
+// but the first.
+func (x exchange) askBeforeRetry(ctx context.Context, state attempts) error {
+	if state.tries == 0 || x.beforeRetry == nil {
+		return nil
+	}
+	return x.beforeRetry(ctx, state.afterBusy)
 }
 
 // failure is an attempt that may be tried again.
@@ -493,6 +506,8 @@ type attempts struct {
 	waited time.Duration
 	// refused stays true while every attempt was turned down.
 	refused bool
+	// afterBusy says that the latest attempt got a busy answer.
+	afterBusy bool
 }
 
 // mark adds the refusedError mark to err when every attempt was turned down.
@@ -506,8 +521,8 @@ func (a *attempts) mark(err error) error {
 // do sends the request built by build, retrying per the policy. build is
 // called once per attempt so request bodies can be reopened. Any response
 // that is not retryable is returned to the caller, who must close its body.
-// Uploads are sent this way, and only this way waits out a busy archive as
-// the policy says.
+// do sends like an upload (putFile adds the charge of retries), so it waits
+// out a busy archive as the policy says.
 func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
 	return c.doAttempts(ctx, exchange{build: build, patient: true})
 }
@@ -521,10 +536,15 @@ func (c *Client) doBuffered(ctx context.Context, timeout time.Duration, limit in
 	return c.doAttempts(ctx, exchange{build: build, timeout: timeout, limit: limit})
 }
 
-// doAttempts implements do and doBuffered.
+// doAttempts sends the request of x until there is an answer to hand on, the
+// attempts are used up or, for a patient request, the patience with a busy
+// archive is. do, doBuffered and putFile send through it.
 func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, error) {
 	state := attempts{refused: true}
 	for {
+		if err := x.askBeforeRetry(ctx, state); err != nil {
+			return nil, err
+		}
 		req, resp, err := c.attempt(ctx, x)
 		if req == nil {
 			return nil, err
@@ -587,7 +607,8 @@ func (c *Client) failedAnswer(resp *http.Response) failure {
 // waitAfter decides what follows a failed attempt: the wait before the next
 // one, or the error that ends the request.
 func (c *Client) waitAfter(req *http.Request, x exchange, state *attempts, failed failure) (time.Duration, error) {
-	if x.patient && busy(failed.status) && c.retry.BusyPatience > 0 {
+	state.afterBusy = busy(failed.status)
+	if state.afterBusy && x.patient && c.retry.BusyPatience > 0 {
 		return c.waitForRoom(req, state, failed)
 	}
 	state.failures++
