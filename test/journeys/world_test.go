@@ -46,6 +46,9 @@ type world struct {
 
 	// always are lines of config.yaml that every journey step keeps.
 	always []string
+	// networkRight lets the program run as root of the sandbox, because only root of it may
+	// make network devices there.
+	networkRight bool
 
 	mu     sync.Mutex
 	strays []string

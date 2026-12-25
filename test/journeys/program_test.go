@@ -73,6 +73,9 @@ func (w *world) startWith(change func(*exec.Cmd), env []string, args ...string) 
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: 1000, HostID: 0, Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: 1000, HostID: 0, Size: 1}},
 	}
+	if w.networkRight {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
 	return w.launchWith(change, fmt.Sprintf("yt2aorg %v", args), cmd)
 }
 

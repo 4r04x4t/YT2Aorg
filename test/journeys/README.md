@@ -63,7 +63,7 @@ matter.
 | `jobs_run_test.go` | `jobs run` without a server, and the move of its queue to another computer |
 | `colab_test.go`, `testdata/colab` | Google Colab: machines that vanish, Secrets, Google Drive, and a real Jupyter kernel for the notebooks |
 | `item_test.go`, `recording_test.go` | What counts as archived: files, metadata, playback, privacy, every picture of a stream |
-| `routes_test.go`, `wireguard_test.go` | Downloads through proxies and through a WireGuard server inside the test; what happens when they fail |
+| `routes_test.go`, `wireguard_test.go`, `openvpn_test.go` | Downloads through proxies, a WireGuard server inside the test, and a real OpenVPN server in a network of its own (skipped without `openvpn`); what happens when they fail |
 | `fakes_test.go`, `checks_test.go` | Tests of the copies and of those checks |
 | all other files | The journeys |
 
