@@ -63,6 +63,10 @@ routes:                          # several ways to video sites, see "Routes" bel
       address: socks5h://proxy.example:1080 # http, https, socks5 or socks5h, never with a password
       login_file: office.login   # user name and password on two lines, chmod 600; a relative path is
                                  # in the folder of config.yaml (default: no login)
+    vienna:
+      type: wireguard
+      file: vienna.conf          # the file of your VPN provider for wg-quick, chmod 600
+      dns: []                    # DNS servers in the VPN, instead of those in the file
   check:                         # what `yt2aorg routes test` asks
     address: https://checkip.amazonaws.com/
     speed: https://speed.cloudflare.com/__down?bytes=5000000 # "" does not measure the speed
@@ -266,7 +270,7 @@ not yet enforce this data cap.
 
 ## Routes
 
-A route is a way to the video sites: one of your proxies, or the direct connection. Set up routes when a site does
+A route is a way to the video sites: one of your proxies, a WireGuard VPN, or the direct connection. Set up routes when a site does
 not serve the address of your server, for example because YouTube asks it for a bot check. With `routes.order`,
 everything that goes to a video site takes the first route in the list that works: yt-dlp, ffmpeg, live recordings,
 comments and chats, the channel feeds, chat images and the safety check of links to unknown sites.
@@ -294,6 +298,32 @@ routes:
 - The setting `proxy` can be one of the routes, under the name `proxy`. With `routes.order` it has to be in the list.
 - `--proxy` replaces all routes for one command, and `--route NAME` uses only one of them (`archive`, `jobs run`, `jobs add`).
 
+### WireGuard
+
+```yaml
+routes:
+  order: [vienna]
+  named:
+    vienna: {type: wireguard, file: vienna.conf}
+```
+
+1. Download a configuration for WireGuard from your VPN provider, the kind that is made for `wg-quick`.
+2. Put it next to `config.yaml` and run `chmod 600 vienna.conf`: it holds a key.
+3. Name it as above, run `yt2aorg routes test vienna`, and restart the server.
+
+- **The network of your computer stays as it is.** The VPN runs inside YT2Aorg, without root and without a network device.
+  Your SSH session, uploads and every other program go on as before.
+- **No command in the file runs.** `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, `FwMark`, `SaveConfig` and `ListenPort` have no
+  effect; `yt2aorg routes` and the log name the ones that it found. Any other unknown setting is an error with its line.
+- The names of the sites are looked up by the DNS servers in the file, through the VPN, and never by your computer. If the file
+  names none, write the one of your provider into `dns`. Only the name of the VPN server itself is looked up by your computer.
+- `AllowedIPs` has to include the Internet, usually `0.0.0.0/0, ::/0`.
+- When the server does not answer, WireGuard does not say why: it can be gone, a key can be wrong, or your subscription has
+  ended. After 25 seconds of silence YT2Aorg breaks off the downloads and tries again after 5 seconds, then less and less
+  often, up to every 5 minutes.
+- A key works in one place at a time. Commands beside the server use its tunnel. Do not use the same file on another computer or in
+  another program at the same time; get a second one from your provider.
+
 `yt2aorg routes` shows the routes, what is wrong with them and where they rest. `yt2aorg routes test` finds out whether
 they work, how fast they are and which address sites see; it asks the two services under `check` and downloads at most
 5 MB. No video site is asked, unless you add `--site LINK`. `yt2aorg routes off NAME` and `on NAME` switch a route without
@@ -302,7 +332,7 @@ a restart. The web interface has the same under **Settings**, and the bot under 
 A site that is paused already stays so when you switch on another route: end the pause on the overview of the web interface.
 A restart after a change of `config.yaml` ends the pauses and rests that are older than the change.
 
-A new password in a `login_file` counts after a restart. Whether YouTube accepts the address of a proxy cannot be known
+A new password in a `login_file`, or a new `file`, counts after a restart. Whether YouTube accepts the address of a proxy or VPN cannot be known
 before you try it: addresses of data centres often get the same bot check.
 
 Two weaknesses remain with the setting `proxy` alone and are gone when the same proxy is a route: ffmpeg, which downloads

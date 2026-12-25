@@ -1,7 +1,7 @@
 # ADR-0023: Network routes for downloads
 
-- Status: Proposed; the core with proxies is built (commits 1 to 9 and 13 of [the order](#order-of-commits)). WireGuard,
-  OpenVPN and free public proxies are not. The owner has to confirm [some points](#for-the-owner-to-confirm)
+- Status: Proposed; the core with proxies, WireGuard and the sharing of a tunnel are built (commits 1 to 11 and 13 of
+  [the order](#order-of-commits)). OpenVPN and free public proxies are not. The owner has to confirm [some points](#for-the-owner-to-confirm)
 - Date: 2026-12-25
 - Plan decisions: D24, D25, D32, D33
 - Replaces the proxy pool of [ADR-0009](0009-proxies-and-cookie-sessions.md). Its cookie sessions are
@@ -87,8 +87,10 @@ behind the others for that site for ten minutes.
 Ports in `internal/core/ports/routes.go`: `RouteRuntime` (`Ready`, `Dial`, `Plain`, `State`, `Close`), implemented once per
 kind; `RouteFront`, the loopback proxy; `RouteStore` for rests and switches in the job database.
 
-Adapters, each in a package of its own: `routefront` (the loopback proxy), `routeproxy` (http, https, socks5, socks5h);
-planned `routewg`, `routeovpn`, `routepublic` (lists and ranking), `routeshare` (one tunnel for several processes).
+Adapters, each in a package of its own: `routefront` (the loopback proxy), `routeproxy` (http, https, socks5, socks5h),
+`routewg` (WireGuard) with `userstack` (its TCP/IP) and `tunneldns` (names looked up in a tunnel), `routeshare` (one tunnel for
+several processes); planned `routeovpn` and `routepublic` (lists and ranking). `tunneldns` and `routeshare` know nothing of
+WireGuard, so OpenVPN can use them.
 
 ### One enforcement point
 
@@ -209,9 +211,16 @@ failures in a row to *different* targets also make it down, so that one dead sit
 within the last minute proves that it is up. Tunnels report their own state. Idle routes send no test requests.
 
 **One tunnel, several processes.** `jobs add` runs beside `serve`, and two programs with the same WireGuard key push each
-other off the server. The first process takes a lock per route (`filelock`) and offers passes on a unix socket in a `0700`
-directory below the data directory. Others ask there; the gate of the owner decides, so the policy holds for them too. The
-pass ends with the connection. When the owner is gone, the lock is free and the next one takes over.
+other off the server. The first process takes a lock per route (`filelock`) in `routes/` below the data directory, mode `0700`,
+opens one more visit at its loopback proxy and writes the address of that, with its random password, into a `0600` file there.
+Others reach the tunnel through it with the HTTP proxy client that exists already; at a reserved name the owner tells how the
+tunnel does, so that they show the true reason. When the owner is gone, the lock is free and the next one takes over.
+
+The first version of this record had a unix socket and let the gate of the owner decide. A socket path may have only 104 to
+108 bytes, which a data directory can exceed, and it would have needed a protocol of its own. Each program asks its own gate
+instead: it is the same code with the same policy, all of them run as the same user, and only tunnels are shared, which may
+carry everything that the policy allows at all. `public` must never be shared this way. A lock knows only the data directory:
+the same file on two computers, or in two data directories, still fights with itself.
 
 ### Proxies
 
@@ -221,19 +230,48 @@ refused, with the hint where to put it. SOCKS comes from `golang.org/x/net/proxy
 
 ### WireGuard
 
-`golang.zx2c4.com/wireguard` with `tun/netstack` (version of 2026-10-24) runs in the program, without a device, rights or a
-change to the machine. It is the implementation of the WireGuard project, MIT licensed, and builds without cgo for every
-target of `.goreleaser.yaml`. The fork of Tailscale is newer but follows the needs of that product. gVisor stays at the version
-that wireguard-go names, because its interfaces change.
+`golang.zx2c4.com/wireguard` (version of 2026-10-24) runs in the program, without a device, rights or a change to the machine.
+It is the implementation of the WireGuard project, MIT licensed, and builds without cgo for every target of
+`.goreleaser.yaml`. The fork of Tailscale is newer but follows the needs of that product. The TCP/IP behind it is gVisor's
+(Apache 2.0) at the version that wireguard-go names, because its interfaces change.
 
-- It reads a normal `wg-quick` file. Used: `PrivateKey`, `Address`, `DNS`, `MTU`, `ListenPort`, `PublicKey`, `PresharedKey`,
-  `AllowedIPs`, `Endpoint`, `PersistentKeepalive`.
-- `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, `FwMark` and `SaveConfig` have no effect. The program says once per start,
-  in `check` and in `routes` which ones it found, by name and never with their content. Any other key is an error.
-- Without a DNS address in the file or in `dns` the route is broken. The program never falls back to the DNS of the machine.
-- It is up after a handshake and down when a handshake is due and does not come for 15 s, or the last one is older than
-  180 s while data waits. The library's log goes through a filter; its configuration errors are replaced, as they could
-  quote the file.
+**Not `tun/netstack` of the library.** Its device closes a channel while the stack may still send into it. A test that closed it
+under traffic ended with `panic: send on closed channel`, in a goroutine that nobody can guard, so one lost VPN would end the
+server with all its recordings. `userstack` is a small device over the same gVisor stack that ends without this. It also
+switches on the growing receive window, which is off by default, tells when a packet leaves, and lets TCP ask after 30 s of
+silence.
+
+**A wrapped socket.** For its own kind of socket the library opens a netlink socket, to learn of changes in the network of the
+machine. The shipped unit forbids that (`RestrictAddressFamilies`), and WireGuard then does not start. It does not try with a
+socket that is wrapped, and the unit stays as strict as it is. After a change of the network the next handshake finds the way.
+
+- It reads a normal `wg-quick` file. Used: `PrivateKey`, `Address`, `DNS`, `MTU`, `PublicKey`, `PresharedKey`, `AllowedIPs`,
+  `Endpoint`, `PersistentKeepalive`. Without `MTU` it is 1420.
+- `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, `FwMark`, `SaveConfig` and `ListenPort` have no effect. The log of `serve` says so
+  once per start, and `routes`, the web page and the bot always, by name and never with their content. A fixed port gains a
+  client nothing and may be taken. Any other key is an error, shown with the number of its line.
+- Of several peers only those are asked that lead to the Internet or to the DNS server. When none leads to the Internet, the
+  route is broken and says that `AllowedIPs` is too narrow.
+- DNS servers count only when the tunnel reaches them. `dns` in `config.yaml` replaces those of the file. When none is left the
+  route is broken: the program never falls back to the DNS of the machine. The resolver of Go is not used, because it reads the
+  hosts file and the search domains of the machine.
+- IPv4 comes first and IPv6 when there is no IPv4 or it does not answer. A fixed order keeps the visible address the same, to
+  which media addresses are bound. What a name leads to must be on the public Internet, so that no site leads yt-dlp into the
+  network of the VPN.
+- It is up after a handshake, for which the server has 15 s. It is down when nothing at all came back for 25 s after a packet was
+  sent: WireGuard answers everything within 10 s, if only with an empty packet, and tries two new handshakes in the rest of
+  the time. Silence without a question means nothing, so an idle tunnel stays up. (The first version counted the age of the
+  last handshake, which says nothing while no data flows.) Then all connections are closed, since nothing else would tell them.
+- A program that only waits or reads asks nothing, so the loss of the server would go unnoticed: a test with ffmpeg hung for two
+  minutes, and without the limit for headers it would have for ever. So the order of packets is noted at the socket itself, not
+  with the counters of the library, and TCP probes a connection that is silent for 30 s. The loss is noticed after 55 s at most.
+- WireGuard gives no reason. A server that is gone, a wrong key and an ended subscription look the same, and the text says that.
+- Three different sites in a row that cannot be reached make it `down` as with a proxy, with the DNS server as reason when that is
+  silent. A name that does not exist does not count.
+- The log of the library is discarded: it names keys and servers. Its configuration errors are replaced, as they could quote
+  the file.
+- The VPN server is looked up again for every start. When it has several addresses, a failed start is followed by the next one.
+- Nothing listens in the tunnel, so the network of the VPN reaches no service of the machine.
 
 ### OpenVPN
 
@@ -332,8 +370,9 @@ routes:
     sources: []
 ```
 
-- Built so far: `type: proxy`, `address`, `login_file`, `order` and `check`. `type: wireguard` and `openvpn`, `file`, `dns` and
-  `public` come with their commits and are refused until then.
+- Built so far: `type: proxy` with `address` and `login_file`, `type: wireguard` with `file` and `dns`, `order` and `check`.
+  `type: openvpn` and `public` come with their commits and are refused until then.
+- Two routes cannot have the same `file`, because they would push each other off the server.
 - Names: `[a-z0-9-]{1,32}`, not `direct`, `proxy` or `public`. Secret files must be regular, belong to the user or root and be closed to others;
   on Windows only the first is checked.
 - **`proxy` and `--proxy` do not change.** Without `routes.order` nothing here takes part: the address goes to yt-dlp and the HTTP clients
@@ -401,7 +440,7 @@ Everything runs on this computer against fakes; no test needs a VPN, a video sit
 | Gate | fake runtimes and clock: order, stickiness, off, down, rest, `direct` only when listed, race detector |
 | Loopback proxy | no, wrong and returned credentials; private targets; plain http for `public`; broken off when the route goes down |
 | Proxies | fake http, https and SOCKS5 servers that record whether they got a name or an address; password; dead server |
-| WireGuard | two netstacks in one process over loopback UDP, with a DNS and a TLS server inside; lost peer; every key of `wg-quick` |
+| WireGuard | a second user-space peer in the test (`wgtest`) over loopback UDP, with a DNS server and sites inside; lost peer; wrong keys; IPv6; keepalive; nothing left after the end; every key of `wg-quick`, and a fuzz test |
 | OpenVPN profile | allow list with good and bad profiles, fuzz test: what is written never holds a directive outside the list |
 | OpenVPN process | a fake `openvpn` (the test binary) that speaks the management protocol: states, passwords, wrong password, silence, crash |
 | OpenVPN for real | client and server in a user and network namespace (`unshare -Urn`) when `openvpn` is there; otherwise skipped **with a line that says so**. Compares routes and `resolv.conf` before and after, and injects a router advertisement to check the device's MTU still stops it |
@@ -441,6 +480,23 @@ Each one passes `make lint` and the tests, and brings its texts in both language
 The refusal on Colab is in commit 8, before any command can use a route.
 
 ## What was tried
+
+With WireGuard, on 2026-12-25, without root: a second WireGuard peer in the test process serves DNS and the sites, whose names
+and addresses exist only behind it.
+
+- The finished program with the real yt-dlp and ffmpeg in the sandbox of `test/journeys`, on a computer that did not know the names
+  of the video sites: `archive`, a recording by `serve`, and `routes` and `archive` beside the running server, over one tunnel. Every
+  request to the sites came from the address of the peer and every one to archive.org directly. Routes, interfaces and
+  `resolv.conf` were the same afterwards, the `PostUp` of the file did not run, and neither key was found in any output, file or
+  process argument.
+- The peer vanished in the middle of a download while the sites could be reached directly: no request came that way, the job
+  waited with the reason, and was archived by itself after the peer had come back.
+- yt-dlp and ffmpeg one by one: a file, DASH, HLS by both, and HLS over IPv6 alone.
+- Wrong own key, wrong key of the server and wrong shared key; an idle tunnel with and without keepalive; closing a tunnel
+  unused, while it starts, idle and under load, 75 times each, without a goroutine left.
+- The tests of the tunnel in a transient user unit with the `RestrictAddressFamilies` and `NoNewPrivileges` of the shipped one: they pass,
+  and with the library's own socket they fail with "address family not supported by protocol".
+- 40 MiB in one connection with both ends in one process: 69 MB/s. That says nothing about the server or a distant provider.
 
 With the core, on 2026-12-25: the finished program with the real yt-dlp 2026.12.12 and ffmpeg n9.1 in the sandbox of
 `test/journeys`, against copies of the sites. A computer that did not know the names of the video sites archived a video and
@@ -488,7 +544,7 @@ netstacks in one process over loopback UDP:
   certificate swapped in after the playlist fetched every HLS segment successfully, even with `-tls_verify 1` given:
   the check covers the first request only. yt-dlp's own native HLS downloader refused the same swap immediately.
 
-Not proven: OpenVPN under the real systemd service with the drop-in (only its device-access lines were checked in a
+Not proven: WireGuard with a real provider or over a real network, with packets lost or put in another order; OpenVPN under the real systemd service with the drop-in (only its device-access lines were checked in a
 transient user unit), older OpenVPN versions, any real VPN provider, the speed of netstack on the server, and above
 all whether YouTube accepts the address of a given route. An address of a data centre may meet the same bot check.
 `phantomjs`, used by a few extractors, was not tried; nothing found shows it asks for a proxy.
@@ -523,6 +579,7 @@ all whether YouTube accepts the address of a given route. An address of a data c
 
 - WireGuard is the recommended kind: no rights and no device. With OpenVPN, the VPN's network can reach services of the server that listen on all
   addresses, such as SSH; the guide says so.
-- Everything goes through one more hop on the machine. The WireGuard library and gVisor make the program larger.
+- Everything goes through one more hop on the machine. The WireGuard library and gVisor make the program
+  about 6.6 MB larger (Linux, 34 to 40.7 MB), and an open tunnel holds about 37 MB of memory.
 - A mistake in the gate affects every download. That is the price of a single place, and why it comes first and with the most tests.
 - Two routes at one provider may share an address. The program cannot know that; `routes test` shows it.

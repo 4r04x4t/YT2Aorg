@@ -260,10 +260,13 @@ Installation:
 
 Routes to video sites:
 
-- `routes` in `config.yaml` names several proxies (`http`, `https`, `socks5`, `socks5h`) and an order. Everything that goes to a
+- `routes` in `config.yaml` names several proxies (`http`, `https`, `socks5`, `socks5h`) and WireGuard VPNs, and an order. Everything that goes to a
   video site takes the first one that works, for `serve`, live recordings, `archive`, `jobs run` and all look-ups. When none
   works, downloads wait with the reason; they connect directly only if `direct` is in the list. The proxy looks up the names.
   Uploads, archive.org, Telegram and updates never use a route. The setting `proxy` works as before.
+- A WireGuard route reads the `wg-quick` file of your provider. The VPN runs inside the program: no root, no change to the routes, the
+  DNS or the firewall of the computer, and no command of the file runs. Names are looked up in the VPN. When its server is
+  silent for 25 seconds, the downloads break off and wait. Commands beside the server share its tunnel.
 - After a bot check only that route rests for the site, and the videos go on through the next one after the ordinary pause.
 - `yt2aorg routes` shows the routes, `routes test` tells whether they work, how fast they are and which address sites see, and
   `routes on` and `routes off` switch them. `--route` limits a command to one. The web interface has a page for them under
