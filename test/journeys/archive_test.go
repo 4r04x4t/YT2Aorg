@@ -38,6 +38,8 @@ type archive struct {
 	listDelay, sumDelay, searchDelay time.Duration
 	// busy is how many PUTs are still refused with 503 SlowDown.
 	busy int
+	// spam names the items whose uploads the spam check refuses.
+	spam map[string]bool
 	// authAnswer replaces the answer to the check of the access keys.
 	authAnswer string
 	// hold, when set, is asked for every PUT; see holdUpload.
@@ -246,6 +248,8 @@ func (a *archive) refusal(r *http.Request, id string) *s3Problem {
 	case a.busy > 0:
 		a.busy--
 		return &s3Problem{http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate."}
+	case a.spam[id]:
+		return &s3Problem{http.StatusServiceUnavailable, "SlowDown", "Your upload of " + id + " appears to be spam."}
 	case r.ContentLength < 0:
 		return &s3Problem{http.StatusLengthRequired, "MissingContentLength", "You must provide the Content-Length HTTP header."}
 	case code != "":
