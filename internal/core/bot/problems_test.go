@@ -41,6 +41,7 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 		"item_ownership_unverified": "yt2aorg jobs retry --item-is-mine job-1",
 		"upload_pending":            "few hours",
 		"other_streams":             "/cancel job-1",
+		"side_files_missing":        "yt2aorg jobs retry --item-is-mine job-1",
 		"incomplete_item":           "yt2aorg jobs retry --item-is-mine job-1",
 		"archive_keys":              "https://archive.org/account/s3.php",
 		"archive_access":            "collection",

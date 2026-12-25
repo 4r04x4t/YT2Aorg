@@ -147,7 +147,7 @@ func (a *Archiver) lookItUp(ctx context.Context, res *Result, info domain.Info, 
 		return item, done
 	}
 	if err := a.checkMatch(video, existing, identifier, opts); err != nil {
-		res.fail(err)
+		res.stopAt(existing, err)
 		return existingState{}, true
 	}
 	files, skip := existingItemDecision(existing, opts)
@@ -159,6 +159,15 @@ func (a *Archiver) lookItUp(ctx context.Context, res *Result, info domain.Info, 
 		return existingState{}, true
 	}
 	return existingState{found: true, identifier: existing.Identifier, originals: existing.Originals, files: files}, false
+}
+
+// stopAt fails for an existing item. When the owner has to say whether it is theirs, the
+// result names it, because their answer is about this item (jobs retry --item-is-mine).
+func (r *Result) stopAt(existing domain.ExistingItem, err error) {
+	if errors.Is(err, domain.ErrItemOwnershipUnverified) || errors.Is(err, domain.ErrSideFilesMissing) {
+		r.Identifier = existing.Identifier
+	}
+	r.fail(err)
 }
 
 // checkMatch returns why the existing item does not count as the one of video.
@@ -216,6 +225,11 @@ func checkName(items ItemFactory, info domain.Info) error {
 }
 
 func checkExistingOwnership(existing domain.ExistingItem, opts Options) error {
+	if !opts.Proof.claims(existing.Identifier) {
+		if err := opts.Proof.missingSideFiles(existing); err != nil {
+			return err
+		}
+	}
 	unverified := opts.UnverifiedItemIdentifier != "" && existing.Identifier == opts.UnverifiedItemIdentifier
 	if (unverified || opts.Proof.leftUnfinished(existing)) && !opts.Proof.claims(existing.Identifier) {
 		return fmt.Errorf("%w: %s", domain.ErrItemOwnershipUnverified, itemURL(existing.Identifier))

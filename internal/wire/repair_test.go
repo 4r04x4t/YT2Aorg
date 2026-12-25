@@ -127,6 +127,7 @@ func TestCommandsThatRepairAJob(t *testing.T) {
 		problem, want string
 	}{
 		{job, app.ProblemIncompleteItem, "jobs retry --item-is-mine 0a1b"},
+		{job, app.ProblemSideFiles, "jobs retry --item-is-mine 0a1b"},
 		{job, app.ProblemUnprovenItem, "jobs retry --item-is-mine 0a1b"},
 		{job, "age", "sessions add cookies.txt --site youtube.com --age-verified"},
 		{job, app.ProblemSessionLogin, "sessions add cookies.txt --site youtube.com"},

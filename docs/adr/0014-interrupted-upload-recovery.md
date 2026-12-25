@@ -140,6 +140,19 @@ theirs: `yt2aorg jobs retry --item-is-mine <id>`. This stores the item's identif
 which may then complete this one item, now and after further interruptions. If it holds no video yet,
 files of the same name are replaced; otherwise only missing files are added.
 
+A job that an older version left after a refused upload has no journal either. The retry notes its item, so that it is not
+taken for archived while something is missing (`unfinished`):
+
+| The item holds | Job |
+|---|---|
+| The video without an `info.json` | Blocked (`item_ownership_unverified`) |
+| Both, without a description or a thumbnail | Blocked (`side_files_missing`), with the names of what is missing |
+| All of them | Skipped as archived |
+
+Some videos have no description, and the item cannot tell. The page of the video could, but asking it for every such job
+costs requests to the site for a small file, so the owner is asked. `--item-is-mine` adds what the site has and touches
+nothing that is there. `jobs cancel` leaves the item as it is.
+
 The job keeps a journal of what it sends to such an item too. It is not needed as proof there, but it
 tells what archive.org may still have to list, so that no video is sent twice. Before the first entry
 nobody knows what the item was meant to hold. A lone separate stream (`<id>.f137.mp4`) then does not

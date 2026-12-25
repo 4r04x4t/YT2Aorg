@@ -20,6 +20,7 @@ const (
 	ProblemDiskFull       = diskFullKind
 	ProblemUnprovenItem   = "unproven_item"
 	ProblemIncompleteItem = "incomplete_item"
+	ProblemSideFiles      = "side_files_missing"
 	ProblemUnverified     = "access_unverified"
 	ProblemMembersOnly    = "members_only"
 	// ProblemSubscribersOnly is ProblemMembersOnly on Twitch.
@@ -46,7 +47,7 @@ func ProblemKeys() []string {
 		"space", ProblemDiskFull, "data_cap", ProblemArchiveKeys, "archive_access", "identifier_taken",
 		"item_uncertain", "remote_file_differs",
 		ArchiveBusyKind, ArchiveBusyPartialKind, ArchiveDownKind, ArchiveSpamKind, ArchiveRefusedKind, UploadUnlistedKind,
-		ProblemUnprovenItem, ProblemIncompleteItem, "partial_item",
+		ProblemUnprovenItem, ProblemIncompleteItem, ProblemSideFiles, "partial_item",
 		"other_streams", itemBusyKind, "item_pending", "upload_pending", ProblemCookiesFile, "private_link", "unsupported_url",
 		"live_not_finished", "live_interrupted", "live_handed_over", "not_live", "stream_not_started",
 		ProblemExtras, ProblemNoEnd, "attempts_exhausted", "incomplete_download", "invalid_info",
@@ -98,7 +99,7 @@ func ItemPage(job domain.Job) string {
 // ItemPage names.
 func ItemInTheWay(key string) bool {
 	return slices.Contains([]string{
-		"identifier_taken", "item_uncertain", ProblemUnprovenItem, ProblemIncompleteItem, "partial_item",
+		"identifier_taken", "item_uncertain", ProblemUnprovenItem, ProblemIncompleteItem, ProblemSideFiles, "partial_item",
 		"other_streams", "remote_file_differs", ArchiveBusyPartialKind,
 	}, key)
 }

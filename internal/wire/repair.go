@@ -241,7 +241,7 @@ const communityCollection = "opensource_movies"
 // job returns the command that solves the problem of one job, or "".
 func (p place) job(job domain.Job, problem string) string {
 	switch problem {
-	case app.ProblemIncompleteItem, app.ProblemUnprovenItem:
+	case app.ProblemIncompleteItem, app.ProblemUnprovenItem, app.ProblemSideFiles:
 		return p.command("jobs", "retry", "--item-is-mine", job.ID)
 	case "age", app.ProblemSessionAge:
 		return p.addLogin(job, "--age-verified")

@@ -223,6 +223,7 @@ func jobErrorKinds() []jobErrorName {
 		{domain.ErrIncompleteDownload, "incomplete_download"},
 		{domain.ErrIncompleteItem, "incomplete_item"},
 		{domain.ErrPartialItem, "partial_item"},
+		{domain.ErrSideFilesMissing, ProblemSideFiles},
 		{domain.ErrItemOwnershipUnverified, "item_ownership_unverified"},
 		{domain.ErrOtherStreams, "other_streams"},
 		{domain.ErrInvalidInfo, "invalid_info"},

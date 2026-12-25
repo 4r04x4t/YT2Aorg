@@ -80,6 +80,7 @@ const withItem = [
   'item_uncertain',
   'unproven_item',
   'incomplete_item',
+  'side_files_missing',
   'partial_item',
   'other_streams',
   'remote_file_differs',
@@ -91,6 +92,7 @@ const prefix = 'yt2aorg';
 /** @type {Record<string, (job: any) => string>} */
 const commands = {
   incomplete_item: (job) => `${prefix} jobs retry --item-is-mine ${job.id}`,
+  side_files_missing: (job) => `${prefix} jobs retry --item-is-mine ${job.id}`,
   unproven_item: (job) => `${prefix} jobs retry --item-is-mine ${job.id}`,
   age: () => `${prefix} sessions add cookies.txt --site youtube.com --age-verified`,
   bot_check: () => `${prefix} sessions add cookies.txt --site youtube.com`,

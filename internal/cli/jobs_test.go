@@ -345,6 +345,13 @@ func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
 			want: "archive.org is too busy to take uploads right now; the job waits and tries again by itself"},
 		{lang: "hu", kind: "archive_busy", state: domain.JobQueued, message: "raw", unwanted: "raw",
 			want: "az archive.org most túl leterhelt a feltöltésekhez; a feladat vár, és magától újrapróbálja"},
+		// What an old item lacks is named, with the way to add it.
+		{lang: "en", kind: "side_files_missing", message: domain.ErrSideFilesMissing.Error() + ": description, thumbnail",
+			want: "but not these files: description, thumbnail (https://archive.org/details/youtube-x)"},
+		{lang: "hu", kind: "side_files_missing", message: domain.ErrSideFilesMissing.Error() + ": thumbnail",
+			want: "hiányoznak: bélyegkép ("},
+		{lang: "en", kind: "side_files_missing", message: domain.ErrSideFilesMissing.Error() + ": description",
+			want: "yt2aorg jobs retry --item-is-mine job-1"},
 		// An outage: a job that waits says so, and one that gave up names the retry.
 		{lang: "en", kind: "archive_down", state: domain.JobQueued, message: "raw", want: "the job waits and tries again by itself, and ends as failed after a day"},
 		{lang: "hu", kind: "archive_down", state: domain.JobQueued, message: "raw", want: "a feladat vár, és magától újrapróbálja"},

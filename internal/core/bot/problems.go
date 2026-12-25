@@ -2,6 +2,7 @@ package bot
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -21,26 +22,31 @@ func problemKey(job domain.Job) string {
 }
 
 // problemArgs are the values the explanations may name.
-func problemArgs(job domain.Job) map[string]string {
+func (b *Bot) problemArgs(lang string, job domain.Job) map[string]string {
 	file, ok := app.UnwantedStream(job.ErrorMessage)
 	if !ok {
 		file = "…"
 	}
+	files := app.MissingSideFiles(job.ErrorMessage)
+	for i, name := range files {
+		files[i] = b.t(lang, "bot.side_file."+name)
+	}
 	return map[string]string{
-		"id": botText(job.ID), "url": botURL(app.ItemPage(job)), "file": botText(file), "site": botURL(app.SiteOf(job.URL)),
+		"files": botText(strings.Join(files, ", ")),
+		"id":    botText(job.ID), "url": botURL(app.ItemPage(job)), "file": botText(file), "site": botURL(app.SiteOf(job.URL)),
 		"collection": botText(job.Options.Collection),
 	}
 }
 
 func (b *Bot) reasonText(lang string, job domain.Job) string {
-	return b.t(lang, "bot.reason_"+problemKey(job), problemArgs(job))
+	return b.t(lang, "bot.reason_"+problemKey(job), b.problemArgs(lang, job))
 }
 
 // stepText tells viewer what to do about the problem of a job. A login helps only the
 // jobs of the user who sends it, so for every other job it names the command for the
 // server.
 func (b *Bot) stepText(lang string, viewer int64, job domain.Job) string {
-	key, args := problemKey(job), problemArgs(job)
+	key, args := problemKey(job), b.problemArgs(lang, job)
 	args["command"] = botURL(b.serverCommand(job))
 	args["owner"] = b.t(lang, "bot.owner_server")
 	if job.UserID != 0 {
@@ -131,7 +137,7 @@ func (b *Bot) blockedText(lang string, viewer int64, job domain.Job) string {
 
 func (b *Bot) failedText(lang string, viewer int64, job domain.Job) string {
 	if problemKey(job) == app.ProblemGeneric {
-		return b.t(lang, "bot.failed", problemArgs(job))
+		return b.t(lang, "bot.failed", b.problemArgs(lang, job))
 	}
 	return b.t(lang, "bot.failed_reason", map[string]string{
 		"reason": b.reasonText(lang, job), "step": b.stepText(lang, viewer, job),

@@ -118,6 +118,36 @@ func (p *UploadProof) leftUnfinished(existing domain.ExistingItem) bool {
 		})
 }
 
+// missingSideFiles returns domain.ErrSideFilesMissing for an item that the job began
+// without a record, when it holds the video with its info.json and lacks smaller files.
+// Every item gets these two when the site has them, which the item itself cannot tell.
+func (p *UploadProof) missingSideFiles(existing domain.ExistingItem) error {
+	if p == nil || p.Unfinished != existing.Identifier || !existing.HasMedia || p.leftUnfinished(existing) {
+		return nil
+	}
+	var missing []string
+	if !slices.ContainsFunc(existing.Originals, func(file domain.ArchivedFile) bool { return strings.HasSuffix(file.Name, descriptionSuffix) }) {
+		missing = append(missing, "description")
+	}
+	if !slices.ContainsFunc(existing.Originals, func(file domain.ArchivedFile) bool { return isImageFile(file.Name) }) {
+		missing = append(missing, "thumbnail")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", domain.ErrSideFilesMissing, strings.Join(missing, ", "))
+}
+
+// MissingSideFiles returns the files that the message of a job names when its item lacks
+// side files: "description", "thumbnail" or both.
+func MissingSideFiles(message string) []string {
+	names, ok := strings.CutPrefix(message, domain.ErrSideFilesMissing.Error()+": ")
+	if !ok {
+		return nil
+	}
+	return strings.Split(names, ", ")
+}
+
 // sentTo reports whether the journal is about the item.
 func (p *UploadProof) sentTo(identifier string) bool {
 	return p != nil && p.Journal.Identifier == identifier

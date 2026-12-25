@@ -20,7 +20,7 @@ import (
 const forgetsItem = `(state = 'blocked' AND error_kind = 'item_ownership_unverified')
 	OR (kind = 'video' AND (state = 'done'
 		OR (state = 'skipped' AND error_kind = 'already_archived')
-		OR (state = 'blocked' AND error_kind IN ('incomplete_item', 'archive_spam', 'archive_refused'))))`
+		OR (state = 'blocked' AND error_kind IN ('incomplete_item', 'side_files_missing', 'archive_spam', 'archive_refused'))))`
 
 // Retry makes a non-active job runnable again with a fresh attempt budget. Files
 // that were removed from the job's item since are not waited for. A queued job
@@ -39,7 +39,8 @@ func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error
 // RetryOwnItem is Retry for a job that is blocked because an item exists already
 // and nothing proves that the job created it. That is also so when the item was
 // there without a video before the job began, for example because the database
-// of the computer that began the upload is gone. The user has looked at the item
+// of the computer that began the upload is gone, or holds the video and lacks smaller
+// files. The user has looked at the item
 // and declares it their own, so this job may complete it, now and after any
 // further interruption. Other jobs and other items are not affected. The error
 // is domain.ErrNoOwnershipQuestion unless the job is blocked for that reason by
@@ -48,7 +49,7 @@ func (s *Store) RetryOwnItem(ctx context.Context, id, identifier string, notBefo
 	return s.retry(ctx, id, notBefore, func(tx *sql.Tx) error {
 		var unused int
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM jobs WHERE id = ? AND state = 'blocked'
-			AND error_kind IN ('item_ownership_unverified', 'incomplete_item') AND identifier = ? AND identifier <> ''`,
+			AND error_kind IN ('item_ownership_unverified', 'incomplete_item', 'side_files_missing') AND identifier = ? AND identifier <> ''`,
 			id, identifier).Scan(&unused)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: %s", domain.ErrNoOwnershipQuestion, id)

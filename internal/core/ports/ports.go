@@ -194,7 +194,8 @@ type JobStore interface {
 	// attempt (domain.ErrItemOwnershipUnverified) forgets its identifier and item
 	// URL: the retry says that its owner looked at the item. So does a video job
 	// that is done, that found its video archived already, or that is blocked for
-	// an item without a video (domain.ErrIncompleteItem) or for a refused upload
+	// an item without a video (domain.ErrIncompleteItem) or without smaller files
+	// (domain.ErrSideFilesMissing) or for a refused upload
 	// (domain.ErrArchiveRefused). Every other job keeps both.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
 	// Cancel marks a job cancelled and invalidates its lease.

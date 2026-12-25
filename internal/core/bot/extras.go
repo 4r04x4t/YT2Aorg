@@ -41,7 +41,7 @@ func (b *Bot) extrasResult(lang string, job domain.Job) string {
 	}
 	switch job.ErrorKind {
 	case app.ExtrasIncompleteKind:
-		text += "\n" + b.t(lang, "bot.done_extras_incomplete", problemArgs(job))
+		text += "\n" + b.t(lang, "bot.done_extras_incomplete", b.problemArgs(lang, job))
 	case app.RecordingIncompleteKind:
 		text += "\n" + b.t(lang, "bot.done_end_missing")
 	}

@@ -25,7 +25,7 @@ func blockedJob(t *testing.T, store *Store, kind string) domain.Job {
 
 func TestRetryOwnItemAppliesToOneJobAndItem(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"item_ownership_unverified", "incomplete_item"} {
+	for _, kind := range []string{"item_ownership_unverified", "incomplete_item", "side_files_missing"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			requireOwnItemRetry(t, kind)

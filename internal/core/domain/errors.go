@@ -42,6 +42,10 @@ var (
 	// ErrSiteUnreachable reports that the site of a video did not answer or could not be
 	// found, which says nothing about the video.
 	ErrSiteUnreachable = errors.New("the site cannot be reached")
+	// ErrSideFilesMissing reports an item that an old job had begun and that holds the
+	// video with its info.json, but not the smaller files next to it. No record tells
+	// whether the job sent them, so its owner decides.
+	ErrSideFilesMissing = errors.New("the item holds the video, but smaller files are missing")
 	// ErrPartialItem reports an existing item that holds only a part of the video, such
 	// as the first hour of a recording or one of two separate streams.
 	ErrPartialItem = errors.New("existing item holds only a part of the video")

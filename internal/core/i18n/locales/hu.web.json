@@ -506,6 +506,8 @@
   "web.problem.site_unreachable.step": "Nézze meg, megnyílik-e az eredeti oldal a böngészőjében, majd próbálja újra.",
   "web.problem.disk_full.reason": "Megtelt a kiszolgáló lemeze.",
   "web.problem.disk_full.step": "Szabadítson fel helyet a lemezen, vagy adjon meg a config.yaml fájl work_dir beállításában egy nagyobb lemezen lévő mappát, és indítsa újra a kiszolgálót. Ezután próbálja újra.",
+  "web.problem.side_files_missing.reason": "Az archive.org-on megvan ez a videó az info.json fájljával, de kisebb fájlok hiányoznak. A nevük lent a technikai részletek között olvasható. Nem minden videóhoz tartoznak ilyenek.",
+  "web.problem.side_files_missing.step": "A program magától semmit sem küld. Ha pótolná, ami az oldalon megvan, használja ezt a parancsot a kiszolgálón. Ha az elem maradhat így, mondjon le erről a feladatról.",
   "web.problem.partial_item.reason": "Az archive.org oldalon csak a videó egy része van fent.",
   "web.problem.partial_item.step": "Ha a kiszolgáló egy korábbi feladata szakadt félbe, nyissa meg azt az előzményekben, és próbálja újra: pótolja, ami hiányzik. Más elemét a program sosem módosítja.",
   "web.problem.other_streams.reason": "Az archive.org-elemben olyan videó- vagy hangfájl van, amelyet a webhely már nem ad. Az új fájlokkal együtt eggyel több fájl lenne az elemben.",

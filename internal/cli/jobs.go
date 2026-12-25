@@ -268,9 +268,19 @@ const communityCollection = "opensource_movies"
 // unprovenItem reports whether kind is that of a job which stopped at an
 // existing item because nothing proves that the job created it. An item without
 // a video that was there before the job began is the same question: it may be
-// left over from an upload whose job database is gone.
+// left over from an upload whose job database is gone. So is one that lacks only
+// smaller files.
 func unprovenItem(kind string) bool {
-	return kind == "item_ownership_unverified" || kind == "incomplete_item"
+	return kind == "item_ownership_unverified" || kind == "incomplete_item" || kind == app.ProblemSideFiles
+}
+
+// sideFiles names the files that an item lacks.
+func (u *ui) sideFiles(names []string) string {
+	words := make([]string, len(names))
+	for i, name := range names {
+		words[i] = u.t("cli.side_file." + name)
+	}
+	return strings.Join(words, ", ")
 }
 
 // itemPage is the public page of a job's item, or "" while it has none.
@@ -300,6 +310,9 @@ func (u *ui) jobProblem(job domain.Job) string {
 	}
 	if job.State != domain.JobBlocked {
 		return u.knownReason(job.ErrorKind, job.ErrorMessage)
+	}
+	if missing := app.MissingSideFiles(job.ErrorMessage); len(missing) > 0 {
+		return u.t("cli.jobs.reason."+app.ProblemSideFiles, "id", job.ID, "url", itemPage(job), "files", u.sideFiles(missing))
 	}
 	if unprovenItem(job.ErrorKind) {
 		return u.t("cli.jobs.reason.item_ownership_unverified", "id", job.ID, "url", itemPage(job))

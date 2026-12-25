@@ -66,7 +66,7 @@ func (u *ui) kindReason(kind, message string) (text string, known bool) {
 	switch kind {
 	case "bot_check", "age_restricted", "access_unverified", "members_only", "unavailable", "upload_lost", "archive_keys",
 		"archive_access", "identifier_taken", "item_uncertain", "remote_file_differs", "item_pending", "cookies_file",
-		"live_interrupted", "incomplete_download", "incomplete_item", "partial_item", "private_link", "unsupported_url",
+		"live_interrupted", "incomplete_download", "incomplete_item", app.ProblemSideFiles, "partial_item", "private_link", "unsupported_url",
 		"site_unreachable", "session_age", "session_login", "session_member", "session_rests", "session_unreadable",
 		"kept_private", "private_content", "access_unclear", "login_exposed", "attempts_exhausted", "invalid_info",
 		"lease_renewal_failed", "cancelled", "disk_full", "not_live", "live_handed_over", "live_not_finished",

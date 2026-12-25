@@ -506,6 +506,8 @@
   "web.problem.site_unreachable.step": "Check whether the original page opens in your browser, then try again.",
   "web.problem.disk_full.reason": "The disk of the server is full.",
   "web.problem.disk_full.step": "Free up disk space, or set work_dir in config.yaml to a folder on a larger disk and restart the server. Then try again.",
+  "web.problem.side_files_missing.reason": "archive.org holds this video with its info.json, but smaller files are missing. The technical details below name them. Not every video has them.",
+  "web.problem.side_files_missing.step": "Nothing is sent by itself. To add what the site has, use this command on the server. To leave the item as it is, give up on this job.",
   "web.problem.partial_item.reason": "archive.org holds only a part of this video.",
   "web.problem.partial_item.step": "If an earlier job of this server was cut off, open that one in the history and try it again: it adds what is missing. An item of someone else is never changed.",
   "web.problem.other_streams.reason": "The item on archive.org holds a video or audio file that the site no longer delivers. With the new files beside it, the item would have one file too many.",
