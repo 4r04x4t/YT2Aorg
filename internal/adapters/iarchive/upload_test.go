@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -284,8 +285,11 @@ func TestUploadChargesRetriesAndGrowthBeforeSending(t *testing.T) {
 			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
 			item.Files[0].Size = tt.accounted
 			fake := newFakeIA(t)
-			fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+			fake.putHook = func(w http.ResponseWriter, r *http.Request, attempt int) bool {
 				if attempt == 1 {
+					// Only what the refused attempt read is charged again. Refusing before
+					// the file has arrived would leave that amount to chance.
+					_, _ = io.Copy(io.Discard, r.Body)
 					slowDown(w)
 					return true
 				}
