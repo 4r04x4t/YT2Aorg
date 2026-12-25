@@ -314,7 +314,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	if current > schemaVersion {
 		_ = tx.Rollback()
-		return fmt.Errorf("job database version %d is newer than this binary supports", current)
+		return fmt.Errorf("%w: job database version %d is newer than this binary supports", domain.ErrQueueTooNew, current)
 	}
 	migrations := allMigrations()
 	for version := current + 1; version <= schemaVersion; version++ {

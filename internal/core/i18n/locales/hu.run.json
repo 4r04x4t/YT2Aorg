@@ -75,6 +75,8 @@
   "cli.run.logins_left": "Bejelentkezésre váró videók: {count}. A `yt2aorg jobs list --state needs_session` parancs felsorolja őket. Akkor folytatódnak, ha elment egy hozzájuk való bejelentkezést: `yt2aorg sessions add cookies.txt --site <webhely>`, majd újra futtatja ezt a parancsot.",
   "cli.run.backup_failed": "A sor másolatát nem sikerült elmenteni, az archiválás enélkül folytatódik: {error}",
   "cli.run.not_ready": "Valami hiányzik. Futtassa a yt2aorg setup parancsot, majd próbálja újra.",
+  "cli.run.plan_held": "Most azonban egy videó sem indul el, mert az archive.org spamszűrője elutasított egy feltöltést. A `yt2aorg jobs show {id}` mutatja meg.",
+  "cli.run.copy_too_new": "A listának ezt a másolatát a yt2aorg egy újabb változata készítette, ezért ez a változat nem tudja elolvasni. Semmi sem változott. Használja azt az újabb változatot.",
   "cli.run.copy_in_use": "Egy másik munkamenet még dolgozik a listának ezzel a másolatával. Várja meg a végét, vagy állítsa le, majd próbálja újra.",
   "cli.run.copy_taken_over": "A könyvtárban lévő másolat egy másik munkamenethez tartozik. Előbb futtassa a yt2aorg jobs restore parancsot ezzel a könyvtárral.",
   "cli.run.copy_unreachable": "A lista másolatának könyvtára nem használható, ezért semmi sem lett archiválva: {error}",

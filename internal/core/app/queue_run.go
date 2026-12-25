@@ -44,6 +44,8 @@ type QueueReport struct {
 	Problem string
 	// Held names the job or item whose spam verdict holds the queue.
 	Held string
+	// HeldBy is that job. For an item without one it holds the item and the answer.
+	HeldBy domain.Job
 	// Left is what the queue still holds.
 	Left domain.QueueOutlook
 }
@@ -129,7 +131,8 @@ func (q *QueueRun) next(ctx context.Context) error {
 	handled := false
 	if err == nil && outlook.SpamHold != "" && ctx.Err() == nil {
 		q.report.End, q.report.Problem, q.report.Held = QueueHeld, ArchiveSpamKind, outlook.SpamHold
-		return nil
+		q.report.HeldBy, err = holder(ctx, q.Store, outlook.SpamHold)
+		return err
 	}
 	if err == nil {
 		q.left = outlook.Videos

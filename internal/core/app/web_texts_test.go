@@ -290,7 +290,8 @@ func TestEveryDomainErrorHasAKind(t *testing.T) {
 		"ErrInvalidExtras", "ErrJobNotFound", "ErrNoOwnershipQuestion", "ErrJobAlreadyQueued", "ErrJobLeaseLost",
 		"ErrChannelNotFound", "ErrObservationNotFound", "ErrLiveSegmentNotFound", "ErrSessionNotFound", "ErrSessionChanged",
 		"ErrConfirmationNotFound", "ErrKeptItemDamaged", "ErrKeptItemNotFound", "ErrNoQueueCopy", "ErrQueueCopyDamaged",
-		"ErrQueueCopyInUse", "ErrQueueCopyTakenOver", "ErrQueueCopyUnreachable", "ErrWebLoginInvalid",
+		"ErrQueueCopyInUse", "ErrQueueCopyTakenOver", "ErrQueueCopyUnreachable", "ErrQueueCopyTooNew", "ErrQueueTooNew",
+		"ErrWebLoginInvalid",
 		"ErrLookupBusy", // wraps ErrArchiveBusy and has its kind
 	}
 	code := readSources(t, "../domain")

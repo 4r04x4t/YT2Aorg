@@ -71,6 +71,8 @@ type outputLine struct {
 	Counts map[string]int `json:"counts,omitempty"`
 	// Plan sums up a dry run.
 	Plan *planTotals `json:"plan,omitempty"`
+	// Held is the refused upload that keeps every other one from starting.
+	Held *heldUpload `json:"held,omitempty"`
 }
 
 // planTotals is the size of a plan. The unknown counts are videos whose length or
@@ -317,7 +319,8 @@ func (o runOutput) closed(closed app.ClosedLinks) {
 }
 
 // planned prints the sums of a dry run.
-func (o runOutput) planned(rep app.Report, closed app.ClosedLinks) {
+func (o runOutput) planned(queue app.QueuePlan) {
+	rep, closed := queue.Report, queue.Closed
 	plan := planOf(rep)
 	text := o.u.t("cli.run.plan", "videos", strconv.Itoa(plan.Videos),
 		"length", o.lengthText(time.Duration(plan.Seconds)*time.Second), "size", o.sizeText(plan.Bytes))
@@ -333,7 +336,10 @@ func (o runOutput) planned(rep app.Report, closed app.ClosedLinks) {
 	if plan.Unfinished > 0 {
 		text += " " + o.u.t("cli.run.plan_unfinished", "count", strconv.Itoa(plan.Unfinished))
 	}
-	line := outputLine{Type: lineEnd, Status: string(app.StatusPlanned), Text: text, Plan: &plan, Counts: countResults(rep)}
+	if queue.Held.ID != "" {
+		text += " " + o.u.t("cli.run.plan_held", "id", sanitize(queue.Held.ID))
+	}
+	line := outputLine{Type: lineEnd, Status: string(app.StatusPlanned), Text: text, Plan: &plan, Counts: countResults(rep), Held: heldBy(queue.Held)}
 	if !closed.Until.IsZero() {
 		line.Reason, line.WaitSeconds = "bot_check", int64(time.Until(closed.Until)/time.Second)
 	}
@@ -365,7 +371,7 @@ func (o runOutput) archived(rep app.Report, dryRun bool, err error, notes []outp
 	switch {
 	case err != nil:
 	case dryRun && (o.json || rep.Count(app.StatusPlanned) > 0):
-		o.planned(rep, app.ClosedLinks{})
+		o.planned(app.QueuePlan{Report: rep})
 	case o.json:
 		o.ended(app.QueueReport{Report: rep, End: app.QueueFinished}, time.Now())
 	}
@@ -383,6 +389,7 @@ func (o runOutput) notes(notes []outputLine) {
 func (o runOutput) ended(rep app.QueueReport, now time.Time) {
 	line := outputLine{
 		Type: lineEnd, Status: string(rep.End), Reason: rep.Problem, Left: rep.Left.Videos, Counts: countResults(rep.Report),
+		Held: heldBy(rep.HeldBy),
 	}
 	parts := []string{o.u.t("cli.summary",
 		"done", strconv.Itoa(rep.Count(app.StatusDone)), "planned", strconv.Itoa(rep.Count(app.StatusPlanned)),

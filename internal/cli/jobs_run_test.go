@@ -447,6 +447,7 @@ func TestJobsRunAndRestoreExplainWhyTheyCannot(t *testing.T) {
 	}{
 		"copy_in_use":      {domain.ErrQueueCopyInUse, "still works with this copy"},
 		"copy_taken_over":  {domain.ErrQueueCopyTakenOver, "Run yt2aorg jobs restore"},
+		"copy_too_new":     {domain.ErrQueueCopyTooNew, "newer version of yt2aorg"},
 		"copy_damaged":     {domain.ErrQueueCopyDamaged, "damaged"},
 		"no_collection":    {app.ErrCollectionRequired, "test_collection       for a try"},
 		"copy_unreachable": {domain.ErrQueueCopyUnreachable, "cannot be used, so nothing was archived"},

@@ -13,6 +13,9 @@ var (
 	// ErrQueueCopyDamaged is the ErrNoQueueCopy for a directory that has copies,
 	// none of which can be used.
 	ErrQueueCopyDamaged = fmt.Errorf("%w, what is there is damaged", ErrNoQueueCopy)
+	// ErrQueueCopyTooNew reports a copy whose format only a newer program knows. It is
+	// whole, so nobody may put it aside.
+	ErrQueueCopyTooNew = errors.New("a newer version of yt2aorg made this copy of the job queue")
 	// ErrQueueCopyInUse reports that another session works with the copy right now.
 	ErrQueueCopyInUse = errors.New("another session still works with this copy of the job queue")
 	// ErrQueueCopyTakenOver reports that the copy belongs to another session,
@@ -23,3 +26,6 @@ var (
 	// written before the work has begun. Nobody knows then who uses the copy.
 	ErrQueueCopyUnreachable = errors.New("the directory for the copy of the job queue cannot be used")
 )
+
+// ErrQueueTooNew reports a job queue whose format only a newer program knows.
+var ErrQueueTooNew = errors.New("a newer version of yt2aorg made this job queue")
