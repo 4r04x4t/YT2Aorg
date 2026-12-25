@@ -4,9 +4,22 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 )
+
+// logArchiveWait tells about every wait of an upload for the overloaded archive,
+// which can take hours in which nothing else happens. The reason comes from the
+// archive and holds no account names or keys.
+func logArchiveWait(logger *slog.Logger) func(iarchive.BusyNotice) {
+	return func(n iarchive.BusyNotice) {
+		logger.Warn("archive.org is overloaded, the upload waits",
+			"url", n.URL, "status", n.Status, "code", n.Code, "reason", n.Reason, "try", n.Try,
+			"wait", n.Wait.Round(time.Second), "waited", n.Waited.Round(time.Second), "patience", n.Patience)
+	}
+}
 
 func (w *wiring) serverLogger(cfg config.Config) (*slog.Logger, error) {
 	var level slog.Level

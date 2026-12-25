@@ -116,7 +116,12 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 	case err != nil && !errors.Is(err, iarchive.ErrNoCredentials):
 		return nil, err
 	}
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		return nil, err
+	}
 	opts := append([]iarchive.Option{
+		iarchive.WithBusyNotice(logArchiveWait(logger)),
 		iarchive.WithIdentifier(items{}.Identifier),
 		iarchive.WithUserAgent("YT2Aorg/" + w.info.Version),
 		iarchive.WithUploadRateLimit(int64(min(uint64(cfg.RateLimit.Upload), 1<<62))),
