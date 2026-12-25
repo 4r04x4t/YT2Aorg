@@ -289,6 +289,8 @@ func (r *liveRecorder) nextPlan(ctx context.Context, out liveOutcome, pace *live
 		}
 	}
 	for {
+		// The answer brings new addresses, so another route may take over.
+		r.request.Fetch.Route.Loosen()
 		plan, err := r.probe(ctx)
 		if err == nil || ctx.Err() != nil || r.final(err) || isNotStarted(err) {
 			return plan, err

@@ -13,6 +13,7 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/childenv"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
 
 const (
@@ -55,6 +56,12 @@ type Options struct {
 	TempDir string
 	// Sessions opens the login session named by domain.FetchOptions.Session.
 	Sessions ports.SessionFiles
+	// Routes, when set, gives every run its way to the site. A proxy named in
+	// domain.FetchOptions.Proxy takes its place for that call. nil uses that proxy, or
+	// none.
+	Routes *route.Gate
+	// RefuseProxies, when set, is why no proxy may be used on this computer.
+	RefuseProxies error
 	// OnProgress, when set, receives download progress. It is called from
 	// the goroutine that reads yt-dlp's output and must not block for long.
 	OnProgress func(Progress)
@@ -106,7 +113,9 @@ type runCall struct {
 	// onErrLine, when set, also receives stderr line by line.
 	onErrLine func(string)
 	// onStart, when set, receives the started process.
-	onStart  func(*os.Process)
+	onStart func(*os.Process)
+	// refused, when set, reports a bot check that yt-dlp did not end with.
+	refused  func() bool
 	redactor redactor
 }
 

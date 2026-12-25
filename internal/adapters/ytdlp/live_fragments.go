@@ -78,7 +78,7 @@ func (s *liveSource) spool(ctx context.Context, w io.Writer, done int) (int, err
 	case run.full.Load() || errors.Is(reason, errLiveAgain):
 		return run.done, errLiveAgain
 	default:
-		return run.done, p.watch.failure(s.rec.runner, run.status, reason, s.rec.request.Fetch)
+		return run.done, p.failure(s.rec.runner, run.status, reason)
 	}
 }
 

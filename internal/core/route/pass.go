@@ -18,6 +18,7 @@ type Pass struct {
 	site    string
 	address string
 	done    func()
+	leave   sync.Once
 	end     sync.Once
 	// reached and failed count the connections.
 	reached, failed atomic.Int64
@@ -54,16 +55,21 @@ func (p *Pass) note(ctx context.Context, err error) {
 	}
 }
 
+// Release closes the address of the pass. End is still to be called.
+func (p *Pass) Release() {
+	p.leave.Do(func() {
+		if p.done != nil {
+			p.done()
+		}
+	})
+}
+
 // End gives the pass back and says what the outcome of its use means. After a bot check
 // the route rests for the site. When the use failed because the route does not work, the
 // error says so instead of blaming the site. Only the first call counts.
 func (p *Pass) End(outcome error) error {
-	p.end.Do(func() {
-		if p.done != nil {
-			p.done()
-		}
-		outcome = p.settle(outcome)
-	})
+	p.Release()
+	p.end.Do(func() { outcome = p.settle(outcome) })
 	return outcome
 }
 

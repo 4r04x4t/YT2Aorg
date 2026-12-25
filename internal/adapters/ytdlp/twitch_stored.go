@@ -44,15 +44,18 @@ func (r *Runner) Playlist(ctx context.Context, info domain.Info, opts domain.Fet
 	if format.Address == "" && len(selected.Parts) > 0 {
 		format = selected.Parts[0]
 	}
-	return readStored(ctx, format, opts, defaultLiveLimits())
+	return r.readStored(ctx, format, info.WebpageURL, opts, defaultLiveLimits())
 }
 
-func readStored(ctx context.Context, format liveFormat, opts domain.FetchOptions, limits liveLimits) (twitch.Playlist, error) {
+func (r *Runner) readStored(ctx context.Context, format liveFormat, page string, opts domain.FetchOptions, limits liveLimits) (twitch.Playlist, error) {
 	if format.Address == "" || !strings.HasPrefix(format.Protocol, "m3u8") {
 		return twitch.Playlist{}, errNoPlaylist
 	}
 	reader, err := newLiveFeed(format, opts, limits)
 	if err != nil {
+		return twitch.Playlist{}, err
+	}
+	if err := r.route(reader, page, opts); err != nil {
 		return twitch.Playlist{}, err
 	}
 	defer reader.client.CloseIdleConnections()
@@ -138,7 +141,7 @@ func (r *liveRecorder) readBroadcast(ctx context.Context, plan livePlan) livePla
 	if len(plan.formats) != 1 {
 		return plan
 	}
-	list, err := readStored(ctx, plan.formats[0], r.request.Fetch, r.limits)
+	list, err := r.runner.readStored(ctx, plan.formats[0], r.request.URL, r.request.Fetch, r.limits)
 	switch {
 	case err != nil:
 		if ctx.Err() == nil {

@@ -273,6 +273,16 @@ func (g *Gate) Free(ctx context.Context, site string) (until time.Time, free boo
 	return until, false
 }
 
+// AfterBotCheck is Free for a video that has just met a bot check: its route rests now,
+// also when only the caller could tell what the answer of the site meant.
+func (g *Gate) AfterBotCheck(ctx context.Context, ticket *domain.RouteTicket, site string) (until time.Time, free bool) {
+	name, _ := ticket.Route()
+	if l := g.line(name); l != nil {
+		g.met(l, site)
+	}
+	return g.Free(ctx, site)
+}
+
 // met notes a bot check of a site on a route. Another worker that meets the same one
 // does not make the rest longer.
 func (g *Gate) met(l *line, site string) {

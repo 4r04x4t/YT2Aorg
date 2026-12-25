@@ -48,7 +48,7 @@ func (r *Runner) Comments(ctx context.Context, request ports.CommentsRequest) (s
 	loss, refusal := "", ""
 	runCtx, stop := limitTime(ctx, request.Timeout, r.grace)
 	defer stop()
-	call := runCall{dir: dir, args: commentsArgs(request.Comments), onErrLine: func(line string) {
+	call := runCall{dir: dir, args: commentsArgs(request.Comments), refused: func() bool { return refusal != "" }, onErrLine: func(line string) {
 		switch {
 		case refusal == "" && warnsOfBotCheck(line):
 			refusal = message(strings.TrimPrefix(line, "WARNING:"), newRedactor(request.Fetch))

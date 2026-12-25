@@ -72,6 +72,7 @@ type liveProcess struct {
 	watch   *liveWatch
 	cleanup func()
 	release sync.Once
+	way     *way
 }
 
 // newProcess prepares a yt-dlp process below parent. yt-dlp keeps fragments in
@@ -88,16 +89,23 @@ func (r *liveRecorder) newProcess(ctx context.Context, parent string, args []str
 		removeBase()
 		return nil, err
 	}
-	args, cleanConfig, err := r.runner.finishArgs(ctx, args, r.request.URL, fetch)
+	way, err := r.runner.enter(ctx, r.request.URL, fetch)
 	if err != nil {
 		removeBase()
 		return nil, err
 	}
+	args, cleanConfig, err := r.runner.finishArgs(ctx, way.args(args), r.request.URL, way.opts)
+	if err != nil {
+		way.release()
+		removeBase()
+		return nil, err
+	}
 	p := &liveProcess{
+		way:   way,
 		dir:   filepath.Join(base, "data"),
 		watch: &liveWatch{notes: notes, limit: liveSkipLimit, tail: tailBuffer{limit: 4 * liveLineLimit}},
 	}
-	p.cleanup = func() { cleanConfig(); removeBase() }
+	p.cleanup = func() { way.release(); cleanConfig(); removeBase() }
 	if err := os.Mkdir(p.dir, 0o700); err != nil {
 		p.cleanup()
 		return nil, fmt.Errorf("create yt-dlp directory: %w", err)
@@ -138,6 +146,20 @@ func (p *liveProcess) close() {
 		p.tree.release()
 		p.cleanup()
 	})
+}
+
+// failure turns the end of the process into an error, or nil when it ended normally.
+// When the route is to blame and not the site, the error says so.
+func (p *liveProcess) failure(r *Runner, status, reason error) error {
+	err := p.watch.failure(r, status, reason, p.way.opts)
+	var source *liveSourceError
+	if !errors.As(err, &source) {
+		return p.way.end(err)
+	}
+	if source.err = p.way.end(source.err); errors.Is(source.err, domain.ErrRouteDown) {
+		source.hint = source.err
+	}
+	return source
 }
 
 // privateLiveCookies copies the cookie file into dir and returns options that
