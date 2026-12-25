@@ -66,7 +66,7 @@
   "cli.run.end.waits_live_not_finished": "Only streams that have not ended yet are left. Run the same command again when they are over. Videos that wait: {left}.",
   "cli.run.end.held_archive_keys": "archive.org rejected your access keys. Create new ones at https://archive.org/account/s3.php and enter them, then run the same command again. Videos that wait: {left}.",
   "cli.run.end.held_cookies_file": "The cookies file cannot be used. Correct it, then run the same command again. Videos that wait: {left}.",
-  "cli.run.end.held_archive_spam": "archive.org's spam check refused an upload, so no other video starts: trying again can make it worse. `yt2aorg jobs list --state blocked` names the job, and `yt2aorg jobs show` prints archive.org's answer to send to info@archive.org. Retry the job once they allow the upload, or cancel it to go on without it. Videos that wait: {left}.",
+  "cli.run.end.held_archive_spam": "archive.org's spam check refused an upload, so no other video starts: trying again can make it worse. Send its answer (`yt2aorg jobs show {id}`, or the message of the command that was refused) to info@archive.org. Once they allow the upload run `yt2aorg jobs retry {id}`; `yt2aorg jobs cancel {id}` goes on without it. Videos that wait: {left}.",
   "cli.run.end.held_disk_full": "The disk of this computer is full: not even the reserve is free. Free some space, then run the same command again. Videos that wait: {left}.",
   "cli.run.end.refused": "archive.org does not let your account create items in this collection. Choose another collection, then run the command again. Videos that wait: {left}.",
   "cli.run.end.stopped": "Stopped. Run the same command again to go on. Videos that wait: {left}.",

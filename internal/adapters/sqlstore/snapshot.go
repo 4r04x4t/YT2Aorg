@@ -48,6 +48,12 @@ var shared = []sharedTable{
 		},
 	},
 	{
+		// What archive.org refused stays refused on every computer.
+		name:     "refused_uploads",
+		columns:  []string{"identifier", "spam", "holds", "message", "refused_at"},
+		conflict: `ON CONFLICT(identifier) DO NOTHING`,
+	},
+	{
 		name:    "live_segments",
 		columns: []string{"job_id", "sequence", "name", "path", "size", "started_at", "ended_at", "created_at", "uploaded_at"},
 	},

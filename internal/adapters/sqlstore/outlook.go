@@ -21,8 +21,11 @@ func (s *Store) Outlook(ctx context.Context) (domain.QueueOutlook, error) {
 	if err != nil {
 		return domain.QueueOutlook{}, fmt.Errorf("count unfinished jobs: %w", err)
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM jobs WHERE `+spamHeld+`
-		ORDER BY updated_at, id LIMIT 1`).Scan(&outlook.SpamHold)
+	// A job is named before an item: it is what `jobs list` shows.
+	err = s.db.QueryRowContext(ctx, `SELECT name FROM (
+			SELECT 0 AS rank, id AS name, updated_at AS at FROM jobs WHERE `+spamHeld+`
+			UNION ALL SELECT 1, identifier, refused_at FROM refused_uploads WHERE holds = 1)
+		ORDER BY rank, at, name LIMIT 1`).Scan(&outlook.SpamHold)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.QueueOutlook{}, fmt.Errorf("look for a hold of the queue: %w", err)
 	}

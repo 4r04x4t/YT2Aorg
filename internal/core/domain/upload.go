@@ -148,3 +148,13 @@ type SentItem struct {
 	Job string    `json:"job"`
 	At  time.Time `json:"at"`
 }
+
+// Refusal is what is remembered about an upload that the Internet Archive
+// refused. Nothing is sent to that item again until its owner asks for it.
+type Refusal struct {
+	Identifier string
+	// Spam tells that the archive's spam check refused it.
+	Spam bool
+	// Message is what the archive said, which its staff wants to be sent.
+	Message string
+}

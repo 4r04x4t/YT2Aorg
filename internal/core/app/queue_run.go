@@ -42,6 +42,8 @@ type QueueReport struct {
 	End QueueEnd
 	// Problem is the error kind that held the queue up (QueueHeld).
 	Problem string
+	// Held names the job or item whose spam verdict holds the queue.
+	Held string
 	// Left is what the queue still holds.
 	Left domain.QueueOutlook
 }
@@ -126,7 +128,7 @@ func (q *QueueRun) next(ctx context.Context) error {
 	outlook, err := q.Store.Outlook(ctx)
 	handled := false
 	if err == nil && outlook.SpamHold != "" && ctx.Err() == nil {
-		q.report.End, q.report.Problem = QueueHeld, ArchiveSpamKind
+		q.report.End, q.report.Problem, q.report.Held = QueueHeld, ArchiveSpamKind, outlook.SpamHold
 		return nil
 	}
 	if err == nil {

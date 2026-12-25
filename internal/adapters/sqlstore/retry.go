@@ -125,7 +125,9 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	var url, state, kind string
 	if err := tx.QueryRowContext(ctx, `SELECT url, state, error_kind FROM jobs WHERE id = ?`, id).Scan(&url, &state, &kind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return domain.ErrJobNotFound
+			_ = tx.Rollback()
+			// id may name the item of a refusal that has no job.
+			return s.actOnRefusal(ctx, `DELETE FROM refused_uploads WHERE identifier = ?`, id)
 		}
 		return fmt.Errorf("retry job: read: %w", err)
 	}
@@ -141,6 +143,10 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	}
 	if unfinished > 0 {
 		return fmt.Errorf("%w: %s", domain.ErrJobAlreadyQueued, id)
+	}
+	// The owner's word that the refused upload may be sent again.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM refused_uploads WHERE `+ofRefusedJob, id); err != nil {
+		return fmt.Errorf("retry job: forget the refusal: %w", err)
 	}
 	if err := retryUpload(ctx, tx, id, domain.JobState(state)); err != nil {
 		return fmt.Errorf("retry job: %w", err)

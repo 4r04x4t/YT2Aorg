@@ -15,7 +15,7 @@ func TestQueueRunEndsAfterASpamVerdict(t *testing.T) {
 
 	report := h.run(t.Context())
 
-	if report.End != QueueHeld || report.Problem != ArchiveSpamKind || report.Left.Videos != 1 {
+	if report.End != QueueHeld || report.Problem != ArchiveSpamKind || report.Left.Videos != 1 || report.Held == "" {
 		t.Errorf("report = %+v", report)
 	}
 	if len(h.started) != 1 {

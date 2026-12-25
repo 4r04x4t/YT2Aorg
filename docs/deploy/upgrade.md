@@ -27,7 +27,7 @@ begins anew. Nothing is archived twice.
 
 ## What changes
 
-- **The job database gets a new format** (version 4 becomes 13). All jobs and channels stay. Before the change YT2Aorg
+- **The job database gets a new format** (version 4 becomes 14). All jobs and channels stay. Before the change YT2Aorg
   saves and checks a copy, `jobs.sqlite.v4.bak`, in the same folder. Without a good copy it does not start.
 - **The server has a [web interface](../user/web-interface.md)** on `127.0.0.1:8091`, which only the server itself can
   reach. When another program uses that port, the server runs without it and says so. To switch it off, write
@@ -242,7 +242,7 @@ logins that were added since are missing. Videos that were archived since are fo
    that it does not know, such as `web`, `twitch` or `threads.live`.
 4. Start the server as before.
 
-If the old program says `job database version 13 is newer than this binary supports`, the second step is missing.
+If the old program says `job database version 14 is newer than this binary supports`, the second step is missing.
 
 ## When it is an installed service
 

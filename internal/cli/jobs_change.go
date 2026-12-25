@@ -61,7 +61,11 @@ func (u *ui) cancelJobs(cmd *cobra.Command, service JobService, ids []string) er
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", sanitize(id), u.errorText(err))
 			continue
 		}
-		lines := []string{u.t("cli.jobs.cancelled", "id", sanitize(id))}
+		key := "cli.jobs.cancelled"
+		if errors.Is(getErr, domain.ErrJobNotFound) {
+			key = "cli.jobs.hold_lifted"
+		}
+		lines := []string{u.t(key, "id", sanitize(id))}
 		if getErr == nil && job.Kind == domain.JobLive {
 			lines = append(lines, u.t("cli.jobs.cancelled_live", "id", sanitize(id)))
 		}

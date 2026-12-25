@@ -113,6 +113,12 @@ func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks
 	if err != nil {
 		return err
 	}
+	if err := c.refusedBefore(ctx, item.Identifier); err != nil {
+		if !hooks.existing {
+			err = fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
+		}
+		return err
+	}
 	var total int64
 	for _, lf := range files {
 		total += lf.size
@@ -190,6 +196,11 @@ func (c *Client) Append(ctx context.Context, item domain.Item) error {
 	missing, err := c.missingFiles(ctx, item.Identifier, files)
 	if err != nil {
 		return err
+	}
+	if len(missing) > 0 {
+		if err := c.refusedBefore(ctx, item.Identifier); err != nil {
+			return err
+		}
 	}
 	for index, file := range missing {
 		header := http.Header{}
@@ -419,7 +430,7 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		overloaded: func(ctx context.Context) bool { return c.overloaded(ctx, identifier) },
 	})
 	if err != nil {
-		return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
+		return c.remember(ctx, identifier, fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err))
 	}
 	if resp.StatusCode/100 == 2 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))

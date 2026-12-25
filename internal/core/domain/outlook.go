@@ -16,7 +16,7 @@ type QueueOutlook struct {
 	// there is no such job.
 	Next   Job
 	NextAt time.Time
-	// SpamHold names the job whose refusal by the spam check of archive.org keeps
+	// SpamHold names the job, or else the item, whose refusal by the spam check of archive.org keeps
 	// every job from starting, or is empty.
 	SpamHold string
 }

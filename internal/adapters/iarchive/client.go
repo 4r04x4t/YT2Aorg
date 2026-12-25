@@ -176,6 +176,8 @@ type Client struct {
 	requestTimeout time.Duration
 	// busyNotice, when set, is told about every wait for a busy archive.
 	busyNotice func(BusyNotice)
+	// refusals, when set, remembers what the archive refused.
+	refusals RefusalMemory
 }
 
 // Client implements the Archive port.
@@ -224,6 +226,19 @@ func WithRetry(p RetryPolicy) Option {
 // it returns: it must not block. nil means no notice.
 func WithBusyNotice(notice func(BusyNotice)) Option {
 	return func(c *Client) { c.busyNotice = notice }
+}
+
+// RefusalMemory remembers, beyond one run, the items whose upload the archive
+// refused.
+type RefusalMemory interface {
+	Refusal(ctx context.Context, identifier string) (domain.Refusal, bool, error)
+	RememberRefusal(ctx context.Context, refusal domain.Refusal) error
+}
+
+// WithRefusalMemory makes Upload and Append remember a refused upload, and send
+// nothing to an item that the memory holds. They then fail as the upload did.
+func WithRefusalMemory(memory RefusalMemory) Option {
+	return func(c *Client) { c.refusals = memory }
 }
 
 // WithSleep replaces the function used to wait between retries and polls.

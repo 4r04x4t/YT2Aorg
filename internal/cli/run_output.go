@@ -402,7 +402,7 @@ func (o runOutput) ended(rep app.QueueReport, now time.Time) {
 	if rep.Problem != "" {
 		key += "_" + rep.Problem
 	}
-	parts = append(parts, o.u.t(key, "time", o.lengthText(pause), "left", strconv.Itoa(rep.Left.Videos)))
+	parts = append(parts, o.u.t(key, "time", o.lengthText(pause), "left", strconv.Itoa(rep.Left.Videos), "id", sanitize(rep.Held)))
 	if rep.Left.Streams > 0 {
 		parts = append(parts, o.u.t("cli.run.streams_left", "count", strconv.Itoa(rep.Left.Streams)))
 	}

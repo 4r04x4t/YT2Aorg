@@ -420,10 +420,16 @@ func newJobsRetryCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 				if itemIsMine {
 					return u.retryOwnItem(cmd, service, args[0])
 				}
+				// No job has this name when it is the item of a refusal.
+				_, getErr := service.Get(cmd.Context(), args[0])
 				if err := service.Retry(cmd.Context(), args[0], time.Now().UTC()); err != nil {
 					return u.refusedJob(cmd.Context(), service, args[0], "cli.jobs.not_retryable", err)
 				}
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.jobs.retried", "id", sanitize(args[0])))
+				key := "cli.jobs.retried"
+				if errors.Is(getErr, domain.ErrJobNotFound) {
+					key = "cli.jobs.refusal_forgotten"
+				}
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), u.t(key, "id", sanitize(args[0])))
 				return err
 			})
 		},

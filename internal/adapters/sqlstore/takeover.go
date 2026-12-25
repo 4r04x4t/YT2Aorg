@@ -34,5 +34,13 @@ func (s *Store) Import(ctx context.Context, job domain.Job) error {
 	if err != nil {
 		return fmt.Errorf("import job: %w", err)
 	}
+	// What was refused there stays refused here.
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO refused_uploads
+		(identifier, spam, holds, message, refused_at)
+		SELECT identifier, error_kind = 'archive_spam', 0, error_message, updated_at
+		FROM jobs WHERE id = ? AND error_kind IN ('archive_spam', 'archive_refused') AND identifier <> ''`,
+		job.ID); err != nil {
+		return fmt.Errorf("import job: remember the refusal: %w", err)
+	}
 	return nil
 }

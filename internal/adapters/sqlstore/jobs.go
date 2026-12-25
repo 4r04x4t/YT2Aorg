@@ -106,8 +106,10 @@ func adaptExisting(
 	existing, requested domain.Job,
 	now time.Time,
 ) (domain.Job, error) {
+	// Only its owner may run a refused upload again.
+	refused := existing.ErrorKind == "archive_spam" || existing.ErrorKind == "archive_refused"
 	switch {
-	case requested.Kind == "" || activeState(existing.State):
+	case requested.Kind == "" || activeState(existing.State) || refused:
 		return existing, nil
 	case requested.Kind == existing.Kind:
 		return startEarlier(ctx, tx, existing, requested, now)
@@ -192,6 +194,11 @@ func convertKind(
 // make that worse. A retry or cancel of the job lifts the hold.
 const spamHeld = `state = 'blocked' AND error_kind = 'archive_spam'`
 
+// noSpamHold is true, in SQL, while no job and no remembered refusal holds the
+// queue.
+const noSpamHold = `NOT EXISTS (SELECT 1 FROM jobs WHERE ` + spamHeld + `)
+	AND NOT EXISTS (SELECT 1 FROM refused_uploads WHERE holds = 1)`
+
 // Lease atomically claims the next queued or expired job. Jobs run in the
 // order they became due; a job without a due time was due when it was created.
 func (s *Store) Lease(
@@ -210,7 +217,7 @@ func (s *Store) Lease(
 	args := []any{
 		owner, timeValue(now.Add(ttl)), timeValue(now), timeValue(now), timeValue(now), timeValue(now),
 	}
-	conditions := ` AND NOT EXISTS (SELECT 1 FROM jobs WHERE ` + spamHeld + `)`
+	conditions := ` AND ` + noSpamHold
 	for _, f := range filter {
 		if len(f.Kinds) > 0 {
 			conditions += " AND kind IN (" + placeholders(len(f.Kinds)) + ")"
@@ -391,7 +398,14 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("cancel job: %w", err)
 	}
-	return requireRows("cancel job", result, domain.ErrJobNotFound)
+	if err := requireRows("cancel job", result, domain.ErrJobNotFound); err != nil {
+		// id may name the item of a refusal that has no job.
+		return s.actOnRefusal(ctx, `UPDATE refused_uploads SET holds = 0 WHERE identifier = ? AND holds = 1`, id)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE refused_uploads SET holds = 0 WHERE `+ofRefusedJob, id); err != nil {
+		return fmt.Errorf("cancel job: lift the hold: %w", err)
+	}
+	return nil
 }
 
 // unfinishedStates are the states of which a link has at most one job. The jobs

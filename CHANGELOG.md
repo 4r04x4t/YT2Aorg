@@ -12,9 +12,13 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 
 ### Changed
 
-- **Breaking:** the job database has a new format, version 13. The first start of the new program changes it, also when
+- **Breaking:** the job database has a new format, version 14. The first start of the new program changes it, also when
   that is only `yt2aorg jobs list`, and saves a checked copy next to it, for example `jobs.sqlite.v4.bak`. An older program
   cannot open the new format. Never use both on the same data, and upgrade only while no upload runs.
+- An upload that archive.org has refused is not sent again by anything but `yt2aorg jobs retry` or a retry button: not by
+  adding the link again, a watched channel or `yt2aorg archive`. While its spam check has refused one, no job starts and a
+  batch run sends nothing more; `yt2aorg jobs retry` or `jobs cancel` with the job ID or the item identifier lifts that.
+  Spam verdicts that are already stored as blocked jobs hold the queue from the first start.
 - **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
   skipped until an administrator chooses otherwise with `yt2aorg channels set <channel ID> --members-only …`.
 - **Breaking:** `yt2aorg channels add` for a channel that is already watched changes nothing. Scripts that used it to change

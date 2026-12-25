@@ -40,12 +40,16 @@ var channelRevisionSchema string
 //go:embed migrations/013_login_sessions.sql
 var loginSessionSchema string
 
+//go:embed migrations/014_refusals.sql
+var refusalSchema string
+
 // allMigrations returns the steps from an empty database to schemaVersion.
 func allMigrations() []string {
 	return []string{
 		initialSchema, siteCooldownSchema, channelSchema, liveSchema,
 		accessSchema, needsSessionSchema, accessOwnerSchema, sessionHealthSchema, accessSiteSchema,
 		pendingFeedSchema, backfillStateSchema, channelRevisionSchema, loginSessionSchema,
+		refusalSchema,
 	}
 }
 

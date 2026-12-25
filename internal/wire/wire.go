@@ -182,7 +182,12 @@ func (w *wiring) newArchiver(
 	if err != nil {
 		return nil, err
 	}
-	store, err := w.archiveClient(creds, cfg.RateLimit.Upload, iarchive.WithBusyNotice(logArchiveWait(logger)))
+	jobList, err := jobDatabasePath(cfg.Server.Database, paths.Data)
+	if err != nil {
+		return nil, err
+	}
+	store, err := w.archiveClient(creds, cfg.RateLimit.Upload, iarchive.WithBusyNotice(logArchiveWait(logger)),
+		iarchive.WithRefusalMemory(refusalMemory{path: jobList}))
 	if err != nil {
 		return nil, err
 	}
@@ -191,10 +196,6 @@ func (w *wiring) newArchiver(
 		return nil, err
 	}
 	if err := ensureDirs(workDir, paths.Data); err != nil {
-		return nil, err
-	}
-	jobList, err := jobDatabasePath(cfg.Server.Database, paths.Data)
-	if err != nil {
 		return nil, err
 	}
 	extras, err := w.extras(cfg, yt)
