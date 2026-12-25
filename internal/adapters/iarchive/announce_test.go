@@ -3,6 +3,7 @@ package iarchive
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -77,8 +78,11 @@ func TestUploadAnnouncedStopsWhenTheAnnouncementFails(t *testing.T) {
 // announced again.
 func TestUploadAnnouncedChargesRetries(t *testing.T) {
 	fake := newFakeIA(t)
-	fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+	fake.putHook = func(w http.ResponseWriter, r *http.Request, attempt int) bool {
 		if attempt == 1 {
+			// Only what the refused attempt read is charged again. Refusing before
+			// the file has arrived would leave that amount to chance.
+			_, _ = io.Copy(io.Discard, r.Body)
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		return attempt == 1
