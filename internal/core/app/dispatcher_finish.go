@@ -99,6 +99,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
 	case archiveBusy(result):
+		job.ErrorKind = archiveWaitKind(leased, result.Err)
 		return d.waitForArchive(ctx, job, requeuedKind(leased, job.ErrorKind))
 	case result.Status == StatusFailed && result.Err == nil:
 		result.Err = errors.New("archive failed without a reason")
@@ -128,6 +129,20 @@ const archiveBusyRecheck = time.Hour
 // took no upload.
 func archiveBusy(result Result) bool {
 	return result.Status == StatusFailed && errors.Is(result.Err, domain.ErrArchiveBusy)
+}
+
+// archiveWaitKind is the kind of a job that waits for the busy archive. leased
+// is the job as its run left it. A video job that was already sending files
+// may have left a part of its item behind, unless the archive took none of
+// them: the next run stops in front of such an item, so the kind must not
+// promise that the job goes on by itself. A live job does go on, with the
+// segments it saved.
+func archiveWaitKind(leased domain.Job, cause error) string {
+	sending := leased.State == domain.JobUploading || leased.State == domain.JobVerifying
+	if leased.Kind == domain.JobLive || !sending || errors.Is(cause, domain.ErrNothingUploaded) {
+		return ArchiveBusyKind
+	}
+	return ArchiveBusyPartialKind
 }
 
 // waitForArchive queues the job again as requeueKind for a later time. A busy

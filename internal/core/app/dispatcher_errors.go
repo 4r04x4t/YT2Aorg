@@ -10,9 +10,18 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
-// ArchiveBusyKind is the error kind of a job that waits because the Internet
-// Archive takes no uploads for now. Such a job runs again by itself.
-const ArchiveBusyKind = "archive_busy"
+const (
+	// ArchiveBusyKind is the error kind of a job that waits because the
+	// Internet Archive takes no uploads for now. Such a job runs again by
+	// itself.
+	ArchiveBusyKind = "archive_busy"
+	// ArchiveBusyPartialKind is the kind of such a job when the archive became
+	// busy after the upload had begun, so a part of the item may be there. The
+	// job looks again by itself, but it does not go on into an existing item
+	// (see domain.ErrItemOwnershipUnverified): when the item is there, the next
+	// run stops, and the owner has to look at it.
+	ArchiveBusyPartialKind = "archive_busy_partial"
+)
 
 func (d *Dispatcher) logNotificationError(jobID string, err error) {
 	if d.Logger != nil {
