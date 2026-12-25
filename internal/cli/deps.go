@@ -53,6 +53,8 @@ type Deps struct {
 	// ServiceCommand returns the command line that runs yt2aorg with args for an
 	// installed service, when paths belong to somebody else; otherwise "".
 	ServiceCommand func(paths config.Paths, args ...string) string
+	// Care looks after the data of a server for `yt2aorg server`.
+	Care ServerCare
 	// Lang forces the message language ("en", "hu"); "" detects it.
 	Lang string
 }

@@ -127,6 +127,7 @@ func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
 		newCheckCmd(deps, u),
 		newSetupCmd(deps, u),
 		newServeCmd(deps, u),
+		newServerCmd(deps, u),
 		newWebCmd(deps, u),
 		newJobsCmd(deps, u),
 		newChannelsCmd(deps, u),

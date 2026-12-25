@@ -80,19 +80,31 @@ func (w *wiring) useCopy(
 		return cli.Restored{}, fmt.Errorf("%w: %w", domain.ErrQueueCopyDamaged, err)
 	}
 	defer func() { err = errors.Join(err, other.Close()) }()
-	own, err := w.openJobs(ctx, cfg, paths)
-	if err != nil {
-		return cli.Restored{}, err
-	}
-	defer func() { err = errors.Join(err, own.Close()) }()
-	adopted, err := own.Adopt(ctx, inspected)
+	adopted, uploads, err := w.adopt(ctx, cfg, paths, inspected, other)
 	if err != nil {
 		return cli.Restored{}, err
 	}
 	if !adopted {
-		uploads, err := app.TakeOver(ctx, own, other)
-		return cli.Restored{How: cli.RestoredUploads, SavedAt: newest.SavedAt, Uploads: uploads}, err
+		return cli.Restored{How: cli.RestoredUploads, SavedAt: newest.SavedAt, Uploads: uploads}, nil
 	}
-	stats, err := own.Stats(ctx)
+	stats, err := other.Stats(ctx)
 	return cli.Restored{How: cli.RestoredAll, SavedAt: newest.SavedAt, Stats: stats}, err
+}
+
+// adopt makes the queue of this computer go on with other, which is open and lies at
+// path. A queue without work takes everything and returns true. Any other takes only the
+// uploads that were cut off, and returns their number, and what must not be sent again.
+func (w *wiring) adopt(
+	ctx context.Context, cfg config.Config, paths config.Paths, path string, other *sqlstore.Store,
+) (whole bool, uploads int, err error) {
+	own, err := w.openJobs(ctx, cfg, paths)
+	if err != nil {
+		return false, 0, err
+	}
+	defer func() { err = errors.Join(err, own.Close()) }()
+	if whole, err = own.Adopt(ctx, path); err != nil || whole {
+		return whole, 0, err
+	}
+	uploads, err = app.TakeOver(ctx, own, other)
+	return false, uploads, err
 }
