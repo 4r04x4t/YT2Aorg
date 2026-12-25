@@ -113,6 +113,10 @@ var (
 	// ErrArchiveSpam is the ErrArchiveRefused of the archive's spam check. Only
 	// the archive's staff can lift it; every further try may make it worse.
 	ErrArchiveSpam = fmt.Errorf("%w: it takes the upload for spam", ErrArchiveRefused)
+	// ErrUploadsHeld reports that nothing may be sent to the Internet Archive now: its
+	// spam check has refused an upload, and the owner has not decided about it yet. See
+	// UploadHold.
+	ErrUploadsHeld = errors.New("nothing is sent to archive.org until you decide about an upload that it refused")
 	// ErrUploadUnlisted reports a file that the Internet Archive accepted and
 	// still does not list although it had long enough. It may arrive yet, so
 	// only the owner may have it sent again.

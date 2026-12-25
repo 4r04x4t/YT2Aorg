@@ -148,6 +148,15 @@ type LeaseFilter struct {
 	Except []string
 	// Only, when it is not empty, names the jobs that the worker accepts.
 	Only []string
+	// Recorded accepts only streams that are recorded and wait to be uploaded after a
+	// hold. Unrecorded accepts everything else.
+	Recorded, Unrecorded bool
+}
+
+// UploadHolds tells whether anything may be sent to the Internet Archive.
+type UploadHolds interface {
+	// UploadHold returns what holds all uploads back, or the zero value.
+	UploadHold(ctx context.Context) (domain.UploadHold, error)
 }
 
 // JobStore persists the durable queue. Implementations must make enqueue and
@@ -384,6 +393,9 @@ type LiveSegmentStore interface {
 	// that of a waiting segment, or a new one when none waits. A recording
 	// must not continue with it while segments wait.
 	NextLiveSegmentSequence(ctx context.Context, jobID string) (int, error)
+	// LiveJobProgressed gives the job a new series of attempts, because footage was
+	// kept that may not be uploaded now.
+	LiveJobProgressed(ctx context.Context, jobID string) error
 }
 
 // LiveRecordRequest describes one process resume for a live stream.

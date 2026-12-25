@@ -21,14 +21,11 @@ func (s *Store) Outlook(ctx context.Context) (domain.QueueOutlook, error) {
 	if err != nil {
 		return domain.QueueOutlook{}, fmt.Errorf("count unfinished jobs: %w", err)
 	}
-	// A job is named before an item: it is what `jobs list` shows.
-	err = s.db.QueryRowContext(ctx, `SELECT name FROM (
-			SELECT 0 AS rank, id AS name, updated_at AS at FROM jobs WHERE `+spamHeld+`
-			UNION ALL SELECT 1, identifier, refused_at FROM refused_uploads WHERE holds = 1)
-		ORDER BY rank, at, name LIMIT 1`).Scan(&outlook.SpamHold)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return domain.QueueOutlook{}, fmt.Errorf("look for a hold of the queue: %w", err)
+	hold, err := s.UploadHold(ctx)
+	if err != nil {
+		return domain.QueueOutlook{}, err
 	}
+	outlook.SpamHold = hold.Name()
 	// The same rule as in Lease: a queued job runs at its time, and a job of a
 	// worker that is gone runs when its lease has expired. A job that waits for the
 	// end of a stream comes last, because nobody knows whether its time is right.

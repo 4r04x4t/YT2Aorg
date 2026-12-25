@@ -190,18 +190,9 @@ func convertKind(
 	return existing, nil
 }
 
-// spamHeld selects, from jobs, those that hold the queue: the spam check of
-// archive.org refused their upload, and every further one of the account can
-// make that worse. A retry or cancel of the job lifts the hold.
-const spamHeld = `state = 'blocked' AND error_kind = 'archive_spam'`
-
-// noSpamHold is true, in SQL, while no job and no remembered refusal holds the
-// queue.
-const noSpamHold = `NOT EXISTS (SELECT 1 FROM jobs WHERE ` + spamHeld + `)
-	AND NOT EXISTS (SELECT 1 FROM refused_uploads WHERE holds = 1)`
-
 // Lease atomically claims the next queued or expired job. Jobs run in the
-// order they became due; a job without a due time was due when it was created.
+// order they became due; a job without a due time was due when it was created. During
+// a hold of the uploads only streams start that are not recorded yet.
 func (s *Store) Lease(
 	ctx context.Context,
 	owner string,
@@ -218,8 +209,14 @@ func (s *Store) Lease(
 	args := []any{
 		owner, timeValue(now.Add(ttl)), timeValue(now), timeValue(now), timeValue(now), timeValue(now),
 	}
-	conditions := ` AND ` + noSpamHold
+	conditions := ` AND ` + startsDuringHold
 	for _, f := range filter {
+		if f.Recorded {
+			conditions += ` AND ` + recordedStream
+		}
+		if f.Unrecorded {
+			conditions += ` AND NOT (` + recordedStream + `)`
+		}
 		if len(f.Kinds) > 0 {
 			conditions += " AND kind IN (" + placeholders(len(f.Kinds)) + ")"
 			for _, kind := range f.Kinds {

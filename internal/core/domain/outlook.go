@@ -17,6 +17,6 @@ type QueueOutlook struct {
 	Next   Job
 	NextAt time.Time
 	// SpamHold names the job, or else the item, whose refusal by the spam check of archive.org keeps
-	// every job from starting, or is empty.
+	// every upload back, and every job but new recordings from starting, or is empty.
 	SpamHold string
 }
