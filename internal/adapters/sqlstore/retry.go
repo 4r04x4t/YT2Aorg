@@ -63,14 +63,31 @@ func (s *Store) RetryOwnItem(ctx context.Context, id, identifier string, notBefo
 	})
 }
 
+// retried is what a retry has to note about the upload of a job.
+type retried struct {
+	resend     time.Time
+	unfinished string
+}
+
+// asked is what a retry at now of a job with this error kind and item notes.
+func asked(kind, identifier string, now time.Time) retried {
+	switch kind {
+	case "upload_unlisted":
+		return retried{resend: now}
+	case "archive_spam", "archive_refused":
+		return retried{unfinished: identifier}
+	default:
+		return retried{}
+	}
+}
+
 // retryUpload tells the job's record of its upload that the user wants another
 // attempt. resend is when the user asked for it after the job had stopped for a
 // file that the archive accepted and never listed, else the zero time: it is the
 // only way such a file is sent again. unfinished is the item of a refused
 // upload, which a job without a record must not forget with its identifier.
-func retryUpload(
-	ctx context.Context, tx *sql.Tx, id string, state domain.JobState, resend time.Time, unfinished string,
-) error {
+func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobState, after retried) error {
+	resend, unfinished := after.resend, after.unfinished
 	return changeOptions(ctx, tx, id, func(options *domain.JobOptions) bool {
 		if !resend.IsZero() {
 			options.Resend = resend
@@ -160,15 +177,7 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	if _, err := tx.ExecContext(ctx, `DELETE FROM refused_uploads WHERE `+ofRefusedJob, id); err != nil {
 		return fmt.Errorf("retry job: forget the refusal: %w", err)
 	}
-	var resend time.Time
-	if kind == "upload_unlisted" {
-		resend = now
-	}
-	var unfinishedItem string
-	if kind == "archive_spam" || kind == "archive_refused" {
-		unfinishedItem = identifier
-	}
-	if err := retryUpload(ctx, tx, id, domain.JobState(state), resend, unfinishedItem); err != nil {
+	if err := retryUpload(ctx, tx, id, domain.JobState(state), asked(kind, identifier, now)); err != nil {
 		return fmt.Errorf("retry job: %w", err)
 	}
 	if prepare != nil {

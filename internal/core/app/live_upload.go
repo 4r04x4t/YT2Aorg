@@ -33,10 +33,7 @@ func (r *liveRun) publishAllowed(ctx context.Context) error {
 			failed = errors.Join(failed, errLiveLater)
 			break
 		}
-		// Files that were accepted before are only looked for, unless there is
-		// nothing else to do than to wait for them. Waiting is over for those
-		// that were accepted long ago.
-		known := r.accepted(segment.Name) && (r.once || !r.until.IsZero() || r.overdue(segment.Name))
+		known := r.onlyLooks(segment.Name)
 		item := r.segmentItem(segment)
 		present, err := r.send(ctx, fmt.Sprintf("publish live segment %d", segment.Sequence), item, func() error {
 			return r.sendSegment(ctx, item)
@@ -60,6 +57,13 @@ func (r *liveRun) publishAllowed(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failed, r.confirm(ctx, sent, earlier))
+}
+
+// onlyLooks reports a file that was accepted before and is only looked for. A
+// run with nothing else to do waits for such a file, unless it was accepted so
+// long ago that waiting is over.
+func (r *liveRun) onlyLooks(name string) bool {
+	return r.accepted(name) && (r.once || !r.until.IsZero() || r.overdue(name))
 }
 
 // publishable returns the segments to upload, with the files they have now. A

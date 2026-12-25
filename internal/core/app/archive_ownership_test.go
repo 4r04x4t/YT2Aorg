@@ -97,22 +97,7 @@ func TestRecogniseItem(t *testing.T) {
 				tt.change = forget
 			}
 			item, err := ownershipProof(tt.change).recognise(existingWith(tt.files...), domain.StreamsMux)
-			var wait *UploadPendingError
-			got := own
-			switch {
-			case errors.As(err, &wait):
-				got = pending
-				if !wait.RetryAt.After(ownershipNow) || wait.RetryAt.After(ownershipNow.Add(maxListingWait)) {
-					t.Errorf("retry at %s", wait.RetryAt)
-				}
-			case errors.Is(err, domain.ErrUploadUnlisted):
-				got = unlisted
-			case err != nil:
-				t.Fatal(err)
-			case item == nil:
-				got = foreign
-			}
-			if got != tt.want || got == own && item.complete != tt.complete {
+			if got := recognised(t, item, err); got != tt.want || got == own && item.complete != tt.complete {
 				t.Fatalf("item is %s (%+v, %v), want %s complete=%t", got, item, err, tt.want, tt.complete)
 			}
 		})
@@ -121,6 +106,27 @@ func TestRecogniseItem(t *testing.T) {
 	if item, err := none.recognise(existingWith(info), domain.StreamsMux); item != nil || err != nil {
 		t.Errorf("without a proof: %+v, %v", item, err)
 	}
+}
+
+// recognised names what recognise said about an item: "own", "pending",
+// "unlisted" or "foreign". A pending one must be asked about again soon.
+func recognised(t *testing.T, item *ownItem, err error) string {
+	t.Helper()
+	var wait *UploadPendingError
+	switch {
+	case errors.As(err, &wait):
+		if !wait.RetryAt.After(ownershipNow) || wait.RetryAt.After(ownershipNow.Add(maxListingWait)) {
+			t.Errorf("retry at %s", wait.RetryAt)
+		}
+		return "pending"
+	case errors.Is(err, domain.ErrUploadUnlisted):
+		return "unlisted"
+	case err != nil:
+		t.Fatal(err)
+	case item == nil:
+		return "foreign"
+	}
+	return "own"
 }
 
 func TestSeparateStreamsNeedEveryMediaFile(t *testing.T) {
