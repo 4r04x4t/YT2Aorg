@@ -57,6 +57,8 @@ type Dispatcher struct {
 	Access *access.Guard
 	// Cooldown shares a site-wide bot-check pause across a worker pool.
 	Cooldown *SiteCooldown
+	// Routes, when set, tells after a bot check whether another route is left.
+	Routes SiteRoutes
 	// Pacer shares inter-job pauses across a worker pool.
 	Pacer *SitePacer
 	// Pauses tells users that a site is paused, and is shared by the dispatchers

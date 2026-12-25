@@ -35,7 +35,7 @@ func exampleBody(pattern string) any {
 
 func split(pattern, id string) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
-	return method, strings.Replace(path, "{id}", id, 1)
+	return method, strings.NewReplacer("{id}", id, "{name}", "home").Replace(path)
 }
 
 // routeCheck is one route with a request that it understands.

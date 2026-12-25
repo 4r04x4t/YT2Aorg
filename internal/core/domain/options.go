@@ -24,6 +24,9 @@ type FetchOptions struct {
 	// Proxy is a local http://, https:// or socks5:// proxy URL.
 	// It is never part of serialized job options.
 	Proxy string `json:"-"`
+	// Route keeps the requests for one video on one of the configured routes. nil
+	// chooses anew for every call. It is never part of serialized job options.
+	Route *RouteTicket `json:"-"`
 	// Streams selects muxing or separate streams; "" means StreamsMux.
 	Streams StreamMode `json:"streams,omitempty"`
 	// MaxFilesize, when positive, makes the downloader refuse media larger
@@ -40,6 +43,7 @@ func (o FetchOptions) Durable() FetchOptions {
 	o.CookiesFile = ""
 	o.Session = SessionRef{}
 	o.Proxy = ""
+	o.Route = nil
 	return o
 }
 

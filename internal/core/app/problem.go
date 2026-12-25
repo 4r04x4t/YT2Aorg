@@ -14,10 +14,12 @@ const archiveItemBase = "https://archive.org/details/"
 // Problem keys name what happened to a job. Every interface has a text for the
 // reason and one for the next step of each key.
 const (
-	ProblemGeneric        = "generic"
-	ProblemArchiveKeys    = archiveKeysKind
-	ProblemCookiesFile    = cookiesFileKind
-	ProblemDiskFull       = diskFullKind
+	ProblemGeneric     = "generic"
+	ProblemArchiveKeys = archiveKeysKind
+	ProblemCookiesFile = cookiesFileKind
+	ProblemDiskFull    = diskFullKind
+	// ProblemRouteDown is that no route to the video sites works.
+	ProblemRouteDown      = routeDownKind
 	ProblemUnprovenItem   = "unproven_item"
 	ProblemIncompleteItem = "incomplete_item"
 	ProblemSideFiles      = "side_files_missing"
@@ -47,7 +49,7 @@ func ProblemKeys() []string {
 		"space", ProblemDiskFull, "data_cap", ProblemArchiveKeys, "archive_access", "identifier_taken",
 		"item_uncertain", "remote_file_differs",
 		ArchiveBusyKind, ArchiveBusyPartialKind, ArchiveDownKind, ArchiveSpamKind, ArchiveRefusedKind, UploadUnlistedKind,
-		UploadsHeldKind, HeldNoRoomKind,
+		UploadsHeldKind, HeldNoRoomKind, ProblemRouteDown, routeNotAllowedKind, routesForbiddenKind,
 		ProblemUnprovenItem, ProblemIncompleteItem, ProblemSideFiles, "partial_item",
 		"other_streams", itemBusyKind, "item_pending", "upload_pending", ProblemCookiesFile, "private_link", "unsupported_url",
 		"live_not_finished", "live_interrupted", "live_handed_over", "not_live", "stream_not_started",

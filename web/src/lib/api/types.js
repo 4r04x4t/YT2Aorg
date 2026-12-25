@@ -29,7 +29,7 @@
  * @property {boolean} ready the setup was completed, so the queue runs
  * @property {boolean} look_up links can be looked up now
  * @property {'running' | 'paused' | 'held'} queue
- * @property {'uploads_held' | 'archive_keys' | 'cookies_file' | 'disk_full' | null} hold
+ * @property {'uploads_held' | 'archive_keys' | 'cookies_file' | 'disk_full' | 'route_down' | null} hold
  * @property {boolean} telegram
  * @property {{video: Workers, live: Workers}} workers
  *
@@ -195,6 +195,19 @@
  *
  * @typedef {{key: string, value: string | null, is_default: boolean, hidden: boolean}} SettingsItem
  * @typedef {{config_file: string, config_exists: boolean, edit_command: string | null, restart_command: string | null, groups: {id: string, items: SettingsItem[]}[]}} Settings
+ *
+ * @typedef {object} SiteRoute
+ * @property {string} name
+ * @property {'direct' | 'proxy' | 'wireguard' | 'openvpn' | 'public'} kind
+ * @property {string | null} via host and port of a proxy or VPN server
+ * @property {'unused' | 'up' | 'down' | 'broken' | 'off'} state
+ * @property {string | null} problem
+ * @property {number | null} line where in its file the problem is
+ * @property {string[]} ignored settings in its file that have no effect
+ * @property {{site: string, until: string}[]} rests sites that asked for a bot check on it
+ *
+ * @typedef {{routes: SiteRoute[]}} SiteRoutes
+ * @typedef {{ok: boolean, problem: string | null, address: string | null, direct_address: string | null, answer_ms: number, bytes_per_second: number | null}} SiteRouteTest
  */
 
 export {};

@@ -39,14 +39,24 @@ func (r *Runner) runSession(ctx context.Context, c runCall, url string, opts dom
 		return nil, fmt.Errorf("yt-dlp: %w", err)
 	}
 	defer end()
-	args, cleanup, err := r.finishArgs(ctx, c.args, url, opts)
+	way, err := r.enter(ctx, url, opts)
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp: %w", err)
+	}
+	defer way.release()
+	args, cleanup, err := r.finishArgs(ctx, way.args(c.args), url, way.opts)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 	c.args = args
-	c.redactor = newRedactor(opts).withCookies(args)
-	return r.run(ctx, c)
+	c.redactor = newRedactor(way.opts).withCookies(args)
+	out, err := r.run(ctx, c)
+	if c.refused != nil && c.refused() {
+		_ = way.end(domain.ErrBotCheck)
+		return out, err
+	}
+	return out, way.end(err)
 }
 
 // finishArgs appends the per-call session options, the configured extra

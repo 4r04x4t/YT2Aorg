@@ -105,7 +105,7 @@ func (c *liveChat) capture(ctx context.Context) error {
 	}
 	defer p.close()
 	status := p.cmd.Wait()
-	failure := p.watch.failure(c.rec.runner, status, nil, c.rec.request.Fetch)
+	failure := p.failure(c.rec.runner, status, nil)
 	captured := filepath.Join(p.dir, chatFile)
 	switch {
 	case c.live || !continued:

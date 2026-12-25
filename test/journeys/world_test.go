@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,8 +44,16 @@ type world struct {
 	github   *github
 	programs []*process
 
+	// always are lines of config.yaml that every journey step keeps.
+	always []string
+	// networkRight lets the program run as root of the sandbox, because only root of it may
+	// make network devices there.
+	networkRight bool
+
 	mu     sync.Mutex
 	strays []string
+	// visits counts the requests to each host by the address they came from.
+	visits map[string]map[string]int
 }
 
 // newWorld starts the services and gives the user a disk with 4 GB.
@@ -117,7 +126,7 @@ func (w *world) serve() {
 		http.NotFound(rw, r)
 	})
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           w.noted(mux),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12},
 		TLSNextProto:      map[string]func(*http.Server, *tls.Conn, http.Handler){}, // HTTP/1.1, like IA-S3
 		ReadHeaderTimeout: 10 * time.Second,
@@ -137,6 +146,23 @@ func (w *world) serve() {
 			}
 		})
 	}
+}
+
+// noted counts who asks for what before next answers.
+func (w *world) noted(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		from, _, _ := net.SplitHostPort(r.RemoteAddr)
+		w.mu.Lock()
+		if w.visits == nil {
+			w.visits = map[string]map[string]int{}
+		}
+		if w.visits[r.Host] == nil {
+			w.visits[r.Host] = map[string]int{}
+		}
+		w.visits[r.Host][from]++
+		w.mu.Unlock()
+		next.ServeHTTP(rw, r)
+	})
 }
 
 // strayTLS turns connections that never became a request into a test error
@@ -172,7 +198,7 @@ func (w *world) writeConfig(lines ...string) {
 	if err := os.MkdirAll(w.configDir(), 0o700); err != nil {
 		w.t.Fatal(err)
 	}
-	content := strings.Join(lines, "\n") + "\n"
+	content := strings.Join(append(slices.Clone(lines), w.always...), "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(w.configDir(), "config.yaml"), []byte(content), 0o600); err != nil {
 		w.t.Fatal(err)
 	}

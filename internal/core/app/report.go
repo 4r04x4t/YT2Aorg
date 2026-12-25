@@ -109,6 +109,7 @@ func (r *Result) fail(err error) Result {
 		errors.Is(err, domain.ErrRemoteFileDiffers), errors.Is(err, domain.ErrArchiveAccess),
 		errors.Is(err, domain.ErrArchiveRefused), errors.Is(err, domain.ErrUploadsHeld),
 		errors.Is(err, domain.ErrUploadUnlisted),
+		errors.Is(err, domain.ErrRouteNotAllowed), errors.Is(err, domain.ErrRoutesForbidden),
 		errors.Is(err, domain.ErrPrivateLink), errors.Is(err, domain.ErrOtherStreams),
 		errors.Is(err, domain.ErrSideFilesMissing):
 		r.Status = StatusBlocked

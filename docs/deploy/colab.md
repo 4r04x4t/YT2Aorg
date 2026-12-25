@@ -103,6 +103,10 @@ elsewhere. A paid plan with a positive balance of compute units lifts the second
 Resources are not guaranteed there either, and a session that has used up its units falls back to the
 free rules. That is why the notebook is the same for everybody.
 
+The program refuses `proxy`, `--proxy` and [routes](../config.md#routes) on Colab, also outside of the notebook, and says so.
+It recognises Colab by `YT2AORG_PLATFORM=colab`, which the notebook sets, and by `COLAB_RELEASE_TAG`, which Google's own
+open source code there reads.
+
 ## Problems
 
 **The site wants to know whether you are a robot.** YouTube often asks that on the computers of

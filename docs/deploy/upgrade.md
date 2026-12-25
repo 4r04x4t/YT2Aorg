@@ -254,7 +254,7 @@ logins that were added since are missing. Videos that were archived since are fo
 **The old program does not remember what archive.org has refused.** The jobs in question are `failed` again. Do not retry
 them and do not send their links again there, or it uploads them once more.
 
-If the old program says `job database version 15 is newer than this binary supports`, the second step is missing.
+If the old program says `job database version 16 is newer than this binary supports`, the second step is missing.
 
 ## When it is an installed service
 

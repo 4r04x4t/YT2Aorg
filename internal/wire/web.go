@@ -17,7 +17,6 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
-	"github.com/4r04x4t/YT2Aorg/internal/adapters/urlcheck"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/web"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/webstate"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
@@ -50,6 +49,7 @@ type interfaces struct {
 	gate   *app.Readiness
 	access *app.WebAccess
 	sites  *app.SiteDesk
+	routes *app.RouteDesk
 	// hold is the queue hold that the dispatchers share.
 	hold *app.QueueHold
 	// serving reports that the web interface answers, so that login links work.
@@ -62,6 +62,7 @@ type interfaceParts struct {
 	access   *accessParts
 	archived app.ArchivedVideos
 	logger   *slog.Logger
+	ways     siteWays
 }
 
 // newInterfaces builds the shared parts. Without the web interface there is no
@@ -69,24 +70,20 @@ type interfaceParts struct {
 func (w *wiring) newInterfaces(
 	ctx context.Context, cfg config.Config, paths config.Paths, parts interfaceParts, withWeb bool,
 ) *interfaces {
-	fetch := domain.FetchOptions{
-		CookiesFile:   cfg.Cookies,
-		Proxy:         cfg.Proxy,
-		Streams:       domain.StreamMode(cfg.Streams),
-		SleepRequests: cfg.RateLimit.SleepRequests.Std(),
-	}
+	fetch := siteFetch(cfg)
 	logger := parts.logger
-	i := &interfaces{w: w, cfg: cfg, paths: paths, logger: logger, hub: &app.ProgressHub{}}
+	i := &interfaces{w: w, cfg: cfg, paths: paths, logger: logger, hub: &app.ProgressHub{}, routes: parts.ways.desk}
 	i.store = &observedStore{Store: parts.store, hub: i.hub}
 	i.lookup = w.newLookupResolver(cfg, paths, parts.access.files)
-	i.manager = &app.ChannelManager{Channels: parts.store, Resolver: i.lookup, Fetch: fetch, Now: w.sys.Now}
+	i.manager = &app.ChannelManager{Channels: parts.store, Resolver: i.lookup, Fetch: fetch, Routes: parts.ways.routes, Now: w.sys.Now}
 	i.intake = &app.Intake{
 		Store:    i.store,
 		Resolver: i.lookup,
 		Archived: parts.archived,
 		Access:   parts.access.guard,
 		Listings: i.manager,
-		Policy:   urlcheck.New(urlcheck.WithAllowGeneric(cfg.Telegram.AllowGenericURLs)),
+		Routes:   parts.ways.routes,
+		Policy:   parts.ways.links,
 		Defaults: domain.JobOptions{
 			Collection: cfg.Collection, Fetch: fetch, Comments: cfg.CommentOptions(), Chat: cfg.ChatMode(),
 		},
@@ -243,6 +240,7 @@ func (i *interfaces) deps(keys *app.KeysDesk, running *app.RunningJobs, telegram
 		Settings:        &app.SettingsDesk{Read: i.settings},
 		Jobs:            jobs,
 		Sites:           i.sites,
+		Routes:          i.routes,
 		Previews:        &app.PreviewBoard{Intake: i.intake, OnChange: i.hub.PreviewChanged},
 		Channels:        channels,
 		ChannelRequests: &app.ChannelBoard{Desk: channels, OnChange: i.hub.ChannelRequestChanged},
@@ -278,7 +276,7 @@ func (i *interfaces) siteResumed(jobs []string) {
 // settings have changed since: that is the repair, and the server was just
 // restarted for it.
 func (i *interfaces) resumeWithNewAccess(ctx context.Context) {
-	if i.cfg.Cookies == "" && i.cfg.Proxy == "" {
+	if i.cfg.Cookies == "" && i.cfg.Proxy == "" && !i.cfg.UsesRoutes() {
 		return
 	}
 	var changed time.Time
@@ -287,7 +285,7 @@ func (i *interfaces) resumeWithNewAccess(ctx context.Context) {
 			changed = info.ModTime()
 		}
 	}
-	if err := i.sites.ResumeAfterChange(ctx, changed); err != nil {
+	if err := errors.Join(i.store.EndRouteRests(ctx, changed), i.sites.ResumeAfterChange(ctx, changed)); err != nil {
 		i.logger.Warn("the pause of a site could not be ended", "error", err)
 	}
 }

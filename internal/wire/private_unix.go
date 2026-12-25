@@ -32,3 +32,10 @@ func privateDir(dir string) error {
 	}
 	return nil
 }
+
+// ownerOnly reports whether a secret file belongs to this user, or to root, and is
+// closed to everybody else.
+func ownerOnly(info os.FileInfo) bool {
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (int(owner.Uid) == os.Getuid() || owner.Uid == 0) && info.Mode().Perm()&0o077 == 0
+}

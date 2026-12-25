@@ -52,6 +52,8 @@ func settingTables() []settingTable {
 			{key: "ramdisk", value: func(c config.Config) string { return c.RAMDisk }},
 			{key: "cookies", value: func(c config.Config) string { return c.Cookies }},
 			{key: "proxy", value: func(c config.Config) string { return c.Proxy }, hidden: true},
+			{key: "routes.order", value: func(c config.Config) string { return strings.Join(c.Routes.Order, ", ") }},
+			{key: "routes.named", value: routesText},
 		}},
 		{"limits", []settingRow{
 			{key: "reserve", value: size(func(c config.Config) config.ByteSize { return c.Reserve })},
@@ -111,11 +113,20 @@ func sitePausesText(c config.Config) string {
 	return strings.Join(sites, ", ")
 }
 
+// routesText names the routes with their kind and nothing else, for example "home: proxy".
+func routesText(c config.Config) string {
+	var routes []string
+	for _, name := range slices.Sorted(maps.Keys(c.Routes.Named)) {
+		routes = append(routes, name+": "+c.Routes.Named[name].Type)
+	}
+	return strings.Join(routes, ", ")
+}
+
 // unlistedSettings are left out on purpose: details of the queue that nobody has to
 // look at, paths of key files, and a setting that no longer decides anything.
 func unlistedSettings() []string {
 	return []string{
-		"include_members_only",
+		"include_members_only", "routes.check.address", "routes.check.speed",
 		"server.lease", "server.heartbeat", "server.poll", "server.backoff_base", "server.backoff_max",
 		"telegram.webhook_listen", "web.enabled", "web.tls_cert", "web.tls_key",
 	}

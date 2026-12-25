@@ -37,19 +37,21 @@ func (e *SitePausedError) Unwrap() error { return domain.ErrBotCheck }
 type pausingResolver struct {
 	next  ports.Resolver
 	store any
-	now   func() time.Time
+	// routes, when set, tells whether another route is left after a bot check.
+	routes SiteRoutes
+	now    func() time.Time
 }
 
 // keepPauses makes resolver leave the sites alone that store calls paused. A store that
 // knows no pauses changes nothing.
-func keepPauses(resolver ports.Resolver, store any, now func() time.Time) ports.Resolver {
+func keepPauses(resolver ports.Resolver, store any, routes SiteRoutes, now func() time.Time) ports.Resolver {
 	if _, ok := store.(siteCooldownStore); !ok || resolver == nil {
 		return resolver
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return pausingResolver{next: resolver, store: store, now: now}
+	return pausingResolver{next: resolver, store: store, routes: routes, now: now}
 }
 
 // Entries implements ports.Resolver.
@@ -94,7 +96,11 @@ func (r pausingResolver) met(ctx context.Context, url string, err error) error {
 	if !errors.Is(err, domain.ErrBotCheck) || ctx.Err() != nil {
 		return err
 	}
-	site, until := siteKey(url), LinkGate{Now: r.now}.dispatcher().botCheckRetryAt(url, 1)
+	site := siteKey(url)
+	until, free := afterBotCheck(ctx, r.routes, nil, url, LinkGate{Now: r.now}.dispatcher().botCheckRetryAt(url, 1))
+	if free {
+		return err // the next lookup takes the other route
+	}
 	if err := r.store.(siteCooldownStore).PauseSite(ctx, site, until); err != nil {
 		return err
 	}

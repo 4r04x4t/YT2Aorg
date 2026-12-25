@@ -218,7 +218,7 @@ func (r *run) work(ctx context.Context, queue <-chan int) {
 		}
 		v := &visit{run: r, first: !contacted}
 		opts.approach, opts.refusal = v.approach, &r.refusal
-		res := r.a.archiveOne(ctx, r.jobs[i].entry, opts)
+		res := r.a.archiveByRoutes(ctx, r.jobs[i], opts)
 		contacted = contacted || v.contacted
 		switch {
 		case v.interrupted:
@@ -226,7 +226,8 @@ func (r *run) work(ctx context.Context, queue <-chan int) {
 		case v.blocked != nil:
 			res = *notAttempted(r.jobs[i].entry.URL, v.blocked)
 		default:
-			if cause := r.end(res, v.contacted); cause != nil {
+			left := res.botChecked() && r.a.siteLeft(ctx, r.jobs[i].entry.URL)
+			if cause := r.end(res, v.contacted); cause != nil && (!left || !errors.Is(cause, domain.ErrBotCheck)) {
 				r.blocked.Store(&cause)
 			}
 		}
@@ -285,8 +286,8 @@ func (r *run) begin() {
 
 // end counts a finished video and returns why the rest of the run cannot
 // succeed either, or nil. A bot check applies to the whole address: stop
-// instead of hammering. Rejected keys apply to every upload, a full disk to every
-// download. A refusal to
+// instead of hammering. Rejected keys apply to every upload, a full disk and
+// a missing route to every download. A refusal to
 // create an item can concern that item or the whole collection. It is taken
 // for the collection when nothing in this run speaks against it: no video was
 // archived, and none that is still in progress may yet be. A second refusal
@@ -303,6 +304,8 @@ func (r *run) end(res Result, begun bool) error {
 		return domain.ErrBotCheck
 	case errors.Is(res.Err, domain.ErrArchiveKeys):
 		return domain.ErrArchiveKeys
+	case errors.Is(res.Err, domain.ErrRouteDown):
+		return domain.ErrRouteDown
 	case errors.Is(res.Err, domain.ErrDiskFull):
 		return domain.ErrDiskFull
 	case errors.Is(res.Err, domain.ErrUploadsHeld):

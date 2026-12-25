@@ -16,7 +16,9 @@ import (
 	"testing"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/access"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
+	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
 
 // These tests compare what the use cases can say with the catalogs of the page. They
@@ -358,8 +360,8 @@ func TestEveryCodeHasATextOnThePage(t *testing.T) {
 	notices := slices.DeleteFunc(append(code.named("Notice"), code.named("hold")...), func(code string) bool {
 		return code == NoticeBlocked || code == NoticeLogin // they count jobs
 	})
-	add(8, "web.notice.", ".title", append(notices, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull))
-	add(8, "web.notice.", ".step", append(notices, NoticeBlocked, NoticeLogin, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull))
+	add(8, "web.notice.", ".title", append(notices, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull, ProblemRouteDown))
+	add(8, "web.notice.", ".step", append(notices, NoticeBlocked, NoticeLogin, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull, ProblemRouteDown))
 	add(2, "web.notice.", ".title.other", []string{NoticeBlocked, NoticeLogin})
 	parts := slices.DeleteFunc(code.named("Part"), func(code string) bool {
 		return code == PartReady || code == PartMissing || code == PartRejected
@@ -369,6 +371,9 @@ func TestEveryCodeHasATextOnThePage(t *testing.T) {
 	add(3, "web.setup.state.", "", []string{PartReady, PartMissing, PartRejected})
 	add(3, "web.job.extras.reason.", "", extraReasons(t, code))
 	add(4, "web.job.extras.gap.", "", code.typed("Gap"))
+	add(5, "web.routes.kind.", "", texts(route.Kinds()))
+	add(9, "web.routes.problem.", "", texts(domain.RouteProblems()))
+	add(5, "web.routes.state.", "", texts([]domain.RouteState{domain.RouteUnused, domain.RouteUp, domain.RouteDown, domain.RouteBroken, domain.RouteIsOff}))
 	keys["web.skipped.already_archived"] = true
 	for _, lang := range i18n.Supported() {
 		// The catalog itself, because the program shows English for a text that is missing.

@@ -66,6 +66,8 @@ type Observer struct {
 	Comments domain.CommentOptions
 	Chat     domain.ChatMode
 	Cooldown *SiteCooldown
+	// Routes, when set, tells after a bot check whether another route is left.
+	Routes SiteRoutes
 	// Pacer and Pause keep the pause between two videos. The dispatchers share
 	// them, so that looks and downloads keep it from each other.
 	Pacer *SitePacer
@@ -212,8 +214,12 @@ func (o *Observer) pauseSite(ctx context.Context, raw string) error {
 		streak.count = 0
 	}
 	delay := min(siteRest(key)<<min(streak.count, 10), maxSiteCooldown)
+	until, free := afterBotCheck(ctx, o.Routes, nil, raw, now.Add(delay))
+	if free {
+		return nil // the next check takes the other route
+	}
 	streak.count++
-	streak.until = now.Add(delay)
+	streak.until = until
 	if o.botChecks == nil {
 		o.botChecks = make(map[string]botCheckStreak)
 	}

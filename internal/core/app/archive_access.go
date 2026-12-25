@@ -33,11 +33,7 @@ func (a *Archiver) list(ctx context.Context, url string, opts Options) ([]ports.
 		return []ports.Entry{entry}, opts.Fetch, nil
 	}
 	a.announce(opts, Event{Kind: EventListing, URL: url})
-	var entries []ports.Entry
-	login, err := opts.Visit.Do(ctx, url, opts.Fetch, func(ctx context.Context, fetch domain.FetchOptions) (err error) {
-		entries, err = a.Resolver.Entries(ctx, url, fetch)
-		return err
-	})
+	entries, login, err := a.listByRoutes(ctx, url, opts)
 	if err != nil {
 		return nil, login, err
 	}
@@ -48,6 +44,24 @@ func (a *Archiver) list(ctx context.Context, url string, opts Options) ([]ports.
 		a.announce(opts, Event{Kind: EventFound, URL: url, Total: len(entries)})
 	}
 	return entries, login, nil
+}
+
+// listByRoutes asks for a list, through another route when one meets a bot check. What the
+// list tells about its videos belongs to the route in the options that it returns.
+func (a *Archiver) listByRoutes(ctx context.Context, url string, opts Options) (entries []ports.Entry, login domain.FetchOptions, err error) {
+	queued := opts.Fetch.Route != nil
+	for try := 1; ; try++ {
+		if !queued {
+			opts.Fetch.Route = domain.NewRouteTicket()
+		}
+		login, err = opts.Visit.Do(ctx, url, opts.Fetch, func(ctx context.Context, fetch domain.FetchOptions) (err error) {
+			entries, err = a.Resolver.Entries(ctx, url, fetch)
+			return err
+		})
+		if queued || try == maxRouteTries || !a.anotherRoute(ctx, url, opts.Fetch.Route, err) {
+			return entries, login, err
+		}
+	}
 }
 
 // look reads the metadata of a video and decides about it. opts.Fetch becomes

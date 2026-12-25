@@ -38,6 +38,9 @@ func (r *Result) missingExtras() error {
 // extras were fetched. The job itself goes on: its video is downloaded.
 func (d *Dispatcher) pauseAfterExtras(ctx context.Context, job domain.Job, result Result) {
 	if result.botChecked() && !errors.Is(result.Err, domain.ErrBotCheck) {
-		d.pauseSite(ctx, job.URL, d.botCheckRetryAt(job.URL, 1))
+		until, free := afterBotCheck(ctx, d.Routes, job.Options.Fetch.Route, job.URL, d.botCheckRetryAt(job.URL, 1))
+		if !free {
+			d.pauseSite(ctx, job.URL, until)
+		}
 	}
 }

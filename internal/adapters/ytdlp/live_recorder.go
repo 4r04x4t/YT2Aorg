@@ -289,6 +289,8 @@ func (r *liveRecorder) nextPlan(ctx context.Context, out liveOutcome, pace *live
 		}
 	}
 	for {
+		// The answer brings new addresses, so another route may take over.
+		r.request.Fetch.Route.Loosen()
 		plan, err := r.probe(ctx)
 		if err == nil || ctx.Err() != nil || r.final(err) || isNotStarted(err) {
 			return plan, err
@@ -390,6 +392,7 @@ func isFinal(err error) bool {
 	for _, kind := range []error{
 		domain.ErrBotCheck, domain.ErrAgeRestricted, domain.ErrLoginRequired, domain.ErrMembersOnly,
 		domain.ErrUnavailable, domain.ErrNotLive, domain.ErrUnsupportedURL, domain.ErrAccessUnverified,
+		domain.ErrRouteNotAllowed, domain.ErrRoutesForbidden,
 	} {
 		if errors.Is(err, kind) {
 			return true

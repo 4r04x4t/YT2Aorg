@@ -148,8 +148,9 @@ botnak, vagy írja a parancs végére a `--user` kapcsolót és a Telegram-azono
 
 A `config.yaml` fájlban `cookies` néven is megadható egy fájl, ezt a program minden kéréshez használja. Ha a fájl nincs
 ott, ahol a `config.yaml` szerint lennie kell, a kiszolgáló akkor is elindul, és a beállítási oldal kiírja a hiányzó
-fájl elérési útját. Bejelentkezés helyett egy másik címet adó `proxy` is segíthet, lásd:
-[Configuration](../config.md) (angolul).
+fájl elérési útját. Bejelentkezés helyett egy másik címet adó proxy is segíthet. A **Beállítások**, **Útvonalak a videós
+oldalakhoz** oldal megmutatja a beállított útvonalakat, kipróbálja és ki-be kapcsolja őket; a beállításuk leírása:
+[Routes](../config.md#routes) (angolul).
 
 ## Videók, amelyek nem mindenkinek szólnak
 

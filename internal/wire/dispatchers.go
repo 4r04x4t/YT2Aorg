@@ -26,6 +26,7 @@ type dispatcherParts struct {
 	pauses   *app.PauseNotices
 	archived app.ArchivedVideos
 	pacer    *app.SitePacer
+	routes   app.SiteRoutes
 	running  *app.RunningJobs
 	access   *access.Guard
 	logger   *slog.Logger
@@ -64,6 +65,7 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 			Cooldown:       parts.cooldown,
 			Pauses:         parts.pauses,
 			Pacer:          parts.pacer,
+			Routes:         parts.routes,
 			Running:        parts.running,
 			Access:         parts.access,
 			Hold:           hold,
@@ -78,10 +80,7 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 			MaxAttempts:    cfg.Server.MaxAttempts,
 			Logger:         parts.logger,
 			Pause:          app.TellingPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std(), parts.onPause),
-			RuntimeFetch: domain.FetchOptions{
-				Proxy:       cfg.Proxy,
-				CookiesFile: cfg.Cookies,
-			},
+			RuntimeFetch:   siteFetch(cfg),
 		}
 	}
 	return dispatchers, nil

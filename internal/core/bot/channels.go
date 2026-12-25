@@ -195,6 +195,8 @@ func (b *Bot) channelAccessError(ctx context.Context, chatID int64, lang string,
 		key = "bot.channel_bot_check"
 	case errors.Is(err, domain.ErrCookiesFile):
 		key = "bot.reason_cookies_file"
+	case errors.Is(err, domain.ErrRouteDown):
+		key = "bot.reason_route_down"
 	case errors.Is(err, context.DeadlineExceeded):
 		key = "bot.channel_timeout"
 	case errors.Is(err, domain.ErrUnsupportedURL):

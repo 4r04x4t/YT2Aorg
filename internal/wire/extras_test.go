@@ -34,7 +34,7 @@ func TestRunnerCanArchiveExtras(t *testing.T) {
 		t.Fatalf("extras = %+v", extras)
 	}
 	cfg.Proxy = "http://bad host\x7f"
-	if _, err := w.extras(cfg, nil); err == nil {
+	if _, err := w.extras(cfg, paths, nil); err == nil {
 		t.Error("an unusable proxy was ignored")
 	}
 }
@@ -50,7 +50,7 @@ func TestChatPicturesUseTheProxy(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	cfg := config.Default()
 	cfg.Proxy = proxy.URL
-	extras, err := (&wiring{}).extras(cfg, nil)
+	extras, err := (&wiring{}).extras(cfg, config.Paths{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

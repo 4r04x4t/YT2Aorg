@@ -154,6 +154,9 @@ func (a *LiveArchiver) ArchiveMany(
 		return Report{}, err
 	}
 	options.Meta = normalizeMeta(options.Meta)
+	if options.Fetch.Route == nil {
+		options.Fetch.Route = domain.NewRouteTicket()
+	}
 	if options.Visit == nil {
 		options.Visit = a.Access.Visit(access.Visitor{})
 	}

@@ -19,7 +19,7 @@ const views = {
   attention: ['blocked', 'failed', 'needs_session'],
   history: ['done', 'failed', 'skipped', 'cancelled']
 };
-const adminRoutes = /^\/(setup|settings|sites)(\/|$)/;
+const adminRoutes = /^\/(setup|settings|sites|routes)(\/|$)/;
 const keyForm = /^[A-Za-z0-9._~+/=-]{8,128}$/;
 
 /** What runs comes first, then what waits, the oldest at the front. */
@@ -52,6 +52,8 @@ export class FakeApi {
     /** Sites that asked for a bot check: {site, until}. */
     this.sites = [];
     this.keys = exampleBody('keys.accepted.json');
+    /** Routes to the video sites, as the server lists them. */
+    this.siteRoutes = exampleBody('routes.get.json').routes;
     this.hold = null;
     this.disk = exampleBody('overview.busy.json').disk;
     this.cap = null;
@@ -156,6 +158,8 @@ export class FakeApi {
       'GET /setup': () => ok(this.setupView()),
       'POST /setup': () => ok(this.setupView()),
       'POST /sites': () => this.resumeSite(body?.site),
+      'GET /routes': () => ok({ routes: this.siteRoutes }),
+      'POST /routes': () => this.changeRoute(id, action),
       'GET /settings': () => ok(id ? this.keys : this.settings),
       'PUT /settings': () => this.setKeys(body),
       'POST /previews': () => (action ? archivePreview(this, id, body) : startPreview(this, body)),
@@ -348,6 +352,16 @@ export class FakeApi {
     }
     this.emit('refresh', { topics: ['overview'] });
     return ok({ jobs: waiting.length });
+  }
+
+  changeRoute(name, action) {
+    const route = this.siteRoutes.find((one) => one.name === name);
+    if (!route) return fail(404, 'not_found');
+    const failed = route.problem !== null && route.problem !== 'off';
+    if (action === 'test') return ok(exampleBody(failed ? 'routes.test-failed.json' : 'routes.test.json'));
+    const changed = action === 'on' ? { state: 'up', problem: null } : { state: 'off', problem: 'off' };
+    this.siteRoutes = this.siteRoutes.map((one) => (one === route ? { ...one, ...changed } : one));
+    return ok({ routes: this.siteRoutes });
   }
 
   release() {

@@ -51,6 +51,10 @@ func (w *wiring) newQueueRun(
 	}
 	// One complete video after another, whatever the server is set to.
 	cfg.Threads.Downloads = 1
+	routes, err := w.siteRoutes(cfg, paths)
+	if err != nil {
+		return nil, err
+	}
 	store, err := w.openJobs(ctx, cfg, paths)
 	if err != nil {
 		return nil, err
@@ -110,7 +114,7 @@ func (w *wiring) newQueueRun(
 				kept.OnErr(err)
 			}
 		},
-		gate: app.LinkGate{Store: store, MaxWait: options.MaxWait, Now: w.now, OnWait: func(until time.Time) {
+		gate: app.LinkGate{Store: store, Routes: routes, MaxWait: options.MaxWait, Now: w.now, OnWait: func(until time.Time) {
 			onWait(domain.Job{State: domain.JobQueued, ErrorKind: "bot_check"}, until)
 		}},
 		run: app.QueueRun{Store: saved, Dispatcher: worker, MaxWait: options.MaxWait,
@@ -126,12 +130,16 @@ func (s *sharedArchiver) queueWorker(store savedStore, onPause func(time.Duratio
 	if err != nil {
 		return nil, app.KeptDownloads{}, err
 	}
+	routes, err := s.w.siteRoutes(s.cfg, s.paths)
+	if err != nil {
+		return nil, app.KeptDownloads{}, err
+	}
 	kept, err := s.w.keptDownloads(s.cfg, s.paths, store, s.log())
 	if err != nil {
 		return nil, app.KeptDownloads{}, err
 	}
 	dispatchers, err := newDispatchers(s.cfg, dispatcherParts{
-		store: store, runner: s.runner, cooldown: &app.SiteCooldown{}, pacer: &app.SitePacer{}, running: &app.RunningJobs{},
+		store: store, runner: s.runner, cooldown: &app.SiteCooldown{}, pacer: &app.SitePacer{}, running: &app.RunningJobs{}, routes: routes,
 		access: s.access.guard, archived: archived, downloaded: kept.Ready, logger: s.logger, onPause: onPause,
 	})
 	if err != nil {

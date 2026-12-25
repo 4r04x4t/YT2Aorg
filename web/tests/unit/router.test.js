@@ -16,6 +16,7 @@ describe('matchRoute', () => {
     ['/channels/%E0%A4%A', 'channel', { id: '%E0%A4%A' }],
     ['/settings', 'settings', {}],
     ['/settings/archive-keys', 'keys', {}],
+    ['/settings/routes', 'routes', {}],
     ['/settings/other', 'missing', {}],
     ['/jobs/a/b', 'missing', {}]
   ])('%s', (path, name, params) => {

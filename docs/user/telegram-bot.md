@@ -252,6 +252,7 @@ A server that is updated or restarted during a pause tells the chats that do not
 | `/lang en`, `/lang hu` | Change the language until the server restarts; `language` in the configuration is permanent |
 | `/check` | Readiness checks for tools, keys, data and storage, and how to repair what is missing; administrators only |
 | `/web` | A login link for the [web interface](web-interface.md) with your own account and role. It works once, within 10 minutes |
+| `/routes` | The [routes to video sites](../config.md#routes) with buttons to test and to switch them; administrators only |
 | `/users` | The allowlist; administrators only |
 
 `/help` lists only the commands you may use.

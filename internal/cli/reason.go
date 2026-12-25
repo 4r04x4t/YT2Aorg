@@ -72,7 +72,7 @@ func (u *ui) kindReason(kind, message string) (text string, known bool) {
 		"lease_renewal_failed", "cancelled", "disk_full", "not_live", "live_handed_over", "live_not_finished",
 		"stream_not_started", "data_cap", "other_streams", "item_ownership_unverified", "upload_pending", "dry_run_plan", "item_busy",
 		app.ArchiveBusyKind, app.ArchiveBusyPartialKind, app.ArchiveDownKind, app.ArchiveSpamKind, app.ArchiveRefusedKind,
-		app.UploadUnlistedKind, app.UploadsHeldKind, app.HeldNoRoomKind:
+		app.UploadUnlistedKind, app.UploadsHeldKind, app.HeldNoRoomKind, "route_down", "route_not_allowed", "routes_forbidden":
 		return u.t("cli.reason."+kind, "error", message), true
 	}
 	return "", false

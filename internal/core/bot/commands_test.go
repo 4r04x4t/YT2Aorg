@@ -18,7 +18,7 @@ func TestHelpListsExactlyTheRealCommands(t *testing.T) {
 	common := []string{
 		"/cancel", "/channels", "/help", "/history", "/job", "/lang", "/queue", "/retry", "/start",
 	}
-	admin := append([]string{"/check", "/stats", "/users"}, common...)
+	admin := append([]string{"/check", "/routes", "/stats", "/users"}, common...)
 	slices.Sort(admin)
 	command := regexp.MustCompile(`(?m)(?:^|\s)(/[a-z]+)`)
 	for _, lang := range []string{"en", "hu"} {

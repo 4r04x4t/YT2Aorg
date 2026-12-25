@@ -95,7 +95,7 @@ func TestTwitchChatUsesTheProxy(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	cfg := config.Default()
 	cfg.Proxy = strings.Replace(proxy.URL, "http://", "http://user:s3cret@", 1)
-	extras, err := (&wiring{}).extras(cfg, nil)
+	extras, err := (&wiring{}).extras(cfg, config.Paths{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

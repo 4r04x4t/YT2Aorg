@@ -109,6 +109,9 @@ func (r *liveRecorder) openFeed(ctx context.Context, plan livePlan) *liveFeed {
 	}
 	feed, err := newLiveFeed(format, r.request.Fetch, r.limits)
 	if err == nil {
+		err = r.runner.route(feed, r.request.URL, r.request.Fetch)
+	}
+	if err == nil {
 		feed.restart, feed.recorded = r.ledger.snapshot().Started && !r.clock.known, r.recordedUntil()
 		err = feed.load(ctx)
 	}

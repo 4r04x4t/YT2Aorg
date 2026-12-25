@@ -110,7 +110,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrDataCap):
 		return d.finishDataCap(ctx, job, result.Err)
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrBotCheck):
-		return d.handleBotCheck(ctx, job, requeuedKind(leased, job.ErrorKind))
+		return d.handleBotCheck(ctx, job, requeuedKind(leased, job.ErrorKind), result.Err)
 	case result.Status == StatusBlocked, tooLarge(job, result):
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
@@ -308,9 +308,24 @@ func DataCapLeft(message string) (need, left int64, ok bool) {
 }
 
 // handleBotCheck pauses the site and queues the job again as requeueKind, or
-// blocks it when its attempts are used up.
-func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job, requeueKind string) error {
-	until := d.botCheckRetryAt(job.URL, job.Attempts)
+// blocks it when its attempts are used up. While another route to the site is left, only
+// the route rests: the job keeps its place and is tried again after the ordinary pause
+// between two videos. That uses up no attempt, and ends when every route rests.
+func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job, requeueKind string, cause error) error {
+	until, free := afterBotCheck(ctx, d.Routes, job.Options.Fetch.Route, job.URL, d.botCheckRetryAt(job.URL, job.Attempts))
+	var resting *domain.RoutesRestError
+	switch {
+	case errors.As(cause, &resting):
+		// The site was not asked. A route that is free may still not carry this video.
+		if !free {
+			d.pauseSite(ctx, job.URL, until)
+		}
+		job.ErrorKind = requeueKind
+		return d.deferJob(ctx, job, resting.Until)
+	case free:
+		job.ErrorKind = requeueKind
+		return d.deferJob(ctx, job, job.NotBefore)
+	}
 	if job.Attempts >= d.maxAttempts() {
 		job.State = domain.JobBlocked
 		d.pauseSite(ctx, job.URL, until)

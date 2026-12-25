@@ -101,7 +101,7 @@ func (h ChannelHealth) failedAgain(trouble ChannelTrouble, now time.Time) Channe
 func (s *channelScan) noteHealth(ctx context.Context, listErr error) error {
 	before, after := s.twitch.health, ChannelHealth{}
 	switch {
-	case ctx.Err() != nil, errors.Is(listErr, domain.ErrBotCheck), listErr == nil && before == after:
+	case ctx.Err() != nil, errors.Is(listErr, domain.ErrBotCheck), errors.Is(listErr, domain.ErrRouteDown), listErr == nil && before == after:
 		return nil
 	case listErr != nil:
 		after = before.failedAgain(troubleOf(listErr), s.observer.now())

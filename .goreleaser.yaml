@@ -41,6 +41,7 @@ archives:
       - CHANGELOG.md
       - deploy/install.sh
       - deploy/systemd/yt2aorg.service
+      - deploy/systemd/yt2aorg-openvpn.conf
       - deploy/openrc/yt2aorg
       - deploy/freebsd/yt2aorg
       - deploy/freebsd/newsyslog.conf

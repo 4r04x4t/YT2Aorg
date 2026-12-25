@@ -81,6 +81,9 @@ func (l *linkList) failed(url string, err error) {
 	if errors.Is(err, domain.ErrBotCheck) {
 		l.blocked = domain.ErrBotCheck
 	}
+	if errors.Is(err, domain.ErrRouteDown) {
+		l.blocked = domain.ErrRouteDown
+	}
 }
 
 // addVideos adds the entries behind url. added are the jobs for those that no earlier

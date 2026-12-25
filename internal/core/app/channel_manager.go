@@ -66,6 +66,8 @@ type ChannelManager struct {
 	Resolver ports.Resolver
 	Fetch    domain.FetchOptions
 	Now      func() time.Time
+	// Routes, when set, tells after a bot check whether another route is left.
+	Routes SiteRoutes
 
 	lookupOnce sync.Once
 	lookup     chan struct{}
@@ -311,7 +313,7 @@ func (m *ChannelManager) resolveYouTubeChannel(ctx context.Context, target links
 	if m.Resolver == nil {
 		return "", "", errors.New("channel resolver is nil")
 	}
-	resolver := keepPauses(m.Resolver, m.Channels, m.Now)
+	resolver := keepPauses(m.Resolver, m.Channels, m.Routes, m.Now)
 	identity := channelIdentity{handle: target.Handle, others: make(map[string]int)}
 	for _, source := range links.SectionURLs(target, links.DefaultSections()) {
 		if identity.probes == maxIdentityProbes {
@@ -382,7 +384,7 @@ func (m *ChannelManager) identify(
 
 // stopsResolving reports an error that more requests can only make worse.
 func stopsResolving(ctx context.Context, err error) bool {
-	return err != nil && (ctx.Err() != nil || errors.Is(err, domain.ErrBotCheck))
+	return err != nil && (ctx.Err() != nil || errors.Is(err, domain.ErrBotCheck) || errors.Is(err, domain.ErrRouteDown))
 }
 
 // sameHandle reports whether a video's uploader page belongs to the requested

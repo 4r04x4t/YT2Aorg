@@ -85,6 +85,7 @@ function busyJobs(now) {
 function fresh(api) {
   api.items = setupMissing();
   api.keys = exampleBody('keys.missing.json');
+  api.siteRoutes = [];
   // After the keys, somebody "runs the commands" in a terminal.
   api.onKeys = () => {
     api.plan = [null, null, null, 'ytdlp', 'deno', null, null, null, 'ffmpeg'];

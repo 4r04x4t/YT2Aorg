@@ -146,7 +146,7 @@
   "cli.channels.updated": "Channel {id} updated.",
   "bot.start": "Send me a link to a video, a playlist or a live stream and I archive it on archive.org. Use /help for the commands.",
   "bot.help": "Send one or more video links, or a .txt file with one link per line. I show a preview first; tap Archive to confirm.\n\n/queue - waiting and running jobs\n/history - finished jobs\n/job <id> - details of one job\n/retry <id> - run a failed, blocked or cancelled job again\n/cancel <id> - stop a job\n/channels - watch channels and archive their new videos\n/lang en or /lang hu - change the language\n/start - introduction\n/help - this list",
-  "bot.help_admin": "For administrators:\n/stats - job totals of the whole server\n/check - are the tools, keys and disk ready?\n/users - who may use this bot",
+  "bot.help_admin": "For administrators:\n/stats - job totals of the whole server\n/check - are the tools, keys and disk ready?\n/routes - the routes to video sites, such as proxies\n/users - who may use this bot",
   "bot.unknown_command": "Unknown command. Use /help.",
   "bot.preview": "Archive preview\n{title}\nSite: {site}\nDuration: {duration}\nSize: {size}\nVideos: {video_count}\nCollection: {collection}\nFiles: {streams}",
   "bot.preview_failed": "The site returned no video. Check the link and try again.",

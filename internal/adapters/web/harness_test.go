@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeproxy/proxytest"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routetest"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/webstate"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
@@ -49,6 +51,7 @@ type fixture struct {
 	vault    *fakeVault
 	hold     *fakeHold
 	hub      *app.ProgressHub
+	routes   *routetest.Routes
 	gate     *app.Readiness
 	logs     *lockedBuffer
 	missing  map[string]bool // parts of the setup that are not there
@@ -129,6 +132,7 @@ func newFixture(t *testing.T, change ...func(*fixture, *Deps)) *fixture {
 		}
 		return "yt2aorg archive '" + job.URL + "'"
 	}}
+	f.routes = routetest.New(t, routetest.Line{Name: "home", Proxy: (&proxytest.Proxy{Scheme: "http", User: "owner", Password: markerProxy}).Start(t)})
 	sites := &app.SiteDesk{Store: f.store, Now: f.now}
 	channels := &app.ChannelDesk{
 		Manager: &app.ChannelManager{Channels: f.store, Resolver: f.resolver}, Intake: intake,
@@ -151,6 +155,7 @@ func newFixture(t *testing.T, change ...func(*fixture, *Deps)) *fixture {
 		Settings:        &app.SettingsDesk{Read: func() app.Settings { return app.Settings{File: "/etc/config.yaml"} }},
 		Jobs:            jobs,
 		Sites:           sites,
+		Routes:          &app.RouteDesk{Gate: f.routes.Gate},
 		Previews:        &app.PreviewBoard{Intake: intake, OnChange: f.hub.PreviewChanged},
 		Channels:        channels,
 		ChannelRequests: &app.ChannelBoard{Desk: channels, OnChange: f.hub.ChannelRequestChanged},

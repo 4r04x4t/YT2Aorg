@@ -15,6 +15,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
+	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
 
 // Exit codes returned by Execute.
@@ -78,6 +79,12 @@ func (u *ui) errorText(err error) string {
 	switch {
 	case errors.Is(err, errNoLinks):
 		return u.t("cli.error.no_links")
+	case errors.Is(err, domain.ErrRoutesForbidden):
+		return u.t("cli.error.routes_forbidden")
+	case errors.Is(err, route.ErrUnknownRoute):
+		return u.t("cli.error.route_unknown")
+	case errors.Is(err, errNoRoutes):
+		return u.t("cli.error.no_routes")
 	case errors.Is(err, errBothKeys):
 		return u.t("cli.error.both_keys")
 	case errors.Is(err, domain.ErrJobNotFound):
@@ -133,6 +140,7 @@ func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
 		newChannelsCmd(deps, u),
 		newSessionsCmd(deps, u),
 		newPrivateCmd(deps, u),
+		newRoutesCmd(deps, u),
 	)
 	return root
 }

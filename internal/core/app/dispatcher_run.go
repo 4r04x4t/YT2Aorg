@@ -77,6 +77,9 @@ func (d *Dispatcher) withRunner(
 		_ = record(func() error { return d.recordProgress(ctx, job, event) })
 	}
 	visit := d.visitFor(*job)
+	if job.Options.Fetch.Route == nil {
+		job.Options.Fetch.Route = domain.NewRouteTicket() // for this run only; it is never stored
+	}
 	runner, err := d.RunnerFactory(ctx, *job, onEvent)
 	if err == nil && runner == nil {
 		err = errors.New("dispatcher runner factory returned nil")

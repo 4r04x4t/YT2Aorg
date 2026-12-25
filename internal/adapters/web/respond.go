@@ -16,6 +16,7 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	siteroute "github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
 
 var (
@@ -207,6 +208,7 @@ func knownErrors() []knownError {
 		{errBadRequest, http.StatusBadRequest, "bad_request", ""},
 		{domain.ErrJobNotFound, http.StatusNotFound, "not_found", ""},
 		{domain.ErrChannelNotFound, http.StatusNotFound, "not_found", ""},
+		{siteroute.ErrUnknownRoute, http.StatusNotFound, "not_found", ""},
 		{app.ErrPreviewUnknown, http.StatusNotFound, "not_found", ""},
 		{app.ErrChannelRequestUnknown, http.StatusNotFound, "not_found", ""},
 		{app.ErrJobNotRetryable, http.StatusConflict, "job_not_retryable", ""},
@@ -242,6 +244,7 @@ func (s *Server) requestFailure(err error) errorView {
 		{domain.ErrInvalidInfo, "channel_unknown", "url"},
 		{app.ErrTwitchUnknown, "channel_name_unknown", "url"},
 		{domain.ErrCookiesFile, "channel_cookies_file", ""},
+		{domain.ErrRouteDown, "channel_route_down", ""},
 		{domain.ErrUnavailable, "channel_unknown", "url"},
 		{domain.ErrSectionMissing, "channel_unknown", "url"},
 		{domain.ErrUnsupportedURL, "channel_link", "url"},

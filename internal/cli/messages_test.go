@@ -34,7 +34,7 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 		"cli.run.skipped_reason", "cli.run.blocked_reason", "cli.run.failed_reason", "cli.run.wait.retry",
 		"cli.run.wait.lease", "cli.run.wait.upload_pending", "cli.run.unseen", "cli.run.plan", "cli.run.plan_unknown",
 		"cli.run.end.waits", "cli.run.end.waits_bot_check", "cli.run.end.held_archive_keys",
-		"cli.run.end.held_cookies_file", "cli.run.streams_left", "cli.run.backup_failed", "cli.run.not_ready",
+		"cli.run.end.held_cookies_file", "cli.run.end.held_route_down", "cli.run.streams_left", "cli.run.backup_failed", "cli.run.not_ready",
 		"cli.run.filled", "cli.run.unfinished", "cli.run.skipped_trial", "cli.run.reason.unknown", "cli.run.wait.bot_check",
 		"cli.run.wait.session", "cli.run.closed", "cli.run.plan_none", "cli.run.plan_unfinished", "cli.run.copy_in_use",
 		"cli.run.copy_taken_over", "cli.run.copy_damaged", "cli.run.plan_guessed",
@@ -69,7 +69,7 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 	for _, err := range []error{domain.ErrBotCheck, domain.ErrAgeRestricted, domain.ErrMembersOnly,
 		domain.ErrNeedsSpace, domain.ErrDataCap, domain.ErrIncompleteItem, domain.ErrArchiveKeys, domain.ErrArchiveAccess,
 		domain.ErrIdentifierTaken, domain.ErrItemUncertain, domain.ErrRemoteFileDiffers, app.ErrItemPending,
-		domain.ErrCookiesFile, domain.ErrPrivateLink, domain.ErrDiskFull, domain.ErrPartialItem, domain.ErrSiteUnreachable,
+		domain.ErrCookiesFile, domain.ErrRouteDown, domain.ErrRouteNotAllowed, domain.ErrPrivateLink, domain.ErrDiskFull, domain.ErrPartialItem, domain.ErrSiteUnreachable,
 		domain.ErrArchiveBusy, domain.ErrArchiveSpam, domain.ErrArchiveRefused} {
 		keys = append(keys, hintKey(err))
 	}

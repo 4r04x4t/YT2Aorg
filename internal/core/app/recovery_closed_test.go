@@ -26,6 +26,7 @@ func TestInterruptedUploadOfAVideoThatWasClosed(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
+					want := want // the other subtests run at the same time
 					r := newRecovery(t)
 					r.cutOff(".info.json", true)
 					before := r.site.files()

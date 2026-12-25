@@ -18,9 +18,10 @@ const pages = {
     '/channels/UCExample1Channel0000000',
     '/settings',
     '/settings/archive-keys',
+    '/settings/routes',
     '/nothing'
   ],
-  fresh: ['/', '/setup', '/settings/archive-keys'],
+  fresh: ['/', '/setup', '/settings/archive-keys', '/settings/routes'],
   attention: [
     '/',
     '/jobs?view=attention',

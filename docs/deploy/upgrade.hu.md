@@ -265,7 +265,7 @@ kihagyja őket.
 **A régi program nem jegyzi meg, mit utasított el az archive.org.** Az érintett feladatok ismét `failed` állapotúak. Ott ne
 indítsa újra őket, és ne küldje el újra a linkjüket, különben a program még egyszer feltölti őket.
 
-Ha a régi program ezt írja ki: `job database version 15 is newer than this binary supports`, kimaradt a második lépés.
+Ha a régi program ezt írja ki: `job database version 16 is newer than this binary supports`, kimaradt a második lépés.
 
 ## Ha telepített szolgáltatásként fut
 

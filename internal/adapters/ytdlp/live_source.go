@@ -119,7 +119,7 @@ func (s *liveSource) fromPipe(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return p.watch.failure(s.rec.runner, status, reason, s.rec.request.Fetch)
+	return p.failure(s.rec.runner, status, reason)
 }
 
 // relay copies until yt-dlp closes its output. reason is set when the source

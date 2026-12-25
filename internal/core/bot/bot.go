@@ -90,6 +90,8 @@ type Options struct {
 	// WebLink creates a login link for the web interface. nil or ErrWebOff means
 	// that there is none.
 	WebLink func(ctx context.Context, userID int64) (WebLink, error)
+	// Routes shows and tests the routes to video sites; nil shows none.
+	Routes *app.RouteDesk
 	// Pauses is optional; without it, replies do not mention paused sites.
 	Pauses PauseLister
 	// Uploads is optional; without it, replies do not mention a hold of the uploads.
@@ -115,6 +117,7 @@ type Bot struct {
 	webLink  func(context.Context, int64) (WebLink, error)
 	pauses   PauseLister
 	uploads  UploadHoldView
+	routes   *app.RouteDesk
 	// listingNotice is how long a channel may be read before the chat is told.
 	listingNotice time.Duration
 
@@ -169,6 +172,7 @@ func New(options Options) (*Bot, error) {
 		webLink:      options.WebLink,
 		pauses:       options.Pauses,
 		uploads:      options.Uploads,
+		routes:       options.Routes,
 		Now:          now,
 		EditInterval: interval,
 		languages:    make(map[int64]string),
@@ -178,6 +182,9 @@ func New(options Options) (*Bot, error) {
 
 		listingNotice: defaultListingNotice,
 		pauseMessages: make(map[string]pauseMessage),
+	}
+	if bot.routes == nil {
+		bot.routes = &app.RouteDesk{}
 	}
 	if bot.intake == nil {
 		bot.intake = newIntake(options, func() time.Time { return bot.Now() })
