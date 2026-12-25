@@ -318,3 +318,38 @@ for note in pathlib.Path("drive/MyDrive/YT2Aorg").glob("queue-*.json"):
 		}
 	})
 }
+
+// TestColabOtherRefusals has uploads that archive.org refused for another reason, or accepted and
+// never showed. The other videos go on, and these are named every time.
+func TestColabOtherRefusals(t *testing.T) {
+	colabBuildJourney(t, "YT2Aorg.hu.ipynb", func(w *world, c *colab) {
+		links := publishTwo(w, "colabElse01", "colabElse02")
+		w.site.publish(video{id: "colabElse03", title: "Third video"})
+		put(w, w.colabProgram(), filepath.Join(c.machine, colabProgram), 0)
+		const item, allowed = "youtube-colabElse01", "archive.org has allowed it"
+		w.archive.setSpam(item, true)
+		// Only the reason in the queue is changed: the real one takes hours to come.
+		becomes := func(kind string) step {
+			return step{Cell: "becomes", Code: `import sqlite3
+base = sqlite3.connect(HOME / "jobs.sqlite")
+with base:
+    print(base.execute("UPDATE jobs SET error_kind = '` + kind + `' WHERE state = 'blocked'").rowcount)
+    base.execute("UPDATE refused_uploads SET spam = 0, holds = 0")
+base.close()`}
+		}
+		shown := c.run(ready(form(false, links[0]), becomes("upload_unlisted"), form(true, links[0]), becomes("archive_refused"),
+			form(false, append(links, watchURL("colabElse03"))...), form(false, links[0]), decision(allowed), decision(allowed, "Engedélyezve"))...)
+		w.expect("the refusal", shown[2], "spamszűrője elutasította ezt a feltöltést", "Egyelőre semmi több nem töltődik fel")
+		w.expect("a file that is not shown", shown[4], "még mindig nem mutatja", "HTTP 503", "Ebből most semmit sem lehet feltölteni")
+		w.expect("the others go on", shown[6], "pedig másoknak van helye", "HTTP 503", "Ebben a futásban archivált videók: 2",
+			"Videók, amelyek nem lettek archiválva: 1")
+		w.expect("only the refused one", shown[7], "pedig másoknak van helye", "Ebből most semmit sem lehet feltölteni")
+		w.expect("step 6 without the word", shown[8], "Semmi sem lett elküldve")
+		if n := w.archive.count("PUT " + item); n != 2 { // the first and the one of the last step
+			t.Errorf("the refused video was sent %d times", n)
+		}
+		w.expect("step 6 with it", shown[9], "Ebben a futásban archivált videók: 0", "Egyelőre semmi több nem töltődik fel")
+		checkItem(w, "youtube-colabElse02", "colabElse02")
+		checkItem(w, "youtube-colabElse03", "colabElse03")
+	})
+}
