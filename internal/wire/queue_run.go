@@ -171,8 +171,8 @@ func (r *queueRunner) Plan(ctx context.Context, urls []string, opts app.Options)
 	}
 	r.asUser(&opts)
 	plan, err := app.QueuePlanner{Store: r.store, Archiver: archiver, Gate: r.gate}.Plan(ctx, urls, opts)
-	if err == nil && !plan.Closed.Until.IsZero() {
-		err = r.store.copies.save(ctx) // the next computer has to leave the site alone too
+	if err == nil && (!plan.Closed.Until.IsZero() || plan.Held.ID != "" || len(plan.Refused) > 0) {
+		err = r.store.copies.save(ctx) // the next computer has to leave the site and the upload alone too
 	}
 	return plan, r.ours(err)
 }

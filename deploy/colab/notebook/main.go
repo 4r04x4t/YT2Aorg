@@ -11,6 +11,10 @@
 //
 //	go run ./deploy/colab/notebook
 //
+// With -build DIR it makes a folder that needs no release, see build.go:
+//
+//	go run ./deploy/colab/notebook -build DIR
+//
 // To add a language, copy text/en.json, translate it and run the command.
 package main
 
@@ -29,7 +33,7 @@ import (
 	"strings"
 )
 
-//go:embed cells text
+//go:embed cells text guide
 var sources embed.FS
 
 // notebook is a Jupyter notebook in the form that Colab writes.
@@ -52,14 +56,14 @@ type cell struct {
 
 func main() {
 	dir := flag.String("dir", "deploy/colab", "where the notebooks go")
+	build := flag.String("build", "", "make a folder with the program, its checksum, the notebooks and a guide here instead")
+	program := flag.String("program", "", "with -build: take this program instead of building one")
 	flag.Parse()
-	files, err := notebooks()
-	if err == nil {
-		for name, content := range files {
-			if err = os.WriteFile(filepath.Join(*dir, name), content, 0o644); err != nil { // #nosec G306 -- published files
-				break
-			}
-		}
+	var err error
+	if *build != "" {
+		err = buildFolder(*build, *program)
+	} else {
+		err = writeNotebooks(*dir)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "notebook:", err)
@@ -67,8 +71,35 @@ func main() {
 	}
 }
 
+func writeNotebooks(dir string) error {
+	files, err := notebooks(newestRelease())
+	if err != nil {
+		return err
+	}
+	return writeFiles(dir, files)
+}
+
+func writeFiles(dir string, files map[string][]byte) error {
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil { // #nosec G306 -- published files
+			return err
+		}
+	}
+	return nil
+}
+
+// installed is what the form of step 1 says when nobody has changed it.
+type installed struct {
+	// version is a choice of the field, and checksum the SHA-256 of a program that
+	// comes as a file.
+	version, checksum string
+}
+
+// newestRelease is for the notebooks that people open from GitHub.
+func newestRelease() installed { return installed{version: "newest"} }
+
 // notebooks returns the content of every notebook by its file name.
-func notebooks() (map[string][]byte, error) {
+func notebooks(program installed) (map[string][]byte, error) {
 	texts, err := fs.Glob(sources, "text/*.json")
 	if err != nil {
 		return nil, err
@@ -76,7 +107,7 @@ func notebooks() (map[string][]byte, error) {
 	files := map[string][]byte{}
 	for _, name := range texts {
 		language := strings.TrimSuffix(path.Base(name), ".json")
-		content, err := render(language)
+		content, err := render(language, program)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -106,11 +137,12 @@ func texts(language string) (map[string]string, error) {
 	return found, err
 }
 
-func render(language string) ([]byte, error) {
+func render(language string, program installed) ([]byte, error) {
 	texts, err := texts(language)
 	if err != nil {
 		return nil, err
 	}
+	texts["default.version"], texts["default.checksum"] = program.version, program.checksum
 	book := notebook{
 		Format: 4, FormatMinor: 5,
 		Metadata: map[string]any{

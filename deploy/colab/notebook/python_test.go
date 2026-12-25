@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -15,27 +19,36 @@ import (
 // far more input than they could.
 func callPython(t *testing.T, function string, arguments, results any) {
 	t.Helper()
+	callPythonOf(t, "archive", function, arguments, results)
+}
+
+// callPythonOf is callPython for the step with this ID. An argument that is a list stands
+// for several arguments.
+func callPythonOf(t *testing.T, step, function string, arguments, results any) {
+	t.Helper()
 	const python = "python3"
 	if err := exec.Command(python, "-I", "-c", "").Run(); err != nil { // Windows has a stand-in that only advertises it
 		t.Skip("python3 is not installed")
 	}
-	source := strings.Join(archiveCell(t), "")
+	source := strings.Join(cellSource(t, step), "")
 	input, err := json.Marshal(map[string]any{"source": source, "function": function, "arguments": arguments})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const script = `
-import ast, base64, json, re, sys
+import ast, base64, hashlib, json, re, sys
 asked = json.loads(sys.stdin.buffer.read())
 functions = [node for node in ast.parse(asked["source"]).body if isinstance(node, ast.FunctionDef)]
 class Stop(Exception): pass
-names = {"re": re, "json": json, "Stop": Stop}
+names = {"re": re, "json": json, "hashlib": hashlib, "Stop": Stop}
 exec(compile(ast.Module(functions, []), "archive", "exec"), names)
+def decoded(argument):
+    return base64.b64decode(argument["bytes"]) if isinstance(argument, dict) else argument
 def call(argument):
-    if isinstance(argument, dict):
-        argument = base64.b64decode(argument["bytes"])
     try:
-        return names[asked["function"]](argument)
+        if isinstance(argument, list):
+            return names[asked["function"]](*map(decoded, argument))
+        return names[asked["function"]](decoded(argument))
     except Stop as stop:
         return "Stop: " + str(stop)
 json.dump([call(argument) for argument in asked["arguments"]], sys.stdout)
@@ -53,16 +66,21 @@ json.dump([call(argument) for argument in asked["arguments"]], sys.stdout)
 
 func archiveCell(t *testing.T) []string {
 	t.Helper()
+	return cellSource(t, "archive")
+}
+
+func cellSource(t *testing.T, step string) []string {
+	t.Helper()
 	var book notebook
 	if err := json.Unmarshal(mustNotebooks(t)["YT2Aorg.ipynb"], &book); err != nil {
 		t.Fatal(err)
 	}
 	for _, cell := range book.Cells {
-		if cell.ID == "archive" {
+		if cell.ID == step {
 			return cell.Source
 		}
 	}
-	t.Fatal("there is no archive step")
+	t.Fatalf("there is no step %s", step)
 	return nil
 }
 
@@ -171,5 +189,61 @@ func TestFreshFormIsTheForm(t *testing.T) {
 		if line := "\n" + strings.Trim(name, `"`) + " = " + value + "  # @param"; !strings.Contains(source, line) {
 			t.Errorf("the form does not have%s", line)
 		}
+	}
+}
+
+// Only the file with the right checksum counts. The others get a reason that helps.
+func TestFilesThatAreNotTheProgram(t *testing.T) {
+	good := smallProgram(elf.EM_X86_64, elf.PT_LOAD)
+	sum := sha256.Sum256(good)
+	wanted := hex.EncodeToString(sum[:])
+	file := func(content []byte) any { return []any{map[string][]byte{"bytes": content}, wanted} }
+	const wrong, damaged = "is not the program for Google Colab", "does not match the checksum"
+	tests := []struct {
+		name string
+		file []byte
+		want string
+	}{
+		{"the program", good, ""},
+		{"nothing", []byte{}, wrong},
+		{"a web page", []byte("<!DOCTYPE html>"), wrong},
+		{"the program for ARM", smallProgram(elf.EM_AARCH64, elf.PT_LOAD), wrong},
+		{"a part of it", good[:len(good)-1], damaged},
+		{"another version", append(slices.Clone(good), 0), damaged},
+	}
+	var files []any
+	for _, tt := range tests {
+		files = append(files, file(tt.file))
+	}
+	var results []string
+	callPythonOf(t, "install", "file_problem", files, &results)
+	for i, tt := range tests {
+		if (tt.want == "") != (results[i] == "") || !strings.Contains(results[i], tt.want) {
+			t.Errorf("%s: %q, want %q", tt.name, results[i], tt.want)
+		}
+	}
+}
+
+// Nobody can enter a command in the notebook, so texts with one are not shown.
+func TestTextsForTheTerminalAreRecognised(t *testing.T) {
+	texts := map[string]bool{
+		"run: yt2aorg jobs retry 7": true, "Run `yt2aorg check`.": true, "add --collection": true, "see `--limit`": true,
+		"The yt2aorg/log.txt file": false, "Archived: a -- b": false, "https://x.example/--a": false, "YT2Aorg is ready": false,
+	}
+	names := slices.Sorted(maps.Keys(texts))
+	var results []bool
+	callPython(t, "for_terminal", names, &results)
+	for i, name := range names {
+		if results[i] != texts[name] {
+			t.Errorf("%q: %t", name, results[i])
+		}
+	}
+}
+
+func TestShortAnswer(t *testing.T) {
+	var results []string
+	callPython(t, "short_answer", []string{"PUT x: refused: HTTP 503 SlowDown: (spam)", "no number"}, &results)
+	if !slices.Equal(results, []string{"HTTP 503 SlowDown: (spam)", "no number"}) {
+		t.Errorf("answers = %q", results)
 	}
 }

@@ -23,6 +23,11 @@ type QueuePlanner struct {
 type QueuePlan struct {
 	Report
 	Closed ClosedLinks
+	// Refused are the jobs of the list that only their user may run again.
+	Refused []domain.Job
+	// Held is the job whose spam verdict keeps every other one from starting. Its ID
+	// is empty when there is none.
+	Held domain.Job
 }
 
 // Plan looks at the next opts.Limit videos behind urls.
@@ -42,28 +47,34 @@ func (p QueuePlanner) Plan(ctx context.Context, urls []string, opts Options) (Qu
 	if err := p.Gate.note(ctx, &plan.Report, &plan.Closed); err != nil {
 		return QueuePlan{}, err
 	}
-	return plan, p.markUnfinished(ctx, &plan.Report)
+	jobs, err := unfinishedJobs(ctx, p.Store)
+	if err != nil {
+		return QueuePlan{}, err
+	}
+	p.markUnfinished(jobs, &plan.Report)
+	return plan, p.markRefused(ctx, &plan, jobs)
 }
 
 // markUnfinished finds the uploads that the queue goes on with. In a plan their
 // items look like those of somebody else. What was cut off runs first, also when
 // the links of now do not name it.
-func (p QueuePlanner) markUnfinished(ctx context.Context, report *Report) error {
-	jobs, err := unfinishedJobs(ctx, p.Store)
-	if err != nil {
-		return err
-	}
-	slices.Reverse(jobs) // oldest first
-	for _, job := range jobs {
+func (p QueuePlanner) markUnfinished(jobs []domain.Job, report *Report) {
+	for _, job := range slices.Backward(jobs) { // oldest first
 		if !beganUpload(job) || job.State == domain.JobBlocked || job.Kind == domain.JobLive {
 			continue // a blocked job says itself what is in its way
 		}
 		result := Result{URL: job.URL, Identifier: sentItem(job), Status: StatusUnfinished}
 		result.ItemURL = itemURL(result.Identifier)
+		if job.Options.Collection != "" {
+			result.Collections = []string{job.Options.Collection}
+		}
 		at := slices.IndexFunc(report.Results, func(r Result) bool { return r.Identifier == result.Identifier })
 		switch {
 		case at >= 0:
 			result.Title = report.Results[at].Title
+			if known := report.Results[at].Collections; len(known) > 0 {
+				result.Collections = known
+			}
 			report.Results[at] = result
 		case job.State == domain.JobFailed, job.State == domain.JobCancelled, job.State == domain.JobNeedsSession:
 			// These need their link.
@@ -71,7 +82,6 @@ func (p QueuePlanner) markUnfinished(ctx context.Context, report *Report) error 
 			report.Results = append(report.Results, result)
 		}
 	}
-	return nil
 }
 
 // sentItem returns the identifier of the item that a begun upload belongs to.

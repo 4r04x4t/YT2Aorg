@@ -32,7 +32,8 @@ of the queue keep a journal of what they sent ([ADR-0014](0014-interrupted-uploa
   forbidden free of charge, and a bot is remote control of a session that nobody watches. There is no web
   interface, tunnel or proxy setting. The notebook is the same for paid plans.
 - The program comes from `deploy/get.sh`: the newest release with its checksum, or a build of a named
-  branch or commit while there is none. The notebook shows the version and the commit.
+  branch or commit while there is none. The notebook shows the version and the commit. Since 2026-12-25 it can also
+  come from a file, see [A program from a file](#a-program-from-a-file).
 - Keys go from Colab Secrets or a hidden question into the environment of the program, and nowhere else.
   The object that holds them does not show them in Colab's list of variables.
 
@@ -106,6 +107,51 @@ of the queue keep a journal of what they sent ([ADR-0014](0014-interrupted-uploa
   `incomplete_item`. Nobody but the user knows whose it is, so `jobs retry --item-is-mine` now answers this
   case too. The notebook asks in a step of its own, for one item at a time.
 
+### A program from a file
+
+Added on 2026-12-25, because the notebook has to work before anything is published.
+
+- `make colab` (`go run ./deploy/colab/notebook -build DIR`) makes a folder with a static program for linux/amd64, its
+  checksum, the notebooks and a guide per language. It refuses a program that Colab cannot run, and a folder
+  with other files.
+- The notebooks of that folder differ from those in the repository in two first values only: `version = "my file"` and
+  the checksum of the program. So they belong together, and the notebook still installs a release or a build.
+- The file comes from the folder view, the file chooser or Google Drive. The bytes that are compared with the checksum are
+  the bytes that are written and started. A checksum file beside the program is not read: whoever changes one can change both.
+- Hosting the program somewhere for download was rejected: it would be a publication.
+- With a file, `deploy/get.sh` is not needed. The program installs yt-dlp and Deno itself (`setup`). ffmpeg is a part
+  of Colab's image.
+
+### Uploads that archive.org refuses
+
+Added on 2026-12-25.
+
+- `jobs run` names the refused videos of a list, in the plan too, and its last JSON line has the upload that holds the queue
+  (`held`). Before, such a video was left out without a word.
+- The notebook sends a refused upload again only from step 6 and after a typed word. A choice in a form would not be enough: a form keeps its
+  choice, and *Run all* would send again.
+- The refusal is in the copy of the queue. A plan writes that copy as well, so that Google Drive can be connected after the refusal.
+  Without a copy, a new session cannot know about it. The notebook says so.
+- A copy of a newer format is reported as `copy_too_new` and stays. It used to count as damaged and was put aside, which would have
+  lost the refusals. Older formats are migrated.
+- The notebook refuses a program that does not remember refusals. It looks for words in `jobs run --help`, and a test keeps them there.
+
+### What a session does not know
+
+Added on 2026-12-25 after a review.
+
+- An item keeps the collection in which its upload began. `jobs run --json` therefore names the collections of an upload that goes
+  on, in the plan and in the result: those that archive.org lists, or else those of the job. The notebook compares them with the
+  form and warns, because a trial in `test_collection` is deleted. It does not refuse: the upload would stay cut off then.
+- Without a copy in Google Drive, a new session cannot see an upload that archive.org does not show yet. The program could only
+  guess, so the texts ask people to wait a day. How long the real archive.org takes was not measured; a day is what the queue
+  itself allows before it calls a file unlisted.
+- When step 3 has failed, steps 4, 5 and 6 send nothing. Another session may be uploading the same video.
+- Step 3 reads all notes before it changes one, and notes in a file on the local disk that they are still missing. The
+  queue belongs to the session after the first try, so a second one could not tell otherwise.
+- Step 1 notes the checksum of what it installed and compares it at every run. The steps after it do not compare again: whoever
+  can change the file on this computer can change the notebook too.
+
 ### One source for all languages
 
 `deploy/colab/notebook` generates a notebook per language from the cells and a text file per language. The
@@ -131,6 +177,7 @@ notebooks are checked in, because Colab opens files from GitHub. A test fails wh
   items, and tells people to try it out with a video that they need not keep.
 - Whoever opens the notebook from GitHub gets its newest version, and a copy in Google Drive stays as it
   is. Both install the newest program, so options and JSON lines that the notebook uses must stay.
+- A program from a file is not updated by itself. Whoever made the folder makes a new one.
 - Colab itself is not part of the tests. Its secrets, Drive and file chooser are imitated, with the
   versions of Python, IPython and ipykernel that Google
   [publishes](https://github.com/googlecolab/backend-info).

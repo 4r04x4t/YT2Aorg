@@ -69,6 +69,8 @@ func newJobsRunCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 			"and finishes an upload that was cut off. With --backup that even works on another\n" +
 			"computer, see `yt2aorg jobs restore`. After a bot check the site is left alone, also\n" +
 			"by --dry-run and by the next run. Live streams are left to `yt2aorg serve`.\n\n" +
+			"An upload that archive.org has refused is never sent again here. Only `yt2aorg jobs retry`\n" +
+			"does that. While its spam check has refused one, no video starts.\n\n" +
 			"Your saved login sessions are used where a video needs one; without one it waits, see\n" +
 			"`yt2aorg sessions add`. Videos for members only are left out unless you chose otherwise.\n\n" +
 			"Exit codes: 0 everything archived or skipped, 1 error, 3 some videos are left.",
@@ -210,12 +212,13 @@ func (o runOutput) plan(ctx context.Context, runner QueueRunner, list linkList, 
 	for _, r := range plan.Results {
 		o.result(r, nil)
 	}
+	refused := o.refusedJobs(plan.Refused)
 	o.notes(o.u.planNotes(opts, plan.Report, max(len(list.urls), len(plan.Results))))
 	o.unseen(plan.Unseen)
 	o.closed(plan.Closed)
-	plan.Results = append(plan.Results, list.broken...)
-	o.planned(plan.Report, plan.Closed)
-	if plan.HasFailures() || !plan.Closed.Until.IsZero() {
+	plan.Results = append(append(plan.Results, list.broken...), refused...)
+	o.planned(plan)
+	if plan.HasFailures() || plan.Held.ID != "" || !plan.Closed.Until.IsZero() {
 		return errIncomplete
 	}
 	return nil
@@ -230,8 +233,9 @@ func (o runOutput) workOff(ctx context.Context, runner QueueRunner, list linkLis
 		if err != nil {
 			return err
 		}
+		settled = append(settled, o.refusedJobs(filled.Refused)...)
 		o.filled(filled)
-		failed = failed || filled.Report.HasFailures()
+		failed = failed || filled.Report.HasFailures() || len(filled.Refused) > 0
 		for _, r := range filled.Report.Results {
 			if !errors.Is(r.Err, domain.ErrSectionMissing) { // that is no video
 				settled = append(settled, r)
@@ -291,6 +295,7 @@ func (o runOutput) refused(err error) error {
 	}{
 		{domain.ErrQueueCopyInUse, "copy_in_use"},
 		{domain.ErrQueueCopyTakenOver, "copy_taken_over"},
+		{domain.ErrQueueCopyTooNew, "copy_too_new"},
 		{domain.ErrQueueCopyDamaged, "copy_damaged"},
 		{domain.ErrQueueCopyUnreachable, "copy_unreachable"},
 	} {

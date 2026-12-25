@@ -13,6 +13,8 @@ def finish(text):
     if not text:
         print([[finish.nothing]])
         return
+    if globals().get("drive_missing"):
+        raise Stop([[need.drive]])  # another session may be uploading this very video
     if globals().get("keys") is None:
         raise Stop([[archive.no_keys]])
     # The address may come with words, a full stop or an ending such as ?tab=about.
@@ -26,7 +28,7 @@ def finish(text):
     code = run([PROGRAM, "jobs", "retry", "--item-is-mine", unproven[item], "--lang", [[language]]],
                lambda name, line: None, Status(), keys.environment())
     if code != 0:
-        raise Stop([[finish.unknown]].format(item=text))
+        raise Stop([[finish.settled]])
     del unproven[item]
     work([])
 

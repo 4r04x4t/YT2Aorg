@@ -27,6 +27,9 @@ const (
 	// sourceEnv names the source tree whose installer and notebooks are tested,
 	// instead of the one of this package.
 	sourceEnv = "YT2AORG_JOURNEYS_SOURCE"
+	// colabBuildEnv names a folder that `make colab` has made. Its notebooks and its
+	// program are then tested.
+	colabBuildEnv = "YT2AORG_JOURNEYS_COLAB"
 	// jupyterEnv names a Python with the package ipykernel, for the notebooks.
 	jupyterEnv = "YT2AORG_JOURNEYS_JUPYTER"
 	// kitEnv names the directory with the program and the media files.
@@ -144,7 +147,7 @@ func prepareKit(dir string) error {
 			return err
 		}
 	}
-	return buildProgram(root, filepath.Join(dir, "yt2aorg"))
+	return prepareProgram(root, dir)
 }
 
 func sourceTree() (string, error) {

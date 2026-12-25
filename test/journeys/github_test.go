@@ -20,6 +20,8 @@ import (
 // the source and, once released is set, a release of YT2Aorg.
 type github struct {
 	kit string
+	// program is what a release holds, "" for the one under test.
+	program string
 
 	mu       sync.Mutex
 	released bool

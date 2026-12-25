@@ -44,7 +44,10 @@ ENDS = {
     "taken_over": [[drive.taken_over]],
 }
 unproven = globals().get("unproven", {})  # unfinished items that nobody knows the owner of, for step 5
+refused = globals().get("refused", {})  # jobs that archive.org has refused, by their item, for step 6
+left_out = globals().get("left_out", set())  # those of them that the user does not want any more
 completed = globals().get("completed", set())  # items that were archived in this session
+told_to_wait = globals().get("told_to_wait", False)  # what archive.without_drive says is said once
 saving, drive_problems = threading.Thread(), []
 
 
@@ -89,21 +92,27 @@ def save_to_drive():
 def follow(arguments, environment=None):
     """Works on the queue and shows how it goes: one line that changes, and one for each video.
     Returns the results and the last news."""
-    status, results, more, existing = Status(), [], [], []
+    status, results, more, existing, only_here = Status(), [], [], [], False
     backup = ["--backup", drive_folder] if globals().get("drive_folder") else []
 
     def on_news(news):
+        nonlocal only_here
         reason = news.get("reason")
         if news["type"] != "result":
             more.append(reason == "limit")
             # The end says it too, and the plan in words that fit this notebook.
-            if reason not in ("bot_check", "listing") and not (environment and reason == "limit"):
+            if reason not in ("bot_check", "listing") and not (environment and reason == "limit") and not for_terminal(news["text"]):
                 print(news["text"])
             if environment and reason == "backup_failed":
                 write_report("problem", "", news["text"])
             return
         results.append(news)
-        if environment and reason != "already_archived":
+        if reason in ("archive_spam", "archive_refused", "upload_unlisted"):
+            remember_refused(news)
+            only_here = not backup
+        if reason == "already_archived" or news["status"] == "done":
+            forget_questions(news.get("identifier"))
+        if environment and news["status"] in ("done", "blocked", "failed"):
             note(news)
         if reason == "already_archived":
             existing.append(news)
@@ -121,6 +130,8 @@ def follow(arguments, environment=None):
             print("\n  ".join(explain(news)))
         if "item_url" in news:
             print("  " + news["item_url"])
+        if elsewhere(news) and not (environment and news["status"] == "done"):  # the summary names those
+            print("  " + elsewhere(news))
 
     try:
         end, code = ask(["jobs", "run", *arguments, *backup], on_news, status, environment)
@@ -139,6 +150,10 @@ def follow(arguments, environment=None):
         raise Stop(STOPS["notebook.failed"].format(reason=end.get("detail", end["text"])))
     if not end or end["status"] in refusals:
         raise Stop(refusals.get(end.get("status"), [[run.failed]].format(code=code)))
+    if "held" in end:
+        remember_refused(end["held"])
+    elif only_here:
+        print([[advice.refused_drive]])
     return results, {**end, "more": any(more)}
 
 
@@ -168,6 +183,45 @@ def write_report(status, address, text):
         report.write("\t".join([time.strftime("%Y-%m-%d %H:%M"), status, address, " ".join(text.split())]) + "\n")
 
 
+def for_terminal(text):
+    """Tells whether a text of the program names a command, which nobody can enter here."""
+    return bool(re.search(r"\byt2aorg [a-z]|(?<!\S)`?--[a-z]", text))
+
+
+def short_answer(detail):
+    """Returns what archive.org has answered, without what the program did before."""
+    answer = re.search(r"HTTP \d{3}.*", detail, re.DOTALL)
+    return answer[0] if answer else detail
+
+
+def remember_refused(upload):
+    """Notes a refused upload for step 6. Only that step can send it again."""
+    item = upload.get("identifier") or upload["job"]
+    refused[item] = upload["job"]
+    if upload.get("left_out"):
+        left_out.add(item)
+
+
+def forget_questions(item):
+    """Notes that an item is complete, so that steps 5 and 6 have nothing to ask about it."""
+    completed.add(item)
+    unproven.pop(item, None)
+    refused.pop(item, None)
+    left_out.discard(item)
+
+
+def elsewhere(news):
+    """Returns a warning when an upload that was cut off began in another collection than the one
+    that is chosen now, or "". An item stays where it began."""
+    chosen, places = read_notes(SETTINGS).get("collection"), news.get("collections", [])
+    goes_on = news["status"] in ("unfinished", "done") or news.get("reason") in ("incomplete_item", "item_ownership_unverified")
+    if not goes_on or not chosen or not places or chosen in places:
+        return ""
+    if "test_collection" in places:
+        return [[advice.trial_elsewhere]].format(chosen=chosen)
+    return [[advice.elsewhere]].format(collection=places[0], chosen=chosen)
+
+
 def note(news):
     """Keeps a result for later sessions."""
     text = " ".join(explain(news))
@@ -175,7 +229,7 @@ def note(news):
         unproven[news["identifier"]] = news["job"]
         text = " ".join([[[advice.cut_off]], STOPS["item_ownership_unverified"], STOPS["when.step"]])
     if news["status"] == "done":
-        completed.add(news.get("identifier"))
+        text = f"{text} {elsewhere(news)}".strip()
         plan = read_notes(PLANNED)
         if plan:
             PLANNED.write_text(json.dumps({**plan, "left": plan["left"] - 1}))
@@ -325,8 +379,9 @@ def read_settings(go_on):
 
 def show_existing(results):
     """Tells how many videos archive.org has already, and which of them it will delete."""
-    print([[summary.already]].format(videos=sum(news["status"] == "skipped" for news in results)))
-    trial = sum("test_collection" in news.get("collections", []) for news in results)
+    left = [news for news in results if news["status"] == "skipped"]
+    print([[summary.already]].format(videos=len(left)))
+    trial = sum("test_collection" in news.get("collections", []) for news in left)
     if trial:
         print([[summary.trial]].format(videos=trial))
 
@@ -354,13 +409,25 @@ def show_plan(arguments):
     if waits:
         minutes = -(-end["wait_seconds"] // 60)
         print("\n" + [[plan.bot_check]].format(hours=minutes // 60, minutes=minutes % 60) + " " + STOPS["bot_check"])
+    if "held" in end:
+        show_hold(end["held"])
     return {
         # The upload takes the same videos: as many of the list as were looked at now.
         "left": plan.get("taken", 0), "more": end["more"],
         "videos": plan["videos"], "unfinished": plan.get("unfinished", 0), "lists": plan.get("lists", 0),
         "cut_off": sum(news.get("reason") in ("incomplete_item", "item_ownership_unverified") for news in results),
-        "problems": count("blocked", "failed"), "waits": waits,
+        "problems": count("blocked", "failed"), "waits": waits or "held" in end, "held": "held" in end,
     }
+
+
+def show_hold(upload):
+    """Explains why nothing is uploaded any more, and what archive.org has to be told."""
+    print("\n" + [[end.held_archive_spam]])
+    print("  " + [[advice.refused_item]].format(name=upload.get("title") or upload.get("identifier"), item=upload.get("identifier")))
+    if upload.get("detail"):
+        print("  " + [[advice.answer]].format(answer=short_answer(upload["detail"])))
+    if globals().get("drive_folder") is None:
+        print("  " + [[advice.refused_drive]])
 
 
 def work(arguments):
@@ -376,6 +443,8 @@ def work(arguments):
     print("\n" + [[summary.head]].format(videos=len(done)))
     for news in done:
         print(f"  {news.get('title') or news['identifier']}\n    {news['item_url']}")
+        if elsewhere(news):
+            print("    " + elsewhere(news))
     show_existing(results)
     print([[summary.problems]].format(videos=problems))
     print([[summary.left]].format(videos=end.get("left", 0)))
@@ -388,6 +457,8 @@ def work(arguments):
             last.append([[end.problems]].format(videos=problems))
         if any(news.get("identifier") in unproven for news in results if news["status"] == "blocked"):
             last.append([[end.cut_off]])
+        if any(map(elsewhere, done)):
+            last.append([[end.elsewhere]])
         if end["more"]:
             last.append([[end.more]])
         text = " ".join(last) or [[end.finished]]
@@ -399,6 +470,8 @@ def work(arguments):
         kept.pop("collection", None)  # the next run must not go on with it
         SETTINGS.write_text(json.dumps(kept))
         save_to_drive()
+    if "held" in end:
+        show_hold(end["held"])
     text = why_ended(end)
     print("\n" + text)
     end_report(text)
@@ -417,6 +490,8 @@ def archive():
     if settings["collection"] == "test_collection":
         print([[archive.only_a_trial]])
     LINKS.write_text("\n".join(wanted) + "\n", encoding="utf-8")
+    if (HOME / "notes-left.txt").exists():  # step 3 broke off, and this list is newer than that in the Drive
+        (HOME / "notes-left.txt").write_text("taken_over")
     SETTINGS.write_text(json.dumps(settings))
     arguments = ["--batch-file", LINKS, "--collection", settings["collection"],
                  "--comments", settings["comments"], "--chat", settings["chat"], "--limit"]
@@ -434,6 +509,12 @@ def archive():
     community = plan["lists"] and re.match("open_?source", settings["collection"])
     if community:
         print("\n" + [[archive.channel_warning]].format(collection=settings["collection"]))
+    if plan.get("held"):
+        return  # the plan has said why nothing can be uploaded
+    global told_to_wait
+    if plan["videos"] and not told_to_wait and globals().get("drive_folder") is None:
+        told_to_wait = True
+        print("\n" + [[archive.without_drive]])
     if not plan["videos"] and not plan["unfinished"] and not plan["cut_off"]:
         print("\n" + ([[archive.nothing_possible]] if plan["problems"] or plan["waits"] else [[archive.nothing_new]]))
     elif dry_run:

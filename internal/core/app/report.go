@@ -39,7 +39,8 @@ type Result struct {
 	StartedAt time.Time
 	// ItemURL is the archive.org page of the uploaded or existing item.
 	ItemURL string
-	// Collections are those of an existing item.
+	// Collections are those of an item that existed before, also of one that this job began
+	// and finished now. It keeps them, whatever Options.Collection says.
 	Collections []string
 	// Metadata is the planned or uploaded item metadata.
 	Metadata domain.Metadata

@@ -39,6 +39,8 @@ type Filled struct {
 	// Queued is the number of videos that now wait.
 	Queued int
 	Closed ClosedLinks
+	// Refused are the jobs of the list that only their user may run again.
+	Refused []domain.Job
 }
 
 // Fill queues the next opts.Limit videos behind urls that the archive does not
@@ -72,7 +74,11 @@ func (f QueueFiller) Fill(ctx context.Context, urls []string, opts Options) (Fil
 		return Filled{}, err
 	}
 	filled := Filled{Report: picked.Report, Closed: closed}
+	var refused []domain.Job
 	for i, video := range picked.Videos {
+		if job, known := begun[urls[i]]; known && refusedByArchive(job) {
+			refused = append(refused, job)
+		}
 		if err := f.enqueue(ctx, urls[i], video, begun, JobOptions(opts)); err != nil {
 			return Filled{}, fmt.Errorf("enqueue %s: %w", urls[i], err)
 		}
@@ -82,6 +88,7 @@ func (f QueueFiller) Fill(ctx context.Context, urls []string, opts Options) (Fil
 		}
 		filled.Queued++
 	}
+	filled.Refused = refused
 	return filled, nil
 }
 

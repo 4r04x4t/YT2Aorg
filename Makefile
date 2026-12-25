@@ -9,13 +9,17 @@ GORELEASER    := go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION
 GOBIN         := $(shell go env GOPATH)/bin
 
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover check hooks snapshot server-bundle tidy web web-check release-check
+.PHONY: help build colab fmt lint test cover check hooks snapshot server-bundle tidy web web-check release-check
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the yt2aorg binary into ./bin
 	CGO_ENABLED=0 go build -trimpath -o bin/yt2aorg ./cmd/yt2aorg
+
+COLAB_DIR ?= bin/colab-build
+colab: ## Make a folder for Google Colab: program, checksum, notebooks and guide (COLAB_DIR=...)
+	go run ./deploy/colab/notebook -build $(COLAB_DIR)
 
 fmt: ## Format the code
 	$(GOLANGCI_LINT) fmt

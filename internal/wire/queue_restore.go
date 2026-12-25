@@ -76,6 +76,9 @@ func (w *wiring) useCopy(
 		return cli.Restored{}, err
 	}
 	other, err := sqlstore.Open(ctx, inspected) // this also brings an older copy to the format of now
+	if errors.Is(err, domain.ErrQueueTooNew) {
+		return cli.Restored{}, fmt.Errorf("%w: %w", domain.ErrQueueCopyTooNew, err)
+	}
 	if err != nil {
 		return cli.Restored{}, fmt.Errorf("%w: %w", domain.ErrQueueCopyDamaged, err)
 	}

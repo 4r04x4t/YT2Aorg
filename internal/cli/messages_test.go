@@ -37,7 +37,7 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 		"cli.run.end.held_cookies_file", "cli.run.end.held_route_down", "cli.run.streams_left", "cli.run.backup_failed", "cli.run.not_ready",
 		"cli.run.filled", "cli.run.unfinished", "cli.run.skipped_trial", "cli.run.reason.unknown", "cli.run.wait.bot_check",
 		"cli.run.wait.session", "cli.run.closed", "cli.run.plan_none", "cli.run.plan_unfinished", "cli.run.copy_in_use",
-		"cli.run.copy_taken_over", "cli.run.copy_damaged", "cli.run.plan_guessed",
+		"cli.run.copy_taken_over", "cli.run.copy_damaged", "cli.run.copy_too_new", "cli.run.plan_held", "cli.run.plan_guessed",
 		"cli.run.copy_unreachable", "cli.run.logins_left", "cli.run.end.held_disk_full", "cli.run.end.waits_live_not_finished",
 		"cli.jobs.reason." + app.ArchiveBusyKind, "cli.jobs.reason.item_ownership_unverified",
 		"cli.jobs.reason." + app.ArchiveBusyPartialKind, "cli.jobs.exists_waiting",

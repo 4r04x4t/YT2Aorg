@@ -75,6 +75,8 @@
   "cli.run.logins_left": "Videos that wait for a login: {count}. `yt2aorg jobs list --state needs_session` names them. They go on when you save a login that fits: `yt2aorg sessions add cookies.txt --site <website>`, then run this command again.",
   "cli.run.backup_failed": "The copy of the queue could not be written, archiving goes on without it: {error}",
   "cli.run.not_ready": "Something is missing. Run yt2aorg setup, then try again.",
+  "cli.run.plan_held": "But no video starts for now, because archive.org's spam check refused an upload. `yt2aorg jobs show {id}` shows it.",
+  "cli.run.copy_too_new": "A newer version of yt2aorg made this copy of the list, so this one cannot read it. Nothing was changed. Use that newer version.",
   "cli.run.copy_in_use": "Another session still works with this copy of the list. Let it finish or end it, then try again.",
   "cli.run.copy_taken_over": "The copy in this directory belongs to another session. Run yt2aorg jobs restore with this directory first.",
   "cli.run.copy_unreachable": "The directory for the copy of the list cannot be used, so nothing was archived: {error}",

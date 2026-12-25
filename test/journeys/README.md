@@ -37,7 +37,8 @@ always fails. `go test ./...` without the tag ignores this directory.
 
 The program is built from this source tree. `YT2AORG_JOURNEYS_BINARY=/path/to/yt2aorg` tests another
 one, for example the one from a release archive. `YT2AORG_JOURNEYS_SOURCE=/path/to/tree` takes the
-installer and the notebooks from another source tree.
+installer and the notebooks from another source tree. `YT2AORG_JOURNEYS_COLAB=/path/to/colab-build` tests the notebooks and the
+program of a folder that `make colab` has made.
 
 ## How nothing gets out
 
@@ -53,7 +54,7 @@ matter.
 |---|---|
 | `main_test.go`, `sandbox_test.go`, `authority_test.go` | Start in the sandbox, names, certificates |
 | `world_test.go`, `program_test.go`, `media_test.go` | The user's disk, running commands, test videos |
-| `archive_test.go` | archive.org: late listings and checksums, `503 SlowDown`, items without files |
+| `archive_test.go` | archive.org: late listings and checksums, `503 SlowDown`, the spam check, items without files |
 | `site_test.go`, `channel_site_test.go`, `live_site_test.go`, `chat_site_test.go` | YouTube videos, channels with their feed, live streams, chat replays; `videos.example` for any other site |
 | `twitch_site_test.go`, `twitch_live_site_test.go` | A Twitch channel with past broadcasts, their chat and a running stream |
 | `twitch_media_test.go`, `twitch_item_test.go`, `twitch_checks_test.go` | Its film, whose every picture and second of sound is numbered; what counts as archived; tests of that check |
@@ -62,6 +63,8 @@ matter.
 | `telegram_test.go`, `github_test.go`, `project_test.go` | Bot API with long polling; the releases that `setup` installs; the installer, source and release of YT2Aorg |
 | `jobs_run_test.go` | `jobs run` without a server, and the move of its queue to another computer |
 | `colab_test.go`, `testdata/colab` | Google Colab: machines that vanish, Secrets, Google Drive, and a real Jupyter kernel for the notebooks |
+| `colab_build_test.go` | The folder of `make colab`: a program from a file, good or not, and an upload that the spam check refuses |
+| `colab_care_test.go` | What would cost people a video or send it twice: a trial that goes on elsewhere, two sessions, a lost Drive, a changed program |
 | `item_test.go`, `recording_test.go` | What counts as archived: files, metadata, playback, privacy, every picture of a stream |
 | `routes_test.go`, `wireguard_test.go`, `openvpn_test.go` | Downloads through proxies, a WireGuard server inside the test, and a real OpenVPN server in a network of its own (skipped without `openvpn`); what happens when they fail |
 | `fakes_test.go`, `checks_test.go` | Tests of the copies and of those checks |

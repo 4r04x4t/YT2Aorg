@@ -83,7 +83,9 @@ func (a *Archiver) lookupOwn(
 		return existingState{}, true, true
 	case own == nil:
 		return existingState{}, false, !found
-	case own.complete:
+	}
+	res.Collections = existing.Collections // those of the first upload, whatever is chosen now
+	if own.complete {
 		res.Identifier = existing.Identifier
 		opts.Proof.recall(res)
 		a.finished(opts, res)

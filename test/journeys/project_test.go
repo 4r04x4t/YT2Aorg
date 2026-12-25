@@ -77,7 +77,11 @@ func (t *tarball) finish() error {
 // releaseArchive packs the program under test.
 func (g *github) releaseArchive() []byte {
 	var packed strings.Builder
-	program, err := os.ReadFile(filepath.Join(g.kit, "yt2aorg"))
+	source := g.program
+	if source == "" {
+		source = filepath.Join(g.kit, "yt2aorg")
+	}
+	program, err := os.ReadFile(source) // #nosec G304 -- a file of the kit or of the journey
 	t := newTarball(&packed)
 	if err != nil {
 		t.err = err

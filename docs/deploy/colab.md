@@ -12,6 +12,31 @@ your links on archive.org. You only need a browser, a Google account and an arch
 free of charge it lasts 12 hours at most. For large channels, for channels that should be watched and
 for live streams, use [a computer of your own](README.md).
 
+## Without a published version
+
+While there is no release, `newest` in step 1 builds the newest public source code. Somebody who has the
+source tree can also make a folder with everything in it:
+
+```bash
+make colab COLAB_DIR=/path/to/colab-build
+```
+
+It holds a static program for Colab (`yt2aorg-linux-amd64`), its checksum, both notebooks and a short guide in
+[English](../../deploy/colab/notebook/guide/en.md) and [Hungarian](../../deploy/colab/notebook/guide/hu.md). Upload the
+notebook with *File > Upload notebook*. Step 1 then takes the program from a file:
+
+| `version` in step 1 | Where the program comes from |
+|---|---|
+| `my file` | The folder view on the left, where you drag the file first. When it is not there, step 1 asks for it |
+| `my file in Google Drive` | *My Drive*, or its folder `YT2Aorg` or `colab-build`. A new session finds it there again. Google asks for permission |
+| `newest`, a release, a branch or a commit | GitHub, as described above. This also works in the notebook of the folder |
+
+The notebook of the folder knows the checksum of its program (`program_checksum`), and step 1 starts no other file. It also
+compares a program that is installed already, and installs it again when it was changed or is damaged. A
+file that is missing, not complete, damaged or something else is named, with what to do. In the notebook from
+GitHub the field is empty: copy the content of `yt2aorg-linux-amd64.sha256` into it. yt-dlp and Deno still come from
+their makers on GitHub, with their checksums.
+
 ## How to use it
 
 1. Open <https://archive.org/account/s3.php> while you are signed in. It shows an access key and a
@@ -45,17 +70,20 @@ The quality needs no setting: the best one that the site offers is kept unchange
 
 ## When the session ends
 
-That is normal and nothing is lost.
+That is normal. What is on archive.org stays there, and with step 3 nothing is sent twice.
 
 1. Look under *Runtime > Manage sessions* whether the old session still runs. It may do so after you
    have closed the page. Then let it finish, or end it there. **Two sessions must not work on the same
    list:** they would upload the same videos twice.
-2. Open the notebook again and run steps 1 and 2, and step 3 if you used it before.
-3. Run step 4 again: with an empty links field after step 3, otherwise with the same links and settings.
+2. **Without step 3, wait a day.** archive.org may not show the last upload at once. Until it does, nobody can tell
+   that the video was sent, and the notebook would send it a second time. With step 3 you can go on at once.
+3. Open the notebook again and run steps 1 and 2, and step 3 if you used it before.
+4. Run step 4 again: with an empty links field after step 3, otherwise with the same links and settings.
 
 | What | Without step 3 | With step 3 (Google Drive) |
 |---|---|---|
 | Videos that are on archive.org | left out | left out |
+| A video that was sent and is not shown yet | sent again | not sent again |
 | Your links and settings | in the form, if you saved the notebook | in the Drive; leave `links` empty |
 | The upload that was cut off | Step 4 shows its page on archive.org. If you began it, paste the address into step 5 | finished by itself |
 | Pause after a bot check | forgotten | kept |
@@ -72,7 +100,28 @@ every video. If Google Drive had not received the last change yet, or was full, 
 counts; if that is not enough as a proof, step 5 helps. When both copies are damaged, step 3 moves them
 to a folder of their own and begins a new list.
 
+An upload that was cut off keeps the collection in which it began, also when you choose another one now. Step 4 warns you
+in the plan and in the result. What began in `test_collection` is deleted there after about 30 days, so keep the original.
+
+If step 3 says that another session still works, steps 4, 5 and 6 send nothing until you have run step 3 again. When Google Drive
+stops answering in the middle of step 3, run it again: it goes on where it stopped.
+
 The stop button of a step is safe too. The next run goes on.
+
+## When archive.org refuses an upload
+
+Its spam check refuses some uploads. Trying again does not help and can make the check stricter. So:
+
+- The notebook sends nothing to that item again in this session, however often you run a step. After a refusal by the spam check
+  it uploads no other video either. Step 4 says so, names the item and shows what archive.org answered.
+- Write to info@archive.org with the name of the item and that answer, and ask them to allow the upload.
+- Step 6 is where you decide. `leave it out` goes on with the other videos. `archive.org has allowed it` sends the upload
+  again, but only after you have typed a word, each time. Running all steps at once therefore sends nothing.
+- **A new session only knows about the refusal with step 3.** Without it the video would be sent again. If
+  you did not use step 3, run it after the refusal and then step 4 once more. That uploads nothing.
+
+The same holds for an upload that archive.org refuses for another reason, or accepts and never shows. Other videos go
+on then.
 
 ## What is stored where
 
@@ -156,8 +205,14 @@ short time twice. The plan names videos that are too large, as far as it has loo
 its source code, which needs GitHub and go.dev. The field `version` can name a release (`v0.2.0`), a
 branch or a commit; step 1 shows which commit was installed.
 
+**"A newer version of the program made the list in your Google Drive."** The list stays as it is. Choose that newer version in
+step 1. An older list is brought up to date by itself.
+
 **Anything else.** The folder view on the left has `yt2aorg/log.txt`. It holds no keys, but it does name
 your videos.
+
+**"archive.org did not say clearly whether it has this video."** It may still work on a new item, for example that of a session
+that ended early. Nothing was sent. Wait some hours, then run step 4 again.
 
 ## For maintainers
 
@@ -172,6 +227,12 @@ A test fails when the notebooks are out of date or when a language lacks a text.
 `text/en.json` to `text/<language>.json` and translate it. The program has to know the language too,
 because it writes the lines about each video.
 
+`version` and `program_checksum` get their first values from the command: `newest` and nothing for the notebooks in the
+repository, `my file` and the checksum with `-build DIR`. `-program FILE` takes a finished program instead of building one.
+
 The [journeys](../../test/journeys/README.md) run the notebooks in a real Jupyter kernel with an imitated
 `google.colab`, against copies of archive.org, YouTube and GitHub. The reasons for this design are in
 [ADR-0020](../adr/0020-google-colab.md).
+
+Google's own Colab is not part of any test. The guide of the build folder ends with a checklist for a person with a Google
+account.

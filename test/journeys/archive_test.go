@@ -31,14 +31,15 @@ import (
 //     listDelay, their checksums after sumDelay and the search after
 //     searchDelay. Until then the Metadata API answers {}.
 //   - Items list files that nobody uploaded.
-//   - A busy server refuses with 503 SlowDown.
+//   - A busy server refuses with 503 SlowDown, and so does the spam check, which
+//     says so in the resource.
 type archive struct {
 	mu sync.Mutex
 
 	listDelay, sumDelay, searchDelay time.Duration
 	// busy is how many PUTs are still refused with 503 SlowDown.
 	busy int
-	// spam names the items whose uploads the spam check refuses.
+	// spam holds the items that the spam check refuses.
 	spam map[string]bool
 	// authAnswer replaces the answer to the check of the access keys.
 	authAnswer string
@@ -73,7 +74,7 @@ type heldUpload struct {
 	whole bool
 }
 
-func newArchive() *archive { return &archive{items: map[string]*item{}} }
+func newArchive() *archive { return &archive{items: map[string]*item{}, spam: map[string]bool{}} }
 
 // holdUpload stops the next upload of a media file on its way. Receive from
 // arrived to wait for it and close release to let it continue.
@@ -108,6 +109,13 @@ func (h *heldUpload) wait(r *http.Request) {
 	case <-r.Context().Done():
 	case <-time.After(commandLimit):
 	}
+}
+
+// setSpam lets the spam check refuse an item, or allow it again.
+func (a *archive) setSpam(id string, refused bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.spam[id] = refused
 }
 
 func (a *archive) note(format string, args ...any) {
@@ -156,7 +164,7 @@ func (a *archive) serveS3(w http.ResponseWriter, r *http.Request) {
 	}
 	id, name, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if r.Method != http.MethodPut || !ok || name == "" {
-		s3Error(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed.")
+		s3Error(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed.", "")
 		return
 	}
 	a.put(w, r, id, name)
@@ -193,7 +201,7 @@ func keyError(r *http.Request) string {
 func (a *archive) put(w http.ResponseWriter, r *http.Request, id, name string) {
 	held, problem := a.accept(r, id, name)
 	if problem != nil {
-		s3Error(w, problem.status, problem.code, problem.message)
+		s3Error(w, problem.status, problem.code, problem.message, problem.resource)
 		return
 	}
 	body, err := readHeld(r, held)
@@ -206,7 +214,7 @@ func (a *archive) put(w http.ResponseWriter, r *http.Request, id, name string) {
 	digest := md5.Sum(body) // #nosec G401 -- IA-S3 uses MD5 checksums
 	sum := hex.EncodeToString(digest[:])
 	if want := r.Header.Get("Content-MD5"); want != "" && !strings.EqualFold(want, sum) {
-		s3Error(w, http.StatusBadRequest, "BadDigest", "The Content-MD5 you specified did not match what we received.")
+		s3Error(w, http.StatusBadRequest, "BadDigest", "The Content-MD5 you specified did not match what we received.", "")
 		return
 	}
 	a.mu.Lock()
@@ -220,8 +228,8 @@ func (a *archive) put(w http.ResponseWriter, r *http.Request, id, name string) {
 }
 
 type s3Problem struct {
-	status        int
-	code, message string
+	status                  int
+	code, message, resource string
 }
 
 // accept checks the headers of a PUT and creates the item. As on archive.org
@@ -247,23 +255,25 @@ func (a *archive) refusal(r *http.Request, id string) *s3Problem {
 	switch code := keyError(r); {
 	case a.busy > 0:
 		a.busy--
-		return &s3Problem{http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate."}
-	case a.spam[id]:
-		return &s3Problem{http.StatusServiceUnavailable, "SlowDown", "Your upload of " + id + " appears to be spam."}
+		return &s3Problem{http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", ""}
 	case r.ContentLength < 0:
-		return &s3Problem{http.StatusLengthRequired, "MissingContentLength", "You must provide the Content-Length HTTP header."}
+		return &s3Problem{http.StatusLengthRequired, "MissingContentLength", "You must provide the Content-Length HTTP header.", ""}
 	case code != "":
-		return &s3Problem{http.StatusForbidden, code, "The keys you provided are not valid."}
+		return &s3Problem{http.StatusForbidden, code, "The keys you provided are not valid.", ""}
+	case a.spam[id]:
+		return &s3Problem{http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.",
+			"Your upload of " + id + " from username " + userName + "@example.org appears to be spam. " +
+				"If you believe this is a mistake, contact info@archive.org and include this entire message in your email."}
 	case a.items[id] != nil:
 		return nil
 	case r.Header.Get("x-amz-auto-make-bucket") != "1":
-		return &s3Problem{http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist."}
+		return &s3Problem{http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist.", ""}
 	}
 	switch target := r.Header.Get("x-archive-meta-collection"); target {
 	case "opensource_movies", "opensource_audio", "test_collection", collection:
 		return nil
 	default:
-		return &s3Problem{http.StatusForbidden, "AccessDenied", "Access Denied - You lack sufficient privileges to write to the collection " + target}
+		return &s3Problem{http.StatusForbidden, "AccessDenied", "Access Denied - You lack sufficient privileges to write to the collection " + target, ""}
 	}
 }
 
@@ -324,14 +334,14 @@ func metadataOf(header http.Header) map[string][]string {
 	return fields
 }
 
-func s3Error(w http.ResponseWriter, status int, code, message string) {
+func s3Error(w http.ResponseWriter, status int, code, message, resource string) {
 	w.Header().Set("Content-Type", "application/xml")
 	if status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "1")
 	}
 	w.WriteHeader(status)
 	_, _ = fmt.Fprintf(w, "<?xml version='1.0' encoding='UTF-8'?>\n<Error><Code>%s</Code><Message>%s</Message>"+
-		"<Resource></Resource><RequestId>journey</RequestId></Error>", code, message)
+		"<Resource>%s</Resource><RequestId>journey</RequestId></Error>", code, message, resource)
 }
 
 func (a *archive) serveAPI(w http.ResponseWriter, r *http.Request) {

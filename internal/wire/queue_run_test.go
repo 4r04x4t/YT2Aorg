@@ -390,8 +390,7 @@ func TestRestoreRefusesWhileAnotherSessionWorks(t *testing.T) {
 	}
 }
 
-// A copy that is whole but no queue, for example of a newer version, must not
-// block the computer.
+// A copy that is whole but no queue must not block the computer.
 func TestRestoreQueueLeavesWhatItCannotOpen(t *testing.T) {
 	w, paths := readyWiring(t, false)
 	drive := &queuebackup.Drive{Dir: t.TempDir(), Session: "another computer"}
