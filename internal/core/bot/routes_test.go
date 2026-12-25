@@ -7,9 +7,11 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeproxy/proxytest"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routetest"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routewg/wgtest"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
 
 func tapRoute(t *testing.T, bot *Bot, user int64, data string) {
@@ -52,6 +54,19 @@ func TestRoutesInTheChat(t *testing.T) {
 	wantText(t, lastSent(t, client).message.Text, "no longer set up")
 	send(t, bot, 1, "/help")
 	wantText(t, lastSent(t, client).message.Text, "/routes")
+}
+
+func TestVPNFilesInTheChat(t *testing.T) {
+	t.Parallel()
+
+	routes := routetest.New(t,
+		routetest.Line{Given: &route.Line{Name: "vienna", Kind: route.WireGuard, Problem: domain.RouteProfileInvalid, FileLine: 7}},
+		routetest.Line{Name: "oslo", VPN: (&wgtest.Peer{}).Start(t)},
+	)
+	bot, client, _ := telegramBotWithLimits(t, previewResolver(), func(options *Options) { options.Routes = &app.RouteDesk{Gate: routes.Gate} })
+	send(t, bot, 1, "/routes")
+	wantText(t, lastSent(t, client).message.Text,
+		"1. vienna: WireGuard, cannot be used", "has a mistake", "line 7 of its file", "2. oslo: WireGuard, works", "without effect in its file: PostUp, PostDown, Table")
 }
 
 func TestRoutesAreForAdministrators(t *testing.T) {

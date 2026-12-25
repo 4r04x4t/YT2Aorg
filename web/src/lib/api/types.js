@@ -199,9 +199,11 @@
  * @typedef {object} SiteRoute
  * @property {string} name
  * @property {'direct' | 'proxy' | 'wireguard' | 'openvpn' | 'public'} kind
- * @property {string | null} via host and port of a proxy
+ * @property {string | null} via host and port of a proxy or VPN server
  * @property {'unused' | 'up' | 'down' | 'broken' | 'off'} state
  * @property {string | null} problem
+ * @property {number | null} line where in its file the problem is
+ * @property {string[]} ignored settings in its file that have no effect
  * @property {{site: string, until: string}[]} rests sites that asked for a bot check on it
  *
  * @typedef {{routes: SiteRoute[]}} SiteRoutes

@@ -29,13 +29,17 @@ const (
 type Line struct {
 	Name string
 	Kind Kind
-	// Via is shown to the owner: the host and port of a proxy.
+	// Via is shown to the owner: the host and port of a proxy or VPN server.
 	Via string
+	// Ignored are the settings in the file of the route that have no effect.
+	Ignored []string
 	// Runtime carries the connections. It is nil for Direct and for a route with a
 	// Problem.
 	Runtime ports.RouteRuntime
 	// Problem says why the route cannot be used at all, or is empty.
 	Problem domain.RouteProblem
+	// FileLine is where in the file the Problem is, or 0.
+	FileLine int
 }
 
 // Options are the parts of a Gate.

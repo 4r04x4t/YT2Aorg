@@ -47,6 +47,12 @@ func (b *Bot) routesMessage(ctx context.Context, user User, lang string, fresh b
 		if status.Problem != "" && status.State != domain.RouteIsOff {
 			lines = append(lines, "   "+b.t(lang, "route.problem."+string(status.Problem)))
 		}
+		if status.Line > 0 {
+			lines = append(lines, "   "+b.t(lang, "bot.routes_file_line", map[string]string{"line": strconv.Itoa(status.Line)}))
+		}
+		if len(status.Ignored) > 0 {
+			lines = append(lines, "   "+b.t(lang, "bot.routes_ignored", map[string]string{"settings": strings.Join(status.Ignored, ", ")}))
+		}
 		for _, rest := range status.Rests {
 			lines = append(lines, "   "+b.t(lang, "bot.routes_rest", map[string]string{"site": botURL(rest.Site), "time": b.timeLeft(lang, rest.Until)}))
 		}

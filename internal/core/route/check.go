@@ -51,8 +51,10 @@ func (g *Gate) Status(ctx context.Context) ([]domain.RouteStatus, error) {
 	now := g.opts.Now()
 	list := make([]domain.RouteStatus, 0, len(g.lines))
 	for _, l := range g.lines {
-		status := domain.RouteStatus{Name: l.Name, Kind: string(l.Kind), Via: l.Via}
-		status.State, status.Problem = l.state(off)
+		status := domain.RouteStatus{Name: l.Name, Kind: string(l.Kind), Via: l.Via, Ignored: l.Ignored}
+		if status.State, status.Problem = l.state(off); status.State == domain.RouteBroken {
+			status.Line = l.FileLine
+		}
 		for _, rest := range rests {
 			if rest.Route == l.Name && rest.Until.After(now) {
 				status.Rests = append(status.Rests, rest)

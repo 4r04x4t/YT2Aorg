@@ -12,6 +12,7 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeproxy/proxytest"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routetest"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routewg/wgtest"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
@@ -97,6 +98,22 @@ func TestRoutesCommand(t *testing.T) {
 	wantText(t, h.run(ExitError, "routes", "on", "other"), "no route of this name")
 	if h.closed != 7 {
 		t.Errorf("closed %d times", h.closed)
+	}
+}
+
+func TestRoutesCommandWithVPNs(t *testing.T) {
+	routes := routetest.New(t,
+		routetest.Line{Given: &route.Line{Name: "home", Kind: route.WireGuard, Problem: domain.RouteProfileInvalid, FileLine: 7}},
+		routetest.Line{Name: "office", VPN: (&wgtest.Peer{}).Start(t)},
+	)
+	h := newRoutesHarness(t, routedConfig, &app.RouteDesk{Gate: routes.Gate})
+	out := h.run(ExitOK, "routes")
+	wantText(t, out, "1. home: WireGuard, cannot be used", "has a mistake", "(line 7)", "2. office: WireGuard 127.0.0.1:", ", works",
+		"without effect in its file: PostUp, PostDown, Table. No command runs")
+	lines := strings.Split(h.run(ExitOK, "routes", "--json"), "\n")
+	var first, second routeLine
+	if err := errors.Join(json.Unmarshal([]byte(lines[0]), &first), json.Unmarshal([]byte(lines[1]), &second)); err != nil || first.Line != 7 || len(second.Ignored) != 3 {
+		t.Errorf("%+v, %+v, %v", first, second, err)
 	}
 }
 

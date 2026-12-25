@@ -36,6 +36,14 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestWireGuardRoute(t *testing.T) {
+	cfg, err := loadText(t, "routes: {order: [vpn], named: {vpn: {type: wireguard, file: ~/vpn.conf, dns: [10.8.0.1, 'fd00::1']}}}")
+	home, _ := os.UserHomeDir()
+	if err != nil || cfg.Routes.Named["vpn"].File != filepath.Join(home, "vpn.conf") || len(cfg.Routes.Named["vpn"].DNS) != 2 {
+		t.Errorf("%+v, %v", cfg.Routes, err)
+	}
+}
+
 func TestWrongRoutes(t *testing.T) {
 	for name, tt := range map[string]struct{ text, want string }{
 		"unknown name":     {"routes: {order: [home]}", "routes.named"},
@@ -45,7 +53,13 @@ func TestWrongRoutes(t *testing.T) {
 		"reserved":         {"routes: {named: {direct: {type: proxy, address: 'http://a.example'}}}", "cannot be the name"},
 		"bad name":         {"routes: {named: {'My Proxy': {type: proxy, address: 'http://a.example'}}}", "cannot be the name"},
 		"no type":          {"routes: {named: {a: {address: 'http://a.example'}}}", "type must be proxy"},
-		"unknown type":     {"routes: {named: {a: {type: wireguard, address: x}}}", "no other kind"},
+		"unknown type":     {"routes: {named: {a: {type: openvpn, file: x}}}", "no other kind"},
+		"no file":          {"routes: {named: {a: {type: wireguard}}}", "file is missing"},
+		"VPN with address": {"routes: {named: {a: {type: wireguard, file: x, address: 'http://a.example'}}}", "a WireGuard route has file"},
+		"proxy with file":  {"routes: {named: {a: {type: proxy, address: 'http://a.example', file: x}}}", "a proxy has address"},
+		"name as DNS":      {"routes: {named: {a: {type: wireguard, file: x, dns: [dns.example]}}}", "a.dns must hold"},
+		"DNS of machine":   {"routes: {named: {a: {type: wireguard, file: x, dns: [127.0.0.53]}}}", "a.dns must hold"},
+		"one file twice":   {"routes: {named: {a: {type: wireguard, file: x}, b: {type: wireguard, file: ./x}}}", "same file"},
 		"no address":       {"routes: {named: {a: {type: proxy}}}", "address is missing"},
 		"bad scheme":       {"routes: {named: {a: {type: proxy, address: 'ftp://MARKER.example'}}}", "must be an http"},
 		"password":         {"routes: {named: {a: {type: proxy, address: 'http://user:MARKER@a.example'}}}", "login_file"},

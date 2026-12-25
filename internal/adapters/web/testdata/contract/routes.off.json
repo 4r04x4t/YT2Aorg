@@ -16,6 +16,8 @@
           "via": "proxy.example:1080",
           "state": "up",
           "problem": null,
+          "line": null,
+          "ignored": [],
           "rests": [
             {
               "site": "youtube.com",
@@ -29,6 +31,8 @@
           "via": "office.example:3128",
           "state": "down",
           "problem": "login_refused",
+          "line": null,
+          "ignored": [],
           "rests": []
         },
         {
@@ -37,6 +41,8 @@
           "via": null,
           "state": "off",
           "problem": "off",
+          "line": null,
+          "ignored": [],
           "rests": []
         }
       ]

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -33,9 +34,9 @@ func newRoutesCmd(deps Deps, u *ui) *cobra.Command {
 	var f routesFlags
 	cmd := &cobra.Command{
 		Use:   "routes",
-		Short: "Show the routes to video sites, such as proxies",
+		Short: "Show the routes to video sites, such as proxies and VPNs",
 		Long: "Show which routes downloads may use, in their order, and what is wrong with them. Every\n" +
-			"proxy is asked whether it answers; no video site is.\n\n" +
+			"proxy and VPN server is asked whether it answers; no video site is.\n\n" +
 			"Routes are set up in config.yaml, under routes. Without routes.order there are none. Uploads,\n" +
 			"archive.org, Telegram and updates never use a route.",
 		Args: cobra.NoArgs,
@@ -178,6 +179,8 @@ type routeLine struct {
 	Via     string          `json:"via,omitempty"`
 	State   string          `json:"state"`
 	Problem string          `json:"problem,omitempty"`
+	Line    int             `json:"line,omitempty"`
+	Ignored []string        `json:"ignored,omitempty"`
 	Rests   []routeRestLine `json:"rests,omitempty"`
 }
 
@@ -205,6 +208,7 @@ func (u *ui) printRoutes(w io.Writer, list []domain.RouteStatus, cfg config.Conf
 		for _, status := range list {
 			line := routeLine{
 				Type: "route", Name: status.Name, Kind: status.Kind, Via: status.Via, State: string(status.State), Problem: string(status.Problem),
+				Line: status.Line, Ignored: status.Ignored,
 			}
 			for _, rest := range status.Rests {
 				line.Rests = append(line.Rests, routeRestLine{Site: rest.Site, Until: rest.Until.UTC()})
@@ -241,7 +245,14 @@ func (u *ui) routeTexts(list []domain.RouteStatus, cfg config.Config) []string {
 		lines = append(lines, u.t(key, "number", strconv.Itoa(i+1), "name", status.Name, "kind", u.t("route.kind."+status.Kind),
 			"via", sanitize(status.Via), "state", u.t("route.state."+string(status.State))))
 		if status.Problem != "" && status.State != domain.RouteIsOff {
-			lines = append(lines, u.t("cli.routes.problem", "problem", u.t("route.problem."+string(status.Problem))))
+			key := "cli.routes.problem"
+			if status.Line > 0 {
+				key = "cli.routes.problem_line"
+			}
+			lines = append(lines, u.t(key, "problem", u.t("route.problem."+string(status.Problem)), "line", strconv.Itoa(status.Line)))
+		}
+		if len(status.Ignored) > 0 {
+			lines = append(lines, u.t("cli.routes.ignored", "settings", strings.Join(status.Ignored, ", ")))
 		}
 		for _, rest := range status.Rests {
 			lines = append(lines, u.t("cli.routes.rest", "site", sanitize(rest.Site), "time", u.timeLeft(rest.Until)))

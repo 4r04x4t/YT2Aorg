@@ -19,11 +19,15 @@ type siteRouteView struct {
 	Name string `json:"name"`
 	// Kind is direct, proxy, wireguard, openvpn or public.
 	Kind string `json:"kind"`
-	// Via is the host and port of a proxy.
+	// Via is the host and port of a proxy or VPN server.
 	Via *string `json:"via"`
 	// State is unused, up, down, broken or off, and Problem the name of the reason.
-	State   string            `json:"state"`
-	Problem *string           `json:"problem"`
+	State   string  `json:"state"`
+	Problem *string `json:"problem"`
+	// Line is where in its file the problem is, and Ignored names the settings there that
+	// have no effect.
+	Line    *int              `json:"line"`
+	Ignored []string          `json:"ignored"`
 	Rests   []siteRouteRested `json:"rests"`
 }
 
@@ -51,7 +55,10 @@ func newSiteRoutesView(list []domain.RouteStatus) siteRoutesView {
 		}
 		view.Routes[i] = siteRouteView{
 			Name: status.Name, Kind: status.Kind, Via: optionalText(status.Via), State: string(status.State),
-			Problem: optionalText(string(status.Problem)), Rests: rests,
+			Problem: optionalText(string(status.Problem)), Ignored: append([]string{}, status.Ignored...), Rests: rests,
+		}
+		if status.Line > 0 {
+			view.Routes[i].Line = &status.Line
 		}
 	}
 	return view

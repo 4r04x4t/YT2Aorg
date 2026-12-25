@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -18,9 +20,11 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeproxy/proxytest"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routewg/wgtest"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/urlcheck"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
@@ -211,6 +215,119 @@ func TestABrokenRouteStaysInTheOrder(t *testing.T) {
 	}
 }
 
+// vpnWiring returns a program whose only route, vpn, has the text as its file.
+func vpnWiring(t *testing.T, text string, mode os.FileMode) (*wiring, config.Config, config.Paths) {
+	t.Helper()
+	w, cfg, paths := routedWiring(t, (&proxytest.Proxy{Scheme: "http"}).Start(t))
+	file := filepath.Join(paths.Config, "vpn.conf")
+	if err := errors.Join(os.WriteFile(file, []byte(text), 0o600), os.Chmod(file, mode)); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Routes.Order = []string{"vpn"}
+	cfg.Routes.Named = map[string]config.Route{"vpn": {Type: "wireguard", File: "vpn.conf"}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return w, cfg, paths
+}
+
+// TestSiteRequestsUseTheVPN: also the names of the sites are only known in the tunnel, and
+// a second program beside the first uses the same one.
+func TestSiteRequestsUseTheVPN(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") }))
+	defer server.Close()
+	peer := (&wgtest.Peer{Sites: map[string]string{"videos.example:80": server.Listener.Addr().String()}}).Start(t)
+	witness := filepath.Join(t.TempDir(), "witness")
+	w, cfg, paths := vpnWiring(t, peer.File(witness), 0o600)
+	other := &wiring{sys: w.sys, shared: &sharedRoutes{}}
+	defer func() { _ = other.closeRoutes() }()
+	for name, program := range map[string]*wiring{"first": w, "second": other} {
+		gate, err := program.routes(cfg, paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := http.Client{Transport: gate.Transport(route.TransportOptions{})}
+		response, err := client.Get("http://videos.example/") //nolint:noctx // a test
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		text, _ := io.ReadAll(response.Body)
+		if _ = response.Body.Close(); string(text) != "hello" {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+	feed, err := w.channelFeed(cfg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := feed.Fetch(t.Context(), domain.Channel{ID: "UC1234567890123456789012"}, "", ""); err == nil || errors.Is(err, domain.ErrRouteDown) {
+		t.Errorf("feed: %v", err)
+	}
+	if asked := peer.Asked(); !slices.Contains(asked, "www.youtube.com") {
+		t.Errorf("names in the tunnel: %v", asked)
+	}
+
+	var log strings.Builder
+	desk, err := w.routeDesk(cfg, paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logIgnoredSettings(t.Context(), desk, slog.New(slog.NewTextHandler(&log, nil)))
+	if text := log.String(); !strings.Contains(text, "PostUp, PostDown, Table") || strings.Contains(text, "iptables") {
+		t.Errorf("log: %s", text)
+	}
+	if _, err := os.Stat(witness); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a command in the file ran: %v", err)
+	}
+	peer.Stop()
+	list, _ := desk.List(t.Context(), app.LocalAdmin(), true)
+	for _, secret := range peer.Secrets() {
+		if strings.Contains(fmt.Sprintf("%+v %s", list, log.String()), secret) {
+			t.Error("a key shows")
+		}
+	}
+}
+
+func TestVPNFiles(t *testing.T) {
+	good := (&wgtest.Peer{}).Start(t).File("x")
+	open := domain.RouteFileOpen
+	if runtime.GOOS == "windows" {
+		open = ""
+	}
+	for name, tt := range map[string]struct {
+		text    string
+		mode    os.FileMode
+		change  func(*config.Route)
+		problem domain.RouteProblem
+		line    int
+	}{
+		"good":           {good, 0o600, nil, "", 0},
+		"open to others": {good, 0o644, nil, open, 0},
+		"missing":        {good, 0o600, func(r *config.Route) { r.File = "other.conf" }, domain.RouteFileMissing, 0},
+		"too large":      {strings.Repeat("#", maxVPNFile+1), 0o600, nil, domain.RouteProfileInvalid, 0},
+		"a mistake":      {strings.Replace(good, "PostUp", "PostUpp", 1), 0o600, nil, domain.RouteProfileInvalid, 6},
+		"no DNS":         {strings.Replace(good, "DNS = ", "#", 1), 0o600, nil, domain.RouteDNSMissing, 0},
+		"DNS in config":  {strings.Replace(good, "DNS = ", "#", 1), 0o600, func(r *config.Route) { r.DNS = []string{"10.9.0.1"} }, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, cfg, paths := vpnWiring(t, tt.text, tt.mode)
+			given := cfg.Routes.Named["vpn"]
+			if tt.change != nil {
+				tt.change(&given)
+			}
+			cfg.Routes.Named["vpn"] = given
+			gate, err := w.routes(cfg, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := gate.Status(t.Context())
+			if err != nil || len(list) != 1 || list[0].Problem != tt.problem || list[0].Line != tt.line || list[0].Kind != "wireguard" {
+				t.Errorf("%+v, %v", list, err)
+			}
+		})
+	}
+}
+
 func TestProxySettingAsARoute(t *testing.T) {
 	proxy := (&proxytest.Proxy{Scheme: "http", User: "owner", Password: "p:a@s/s"}).Start(t)
 	w, cfg, paths := routedWiring(t, proxy)
@@ -269,6 +386,10 @@ func TestColabRefusesEveryProxy(t *testing.T) {
 			"routes": func(*config.Config) {},
 			"direct": func(c *config.Config) { c.Routes.Order = []string{"direct"} },
 			"proxy":  func(c *config.Config) { c.UseProxy(proxy.URL().String()) },
+			"VPN": func(c *config.Config) {
+				c.Routes.Order = []string{"vpn"}
+				c.Routes.Named = map[string]config.Route{"vpn": {Type: "wireguard", File: "vpn.conf"}}
+			},
 		} {
 			t.Run(name+" "+setting, func(t *testing.T) {
 				w, cfg, paths := routedWiring(t, proxy)

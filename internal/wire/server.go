@@ -232,6 +232,7 @@ func (w *wiring) assembleServer(
 	if err != nil {
 		return nil, nil, err
 	}
+	logIgnoredSettings(ctx, ways.desk, logger)
 	parts, err := w.newAccessParts(cfg, paths, store, func(err error) {
 		logger.Warn("login session", "error", err)
 	})

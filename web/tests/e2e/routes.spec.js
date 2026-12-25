@@ -32,3 +32,22 @@ test('without routes the page says how downloads connect', async ({ page, app })
     /config\.md#routes$/
   );
 });
+
+test('a VPN shows the line of a mistake and what has no effect', async ({ page, app }) => {
+  const vpn = { kind: 'wireguard', via: null, line: null, ignored: [], rests: [] };
+  app.server.api.siteRoutes = [
+    { ...vpn, name: 'vienna', state: 'broken', problem: 'profile_invalid', line: 7 },
+    {
+      ...vpn,
+      name: 'oslo',
+      state: 'up',
+      problem: null,
+      via: 'vpn.example:51820',
+      ignored: ['PostUp', 'Table']
+    }
+  ];
+  await app.go('/settings/routes');
+  await expect(page.getByText('See line 7 of the file.')).toBeVisible();
+  await expect(page.getByText('Without effect in its file: PostUp, Table.')).toBeVisible();
+  await expect(page.getByText('vpn.example:51820')).toBeVisible();
+});

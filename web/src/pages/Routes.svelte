@@ -24,7 +24,7 @@
   const routes = keepFresh((signal) => api.get('/routes', { signal }));
   onDestroy(onEvent('server', () => routes.reload()));
 
-  /** A test asks two services through a proxy that may be slow. */
+  /** A test asks two services through a route that may be slow. */
   const limit = 85_000;
   /** The route and the button that is at work. */
   let busy = $state('');
@@ -88,8 +88,12 @@
             <strong>{t(`web.routes.state.${route.state}`)}</strong>
             {#if route.problem && route.state !== 'off'}<span>
                 {t(`web.routes.problem.${route.problem}`)}
+                {#if route.line}{t('web.routes.file_line', { line: route.line })}{/if}
               </span>{/if}
           </p>
+          {#if route.ignored.length > 0}
+            <p class="muted">{t('web.routes.ignored', { settings: route.ignored.join(', ') })}</p>
+          {/if}
           {#each route.rests as rest (rest.site)}
             <p>{t('web.routes.rests', { site: rest.site, time: dateTime(rest.until) })}</p>
           {/each}

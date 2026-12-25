@@ -130,6 +130,7 @@ func (c *Config) expandHome() {
 	}
 	for name, route := range c.Routes.Named {
 		expand(&route.LoginFile)
+		expand(&route.File)
 		c.Routes.Named[name] = route
 	}
 }
