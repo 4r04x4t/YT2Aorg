@@ -84,6 +84,6 @@ func (d *Dispatcher) awaitArchive(ctx context.Context, job domain.Job, result Re
 // keepUploadProof returns options with the evidence of the options they
 // replace. Whoever changes a job's options does not know about its uploads.
 func keepUploadProof(options, replaced domain.JobOptions) domain.JobOptions {
-	options.Upload, options.OwnItem = replaced.Upload, replaced.OwnItem
+	options.Upload, options.OwnItem, options.Resend = replaced.Upload, replaced.OwnItem, replaced.Resend
 	return options
 }

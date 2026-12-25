@@ -47,7 +47,8 @@ const byItem = new Set([
   'partial_item',
   'other_streams',
   'remote_file_differs',
-  'archive_busy_partial'
+  'archive_busy_partial',
+  'upload_unlisted'
 ]);
 
 /**

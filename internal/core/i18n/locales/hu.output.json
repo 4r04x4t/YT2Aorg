@@ -42,6 +42,7 @@
   "cli.reason.archive_busy_partial": "az archive.org a videó feltöltése közben túl leterheltté vált, ezért az elem hiányos maradhatott",
   "cli.reason.archive_spam": "az archive.org spamszűrője elutasította a feltöltést ({error})",
   "cli.reason.archive_refused": "az archive.org ismételten elutasítja ezt a feltöltést ({error})",
+  "cli.reason.upload_unlisted": "az archive.org átvett egy fájlt, de nem sorolja fel ({error})",
   "cli.state.queued": "várakozik",
   "cli.state.leased": "indul",
   "cli.state.downloading": "letöltés",

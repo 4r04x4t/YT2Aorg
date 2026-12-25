@@ -64,13 +64,19 @@ func (s *Store) RetryOwnItem(ctx context.Context, id, identifier string, notBefo
 }
 
 // retryUpload tells the job's record of its upload that the user wants another
-// attempt.
-func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobState) error {
+// attempt. resend is when the user asked for it after the job had stopped for a
+// file that the archive accepted and never listed, else the zero time: it is the
+// only way such a file is sent again.
+func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobState, resend time.Time) error {
 	return changeOptions(ctx, tx, id, func(options *domain.JobOptions) bool {
+		if !resend.IsZero() {
+			options.Resend = resend
+		}
 		if options.Upload == nil {
+			return !resend.IsZero()
 			return false
 		}
-		journal := options.Upload.Retried(state == domain.JobDone)
+		journal := options.Upload.Retried(state == domain.JobDone || !resend.IsZero())
 		options.Upload = &journal
 		return true
 	})
@@ -148,7 +154,11 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	if _, err := tx.ExecContext(ctx, `DELETE FROM refused_uploads WHERE `+ofRefusedJob, id); err != nil {
 		return fmt.Errorf("retry job: forget the refusal: %w", err)
 	}
-	if err := retryUpload(ctx, tx, id, domain.JobState(state)); err != nil {
+	var resend time.Time
+	if kind == "upload_unlisted" {
+		resend = now
+	}
+	if err := retryUpload(ctx, tx, id, domain.JobState(state), resend); err != nil {
 		return fmt.Errorf("retry job: %w", err)
 	}
 	if prepare != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -136,20 +137,30 @@ func TestLiveLostUploadDoesNotKeepTheOthers(t *testing.T) {
 	b.wantCleaned()
 }
 
-func TestLiveAcceptedUploadIsRepeatedOnlyAfterHours(t *testing.T) {
+// A segment that the archive accepted is not sent again by itself, however long
+// it is not listed. After hours the job stops, and only the user's retry sends it.
+func TestLiveAcceptedUploadIsRepeatedOnlyByHand(t *testing.T) {
 	b := newLiveBench(t)
 	b.tries = 1
 	b.archive.unlisted = 1000
 	b.recorder.plays(segments("one"))
-	for _, sent := range []int{1, 1, 2} {
-		b.want(b.run(Options{}), StatusFailed, errNotListed)
-		if got := len(b.archive.sent); got != sent {
-			t.Fatalf("sent %d times at %s, want %d", got, b.clock, sent)
+	b.want(b.run(Options{}), StatusFailed, errNotListed)
+	for range 3 {
+		b.pass(liveListingTime)
+		result := b.run(Options{})
+		b.want(result, StatusBlocked, domain.ErrUploadUnlisted)
+		if got := len(b.archive.sent); got != 1 {
+			t.Fatalf("sent %d times at %s, want once", got, b.clock)
 		}
-		b.pass(liveListingTime / 2)
 	}
+	b.job.Options.Resend = b.clock
+	b.pass(time.Second)
 	b.archive.unlisted = 0
+	clear(b.archive.items[liveID]) // it never arrived
 	b.want(b.run(Options{}), StatusDone, nil)
+	if got := len(b.archive.sent); got != 2 {
+		t.Fatalf("sent %d times after the retry, want twice", got)
+	}
 	b.wantCleaned()
 }
 

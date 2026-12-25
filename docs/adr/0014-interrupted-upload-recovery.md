@@ -59,8 +59,9 @@ and `<item>_meta.xml`, `<item>_files.xml`, `<item>_meta.sqlite`, `<item>_reviews
 | A file without checksum, no `info.json` yet, or a confirmed file is not listed yet | Ask again later |
 
 Asking again does not use up an attempt. The first pause is a minute, then as long as already waited,
-at most 30 minutes. After 24 hours a confirmed file that is still not listed counts as lost and is
-sent again; an item that is still not proven is blocked.
+at most 30 minutes. After 24 hours a confirmed file that is still not listed blocks the job
+(`upload_unlisted`): it may still arrive, so only a retry of the user sends it again. An item that is
+still not proven is blocked too. A live recording does the same after 12 hours.
 
 - The same comparison follows a verify timeout, within the same attempt. A job whose last attempt sent
   everything waits as well and does not fail. That includes an outage of archive.org, and a crash

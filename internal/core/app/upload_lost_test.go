@@ -22,6 +22,16 @@ func TestALostUploadIsNamed(t *testing.T) {
 		d := &Dispatcher{Store: store, Owner: "worker", Now: clock.now, MaxAttempts: 1,
 			RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) { return e.archiver(t), nil }}
 		mustDispatch(t, d)
+		if accepted {
+			// The job stops first: only the user may have the file sent again.
+			if got := mustGetJob(t, store, job.ID); got.ErrorKind != UploadUnlistedKind {
+				t.Fatalf("%s, %s; want upload_unlisted", got.State, got.ErrorKind)
+			}
+			if err := store.Retry(t.Context(), job.ID, clock.now()); err != nil {
+				t.Fatal(err)
+			}
+			mustDispatch(t, d)
+		}
 		want := "unavailable"
 		if accepted {
 			want = "upload_lost"

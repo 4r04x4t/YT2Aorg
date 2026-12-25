@@ -31,12 +31,18 @@ const (
 	// job does not try again by itself, because every try downloads the video
 	// again.
 	ArchiveRefusedKind = "archive_refused"
+	// UploadUnlistedKind is the kind of a job that is blocked because the
+	// archive accepted a file and still does not list it. Sending it again could
+	// make a second copy, so only a retry of the user does.
+	UploadUnlistedKind = "upload_unlisted"
 )
 
-// refusedByArchive reports a job whose upload the archive refused. Nothing may
-// run such a job again, or put a new one in its place, without its user.
+// refusedByArchive reports a job whose upload the archive refused, or accepted
+// and never listed. Nothing may run such a job again, or put a new one in its
+// place, without its user.
 func refusedByArchive(job domain.Job) bool {
-	return job.ErrorKind == ArchiveSpamKind || job.ErrorKind == ArchiveRefusedKind
+	return job.ErrorKind == ArchiveSpamKind || job.ErrorKind == ArchiveRefusedKind ||
+		job.ErrorKind == UploadUnlistedKind
 }
 
 func (d *Dispatcher) logNotificationError(jobID string, err error) {
@@ -194,6 +200,7 @@ func jobErrorKinds() []jobErrorName {
 		{domain.ErrArchiveBusy, ArchiveBusyKind},
 		{domain.ErrArchiveSpam, ArchiveSpamKind}, // it wraps ErrArchiveRefused
 		{domain.ErrArchiveRefused, ArchiveRefusedKind},
+		{domain.ErrUploadUnlisted, UploadUnlistedKind},
 		{domain.ErrArchiveKeys, archiveKeysKind},
 		{domain.ErrArchiveAccess, "archive_access"},
 		{domain.ErrIdentifierTaken, "identifier_taken"},

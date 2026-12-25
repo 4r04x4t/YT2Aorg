@@ -21,6 +21,8 @@ func TestRemovedVideo(t *testing.T) {
 		done   bool
 		// asked is whether the video's site has to be asked at all.
 		asked bool
+		// lost says that the job first stops for the file that is not listed.
+		lost bool
 		// question is why the job stops when the archive alone raises it.
 		question string
 	}{
@@ -28,7 +30,7 @@ func TestRemovedVideo(t *testing.T) {
 		"not listed yet": {done: true, change: func(r *recovery) {
 			r.site.configure(func(s *archiveSite) { s.lag = 3 * time.Hour })
 		}},
-		"thumbnail missing": {done: true, asked: true, change: func(r *recovery) {
+		"thumbnail missing": {done: true, asked: true, lost: true, change: func(r *recovery) {
 			r.site.remove(recoveryVideo + ".webp")
 			r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
 		}},
@@ -53,6 +55,10 @@ func TestRemovedVideo(t *testing.T) {
 			tt.change(r)
 			r.gone = gone
 			job := r.settle()
+			if tt.lost {
+				r.release(job)
+				job = r.settle()
+			}
 			if tt.question != "" {
 				requireKind(t, job, domain.JobBlocked, tt.question)
 			} else if !tt.done {
@@ -81,6 +87,7 @@ func TestRemovedVideoWithSeparateStreams(t *testing.T) {
 	r.cutOff(".f2.m4a", true)
 	r.site.remove(recoveryVideo + ".webp")
 	r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
+	r.release(r.runOnce())
 	r.gone = domain.ErrUnavailable
 	requireKind(t, r.settle(), domain.JobDone, "")
 }
@@ -93,6 +100,7 @@ func TestSiteErrorIsNoReasonToFinish(t *testing.T) {
 	r.cutOff(".webm", true)
 	r.site.remove(recoveryVideo + ".webp")
 	r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
+	r.release(r.runOnce())
 	r.gone = errors.New("connection reset")
 	requireKind(t, r.settle(), domain.JobFailed, "unknown")
 	r.gone = nil
@@ -213,6 +221,7 @@ func TestRetryDoesNotAwaitRemovedFiles(t *testing.T) {
 			r.cutOff(".webm", true)
 			r.site.remove(recoveryVideo + ".webp")
 			r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
+			r.release(r.runOnce())
 			job := r.settle()
 			r.site.remove(recoveryVideo + ".webm")
 			return job
@@ -256,10 +265,11 @@ func TestClockThatWasAheadDoesNotProlongTheWait(t *testing.T) {
 		t.Fatalf("the journal was not changed: %s", at)
 	}
 	started := r.cfg.Clock
-	r.requireArchived(r.settle())
+	r.release(r.settle())
 	if waited := r.cfg.Clock.Sub(started); waited < listingGrace || waited > listingGrace+time.Hour {
 		t.Fatalf("waited %s", waited)
 	}
+	r.requireArchived(r.settle())
 	if last := r.site.uploads()[4:]; !slices.Equal(last, []string{recoveryItem + "/" + recoveryVideo + ".webp"}) {
 		t.Fatalf("sent again: %v", last)
 	}

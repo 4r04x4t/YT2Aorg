@@ -114,6 +114,7 @@ func TestContinuedUploadIsChargedForTheMissingFiles(t *testing.T) {
 	r.cutOff(".webm", true)
 	r.site.remove(recoveryVideo + ".webp")
 	r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
+	r.release(r.runOnce())
 	w := r.worker()
 	budget := &fakeBudget{remaining: 1 << 30, limited: true}
 	w.archiver.Budget = budget

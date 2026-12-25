@@ -107,7 +107,8 @@ func adaptExisting(
 	now time.Time,
 ) (domain.Job, error) {
 	// Only its owner may run a refused upload again.
-	refused := existing.ErrorKind == "archive_spam" || existing.ErrorKind == "archive_refused"
+	refused := existing.ErrorKind == "archive_spam" || existing.ErrorKind == "archive_refused" ||
+		existing.ErrorKind == "upload_unlisted"
 	switch {
 	case requested.Kind == "" || activeState(existing.State) || refused:
 		return existing, nil

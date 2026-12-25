@@ -461,6 +461,8 @@
   "web.problem.archive_spam.step": "Egyelőre ne próbálja újra: nem segít, és ronthat a helyzeten. Küldje el az archive.org válaszát, amely lent a technikai részletek között olvasható, az info@archive.org címre, és kérje a feltöltés engedélyezését. Ha engedélyezték, nyomja meg az „Újrapróbálás” gombot. Amíg ezt a feladatot újra nem próbálják vagy meg nem szakítják, más feladat nem indul el.",
   "web.problem.archive_refused.reason": "Az archive.org ismételten elutasítja ezt a feltöltést, pedig más feltöltéseket fogad.",
   "web.problem.archive_refused.step": "A feladat magától nem próbálja újra, mert minden próbálkozás újra letölti a videót. Az archive.org válasza lent a technikai részletek között olvasható. Egy újabb próbához nyomja meg az „Újrapróbálás” gombot.",
+  "web.problem.upload_unlisted.reason": "Az archive.org átvette a feltöltés egy fájlját, de még mindig nem sorolja fel.",
+  "web.problem.upload_unlisted.step": "A feladat magától nem küldi újra, mert abból második példány lehet. Nyissa meg az elemet. Ha a fájl még hiányzik, az újraküldéshez nyomja meg az „Újrapróbálás” gombot.",
   "web.problem.cookies_file.reason": "A kiszolgáló sütifájlja hiányzik vagy nem használható, ezért egyetlen videó sem nyitható meg.",
   "web.problem.cookies_file.step": "Tegye vissza a fájlt, vagy javítsa ki a config.yaml cookies beállítását, és indítsa újra a kiszolgálót.",
   "web.problem.private_link.reason": "Ez közvetlen médiafájl-hivatkozás, és az aláírása nyilvánossá válna.",

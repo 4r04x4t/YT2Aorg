@@ -233,12 +233,14 @@ func (p *UploadProof) follow(res *Result, item existingState, files []domain.Fil
 		file.At = p.Now()
 		next = next.Announce(file)
 		p.Journal = next
-		return p.Save(ctx, next)
+		return p.Save(context.WithoutCancel(ctx), next) // it confirms the file before
 	}
 	return announce, func(ctx context.Context) error {
 		next = next.Accept()
 		p.Journal = next
-		return p.Save(ctx, next)
+		// A stop must not lose what the archive has just confirmed: without it the
+		// next run would send the file again.
+		return p.Save(context.WithoutCancel(ctx), next)
 	}
 }
 

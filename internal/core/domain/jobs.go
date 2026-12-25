@@ -64,6 +64,10 @@ type JobOptions struct {
 	// OwnItem is the identifier of an existing item that the user declared their
 	// own, so that this job may complete it; "" when there is none.
 	OwnItem string `json:"own_item,omitempty"`
+	// Resend is when the user last asked to send again what archive.org had
+	// accepted and never listed. A live job sends nothing that was accepted
+	// later; a video job notes it in Upload instead.
+	Resend time.Time `json:"resend,omitzero"`
 }
 
 // Durable returns a job snapshot without machine-local credentials.

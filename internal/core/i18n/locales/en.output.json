@@ -42,6 +42,7 @@
   "cli.reason.archive_busy_partial": "archive.org became too busy while the video was being uploaded, so its item may be unfinished",
   "cli.reason.archive_spam": "archive.org's spam check refused the upload ({error})",
   "cli.reason.archive_refused": "archive.org keeps refusing this upload ({error})",
+  "cli.reason.upload_unlisted": "archive.org accepted a file and does not list it ({error})",
   "cli.state.queued": "queued",
   "cli.state.leased": "leased",
   "cli.state.downloading": "downloading",

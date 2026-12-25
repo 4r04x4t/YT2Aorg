@@ -11,7 +11,7 @@ import (
 )
 
 // liveListingTime is how long archive.org may take to list a file it accepted.
-// Only after that the file is sent again.
+// After that the job stops and leaves the file to its user.
 const liveListingTime = 12 * time.Hour
 
 var (
@@ -34,8 +34,9 @@ func (r *liveRun) publishAllowed(ctx context.Context) error {
 			break
 		}
 		// Files that were accepted before are only looked for, unless there is
-		// nothing else to do than to wait for them.
-		known := r.accepted(segment.Name) && (r.once || !r.until.IsZero())
+		// nothing else to do than to wait for them. Waiting is over for those
+		// that were accepted long ago.
+		known := r.accepted(segment.Name) && (r.once || !r.until.IsZero() || r.overdue(segment.Name))
 		item := r.segmentItem(segment)
 		present, err := r.send(ctx, fmt.Sprintf("publish live segment %d", segment.Sequence), item, func() error {
 			return r.sendSegment(ctx, item)
@@ -148,22 +149,42 @@ func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put f
 	return present, err
 }
 
-// accepted reports that archive.org took the file lately. It may need hours to
-// list it, and sending it again would not speed that up.
+// accepted reports that archive.org took the file, and the user has not asked
+// since to send it again. It may need hours to list it, and sending it again
+// could make a second copy.
 func (r *liveRun) accepted(name string) bool {
 	at, found := r.state.Accepted[name]
-	return found && r.now().Sub(at) < liveListingTime
+	return found && at.After(r.Job.Options.Resend)
+}
+
+// overdue reports a file that archive.org accepted so long ago that it had
+// enough time to list it.
+func (r *liveRun) overdue(name string) bool {
+	return r.accepted(name) && r.now().Sub(r.state.Accepted[name]) >= liveListingTime
+}
+
+// unlisted marks err with domain.ErrUploadUnlisted when one of files is
+// overdue, so that the job stops and leaves it to its user.
+func (r *liveRun) unlisted(err error, files []domain.File) error {
+	if slices.ContainsFunc(files, func(file domain.File) bool { return r.overdue(file.Name) }) {
+		return fmt.Errorf("%w: %w", domain.ErrUploadUnlisted, err)
+	}
+	return err
 }
 
 // verify waits until the archive lists the files of item.
 func (r *liveRun) verify(ctx context.Context, step string, item domain.Item) error {
-	return r.retry(ctx, step, func() error {
+	err := r.retry(ctx, step, func() error {
 		r.emit(EventVerifying, r.result)
 		if err := r.Archive.Verify(ctx, item); err != nil {
 			return fmt.Errorf("verify upload: %w", err)
 		}
 		return nil
 	})
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	return r.unlisted(err, item.Files)
 }
 
 // confirm proves that the archive holds segments it has accepted: it waits for
@@ -203,7 +224,7 @@ func (r *liveRun) look(ctx context.Context, segment domain.LiveSegment) error {
 	case err != nil:
 		return err
 	case !present:
-		return fmt.Errorf("live segment %d: %w", segment.Sequence, errLiveUnlisted)
+		return r.unlisted(fmt.Errorf("live segment %d: %w", segment.Sequence, errLiveUnlisted), r.segmentItem(segment).Files)
 	}
 	return r.uploaded(ctx, segment)
 }

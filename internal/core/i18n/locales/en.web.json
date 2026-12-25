@@ -461,6 +461,8 @@
   "web.problem.archive_spam.step": "Do not try again yet: that does not help and can make it worse. Send archive.org's answer, shown in the technical details below, to info@archive.org and ask them to allow the upload. When they have, press \"Try again\". Until this job is tried again or cancelled, no other job starts.",
   "web.problem.archive_refused.reason": "archive.org keeps refusing this upload although it has room for others.",
   "web.problem.archive_refused.step": "The job does not try again by itself, because every try downloads the video again. The technical details below show what archive.org answered. Press \"Try again\" to try once more.",
+  "web.problem.upload_unlisted.reason": "archive.org accepted a file of this upload and still does not list it.",
+  "web.problem.upload_unlisted.step": "The job does not send it again by itself, because that could make a second copy. Open the item. If the file is still missing, press \"Try again\" to send it.",
   "web.problem.cookies_file.reason": "The server's cookies file is missing or cannot be used, so no video can be opened.",
   "web.problem.cookies_file.step": "Put the file back, or correct cookies in config.yaml and restart the server.",
   "web.problem.private_link.reason": "This is a direct link to a media file, and its signature would become public.",

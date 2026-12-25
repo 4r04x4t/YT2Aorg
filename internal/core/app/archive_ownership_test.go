@@ -47,7 +47,7 @@ func TestRecogniseItem(t *testing.T) {
 	t.Parallel()
 	info, text := archived("v.info.json", 10, "AA"), archived("v.description", 5, "dd")
 	image, video := archived("v.webp", 7, "bb"), archived("v.webm", 99, "cc")
-	const own, pending, foreign = "own", "pending", "foreign"
+	const own, pending, foreign, unlisted = "own", "pending", "foreign", "unlisted"
 	forget := func(*domain.UploadJournal) {}
 	long := func(j *domain.UploadJournal) {
 		for i := range j.Files {
@@ -70,16 +70,16 @@ func TestRecogniseItem(t *testing.T) {
 		{"video missing", nil, []domain.ArchivedFile{info, text, image}, own, false},
 		{"unconfirmed files missing", lost, []domain.ArchivedFile{info}, own, false},
 		{"confirmed file not listed yet", nil, []domain.ArchivedFile{info, text}, pending, false},
-		{"confirmed file never listed", long, []domain.ArchivedFile{info, text}, own, false},
+		{"confirmed file never listed", long, []domain.ArchivedFile{info, text}, unlisted, false},
 		{"checksum not known yet", nil, []domain.ArchivedFile{info, text, image, archived("v.webm", 0, "")}, pending, false},
 		{"checksum never known", long, []domain.ArchivedFile{info, text, image, archived("v.webm", 0, "")}, foreign, false},
 		{"checksum not known yet after a retry", func(j *domain.UploadJournal) { j.Files[3].At = time.Time{} },
 			[]domain.ArchivedFile{archived("v.info.json", 0, ""), text, image}, pending, false},
 		{"only the item records", nil, nil, pending, false},
-		{"only the item records after a day", long, nil, foreign, false},
+		{"only the item records after a day", long, nil, unlisted, false},
 		// Everybody who archives this video has the same description.
 		{"no proof of the owner", lost, []domain.ArchivedFile{text}, pending, false},
-		{"no proof of the owner after a day", long, []domain.ArchivedFile{text, image}, foreign, false},
+		{"no proof of the owner after a day", long, []domain.ArchivedFile{text, image}, unlisted, false},
 		{"other content", nil, []domain.ArchivedFile{info, text, image, archived("v.webm", 99, "ee")}, foreign, false},
 		{"other size", nil, []domain.ArchivedFile{info, text, image, archived("v.webm", 98, "cc")}, foreign, false},
 		{"other info.json", nil, []domain.ArchivedFile{archived("v.info.json", 10, "ff"), text, image, video}, foreign, false},
@@ -105,6 +105,8 @@ func TestRecogniseItem(t *testing.T) {
 				if !wait.RetryAt.After(ownershipNow) || wait.RetryAt.After(ownershipNow.Add(maxListingWait)) {
 					t.Errorf("retry at %s", wait.RetryAt)
 				}
+			case errors.Is(err, domain.ErrUploadUnlisted):
+				got = unlisted
 			case err != nil:
 				t.Fatal(err)
 			case item == nil:

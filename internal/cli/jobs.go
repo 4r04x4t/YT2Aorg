@@ -311,7 +311,7 @@ func (u *ui) jobProblem(job domain.Job) string {
 		}
 	case "stream_not_started", "live_not_finished":
 		return u.t("cli.jobs.reason." + job.ErrorKind)
-	case app.ArchiveSpamKind, app.ArchiveRefusedKind:
+	case app.ArchiveSpamKind, app.ArchiveRefusedKind, app.UploadUnlistedKind:
 		return u.t("cli.jobs.reason."+job.ErrorKind, "id", job.ID, "error", job.ErrorMessage)
 	case "data_cap":
 		if need, dataCap, ok := app.DataCapNeed(job.ErrorMessage); ok {

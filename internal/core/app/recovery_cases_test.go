@@ -144,6 +144,17 @@ func TestOtherSeparateStreamsNeedTheUser(t *testing.T) {
 }
 
 // retry does what `yt2aorg jobs retry` and the bot's Retry button do.
+// release is the user's retry of a job that stopped for a file which the
+// archive accepted and never listed. Nothing was sent again before.
+func (r *recovery) release(job domain.Job) {
+	r.t.Helper()
+	requireKind(r.t, job, domain.JobBlocked, UploadUnlistedKind)
+	if sent := r.site.uploads(); len(slices.Compact(slices.Sorted(slices.Values(sent)))) != len(sent) {
+		r.t.Fatalf("sent again by itself: %v", sent)
+	}
+	r.retry(job)
+}
+
 func (r *recovery) retry(job domain.Job) {
 	r.t.Helper()
 	store := r.openStore()
@@ -215,17 +226,19 @@ func TestConfirmedVideoIsAwaited(t *testing.T) {
 	}
 }
 
-// Files the archive accepted but never lists are sent again after a day.
-func TestLostFilesAreSentAgain(t *testing.T) {
+// Files the archive accepted but never lists are sent again only when the user
+// asks for it. The job stops for them after a day.
+func TestLostFilesAreSentAgainOnlyByHand(t *testing.T) {
 	t.Parallel()
 	r := newRecovery(t)
 	r.cutOff(".webm", true)
 	r.site.remove(recoveryVideo + ".webp")
 	started := r.cfg.Clock
-	r.requireArchived(r.settle())
+	r.release(r.settle())
 	if waited := r.cfg.Clock.Sub(started); waited < listingGrace || waited > listingGrace+time.Hour {
 		t.Fatalf("waited %s", waited)
 	}
+	r.requireArchived(r.settle())
 	if last := r.site.uploads()[4:]; !slices.Equal(last, []string{recoveryItem + "/" + recoveryVideo + ".webp"}) {
 		t.Fatalf("sent again: %v", last)
 	}

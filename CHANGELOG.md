@@ -19,6 +19,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   adding the link again, a watched channel or `yt2aorg archive`. While its spam check has refused one, no job starts and a
   batch run sends nothing more; `yt2aorg jobs retry` or `jobs cancel` with the job ID or the item identifier lifts that.
   Spam verdicts that are already stored as blocked jobs hold the queue from the first start.
+- A file that archive.org has accepted is never sent again by itself. When it is still not listed after a day (a segment
+  of a recording: after 12 hours), the job stops until you retry it.
 - **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
   skipped until an administrator chooses otherwise with `yt2aorg channels set <channel ID> --members-only …`.
 - **Breaking:** `yt2aorg channels add` for a channel that is already watched changes nothing. Scripts that used it to change

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 
 const (
 	// listingGrace is how long the archive may take to list a file it accepted,
-	// and to compute its checksum. After that the file counts as lost.
+	// and to compute its checksum. After that the job stops waiting.
 	listingGrace = 24 * time.Hour
 	// answerGrace is how long a video whose upload was cut off before the answer
 	// may still turn up. It is long because a second video cannot be taken back,
@@ -36,21 +37,22 @@ func (e *UploadPendingError) Error() string {
 	return "archive.org is still processing an earlier upload of this job: " + e.Reason
 }
 
-// awaitListing returns an UploadPendingError while an item that is not listed
-// may still appear, because the archive accepted a file for it.
+// awaitListing returns an error while an item that is not listed holds a file
+// that the archive accepted, see unlisted.
 func (p *UploadProof) awaitListing(identifier string) error {
-	if pending := p.unlisted(identifier, nil); pending != nil {
-		return pending
-	}
-	return nil
+	return p.unlisted(identifier, nil)
 }
 
-// unlisted returns an error while the archive may still list a file of the item
-// that it accepted.
-func (p *UploadProof) unlisted(identifier string, listed []domain.ArchivedFile) *UploadPendingError {
+// unlisted returns an error for a file that the archive accepted and the item
+// does not list: an UploadPendingError while it may still appear, and
+// domain.ErrUploadUnlisted afterwards. Such a file is not sent again until the
+// user asks for a retry, which clears its time (domain.UploadJournal.Retried).
+// A file that was listed before and is gone only has to be waited for.
+func (p *UploadProof) unlisted(identifier string, listed []domain.ArchivedFile) error {
 	if !p.sentTo(identifier) {
 		return nil
 	}
+	var lost error
 	for _, sent := range slices.Backward(p.Journal.Files) {
 		if !sent.Accepted || slices.ContainsFunc(listed, func(f domain.ArchivedFile) bool { return f.Name == sent.Name }) {
 			continue
@@ -58,8 +60,11 @@ func (p *UploadProof) unlisted(identifier string, listed []domain.ArchivedFile) 
 		if pending := p.pending(sent.At, sent.Name+" is not listed yet"); pending != nil {
 			return pending
 		}
+		if !sent.Listed && !sent.At.IsZero() {
+			lost = fmt.Errorf("%w: %s", domain.ErrUploadUnlisted, sent.Name)
+		}
 	}
-	return nil
+	return lost
 }
 
 // awaitMedia returns an UploadPendingError when files hold media, but media
