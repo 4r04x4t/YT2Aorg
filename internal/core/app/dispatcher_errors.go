@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -68,6 +69,27 @@ func (d *Dispatcher) logJobOutcome(job domain.Job) {
 	case domain.JobBlocked:
 		d.Logger.Warn("job blocked", args...)
 	}
+}
+
+// logArchiveWait reports a job that was queued again because the archive was
+// busy. Nothing limits how often that happens, and every round downloads the
+// video again, so the line is a warning: the state line alone would hide a job
+// that waits for weeks. kind is why the job waits, which is not always the
+// kind it is stored with. The run used up no attempt, so the line counts only
+// the attempts before it. Like logJobOutcome, it never holds the error text.
+func (d *Dispatcher) logArchiveWait(job domain.Job, kind string, nextRun time.Time) {
+	if d.Logger == nil {
+		return
+	}
+	d.Logger.Warn(
+		"job waits for the archive",
+		"job_id", job.ID,
+		"site", logSite(job.URL),
+		"identifier", job.Identifier,
+		"error_kind", kind,
+		"attempts", max(job.Attempts-1, 0),
+		"next_run", nextRun,
+	)
 }
 
 // logJobFailure reports that the dispatcher could not handle a job, for

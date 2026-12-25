@@ -147,10 +147,17 @@ func archiveWaitKind(leased domain.Job, cause error) string {
 
 // waitForArchive queues the job again as requeueKind for a later time. A busy
 // archive is not the job's fault, so the run uses up no attempt and the job
-// never fails for it, however long the archive stays busy.
+// never fails for it, however long the archive stays busy. job.ErrorKind says
+// why it waits.
 func (d *Dispatcher) waitForArchive(ctx context.Context, job domain.Job, requeueKind string) error {
+	cause := job.ErrorKind
 	job.ErrorKind = requeueKind
-	return d.deferJob(ctx, job, d.now().Add(archiveBusyRecheck+d.jitter(d.backoffBase())))
+	retryAt := d.now().Add(archiveBusyRecheck + d.jitter(d.backoffBase()))
+	if err := d.deferJob(ctx, job, retryAt); err != nil {
+		return err
+	}
+	d.logArchiveWait(job, cause, retryAt)
+	return nil
 }
 
 // finishDataCap defers a job to the next period, unless even an unused period

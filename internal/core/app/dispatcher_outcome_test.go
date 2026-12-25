@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -124,5 +125,62 @@ func TestDispatcherLogsJobThatExhaustedItsLeases(t *testing.T) {
 	if len(lines) != 1 || lines[0]["level"] != "ERROR" || lines[0]["job_id"] != job.ID ||
 		lines[0]["error_kind"] != "attempts_exhausted" || lines[0]["attempts"] != float64(2) {
 		t.Fatalf("log = %v, want one error line for the failed job", lines)
+	}
+}
+
+// A job that waits for the archive downloads its video again on every round
+// and may wait for weeks, so an operator who filters for warnings must see it.
+func TestDispatcherLogsJobThatWaitsForTheArchive(t *testing.T) {
+	t.Parallel()
+
+	const signed = "https://ia800100.us.archive.org/upload/video.webm?X-Amz-Signature=5ecre7t0ken"
+	upload := []EventKind{EventChecking, EventDownloading, EventUploading}
+	for _, tt := range []struct {
+		name     string
+		err      error
+		wantKind string
+	}{
+		{name: "nothing was stored", wantKind: ArchiveBusyKind,
+			err: fmt.Errorf("put %s: %w: %w", signed, domain.ErrArchiveBusy, domain.ErrNothingUploaded)},
+		{name: "a part of the item was stored", wantKind: ArchiveBusyPartialKind,
+			err: fmt.Errorf("put %s: %w", signed, domain.ErrArchiveBusy)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := newTestClock()
+			store := openDispatchStore(t, clock.now)
+			job := mustDispatchEnqueue(t, store, domain.Job{URL: "https://Video.Example.test/watch?v=1"})
+			var logs bytes.Buffer
+			d := Dispatcher{Store: store, Owner: "worker", MaxAttempts: 1, Now: clock.now,
+				Logger:        slog.New(slog.NewJSONHandler(&logs, nil)),
+				RunnerFactory: reachedRunner(upload, tt.err)}
+			const rounds = 3
+			var want []map[string]any
+			for range rounds {
+				mustDispatch(t, &d)
+				stored := mustGetJob(t, store, job.ID)
+				want = append(want, map[string]any{"level": "WARN", "msg": "job waits for the archive",
+					"job_id": job.ID, "site": "video.example.test", "identifier": "youtube-x", "error_kind": tt.wantKind,
+					"attempts": float64(0), "next_run": stored.NotBefore.Format(time.RFC3339Nano)})
+				clock.advance(25 * time.Hour)
+			}
+			if strings.Contains(logs.String(), "5ecre7t0ken") || strings.Contains(logs.String(), "too busy") {
+				t.Fatalf("log holds the error text:\n%s", logs.String())
+			}
+			lines := logLines(t, &logs)
+			loud := aboveInfo(lines)
+			if len(loud) != rounds {
+				t.Fatalf("%d lines above INFO, want one for each of the %d rounds:\n%s", len(loud), rounds, logs.String())
+			}
+			for i, line := range loud {
+				if !hasFields(line, want[i]) {
+					t.Errorf("round %d: line = %v, want %v", i+1, line, want[i])
+				}
+			}
+			queued := map[string]any{"level": "INFO", "msg": "job state changed", "job_id": job.ID, "state": "queued"}
+			if !slices.ContainsFunc(lines, func(line map[string]any) bool { return hasFields(line, queued) }) {
+				t.Errorf("the state line of the queued job is gone:\n%s", logs.String())
+			}
+		})
 	}
 }
