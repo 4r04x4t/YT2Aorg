@@ -52,7 +52,7 @@
     return t(`web.notice.${notice.code}.step`, {
       ...(time ? { time: dateTime(String(time)) } : {}),
       ...(bytes ? { free: size(Number(bytes)) } : {}),
-      ...(name ? { name: String(name), files, waiting: size(Number(waiting)) } : {})
+      ...(name ? { name: String(name), files: Number(files), waiting: size(Number(waiting)) } : {})
     });
   });
 </script>

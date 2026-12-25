@@ -167,14 +167,27 @@ export function waiting(job, server, now, withAdvice = false) {
 }
 
 /**
+ * What keeps every job from starting, so that there is no time to name.
+ * @param {Job} job
+ * @param {ServerState | null} server
+ * @returns {string | null} key of a text
+ */
 function heldBy(job, server) {
-  // While uploads are held, a stream is recorded all the same.
-  const held = server?.hold === 'uploads_held';
-  if (job.problem?.key === 'uploads_held' || (held && job.kind !== 'live')) return 'web.job.uploads_held';
+  if (uploadsStopped(job, server)) return 'web.job.uploads_held';
   if (server?.ready && server.hold === 'archive_spam') return 'web.job.on_hold_spam';
   if (job.problem?.on_hold) return 'web.job.on_hold';
   if (server && !server.ready) return 'web.job.waiting_setup';
-  return server?.queue === 'held' && !held ? 'web.job.on_hold' : null;
+  if (server?.hold === 'uploads_held') return null; // a stream is recorded all the same
+  return server?.queue === 'held' ? 'web.job.on_hold' : null;
+}
+
+/**
+ * Whether the hold of the uploads keeps this job from starting.
+ * @param {Job} job
+ * @param {ServerState | null} server
+ */
+function uploadsStopped(job, server) {
+  return job.problem?.key === 'uploads_held' || (server?.hold === 'uploads_held' && job.kind !== 'live');
 }
 
 /**
