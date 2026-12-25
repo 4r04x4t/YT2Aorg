@@ -395,6 +395,9 @@ func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
 	// attempt's transport goroutine is still finishing.
 	var body io.Reader = http.NoBody
 	if s.file.size > 0 {
+		// The file waits for the archive's answer to the headers. A verdict that
+		// arrives while the file is being written can be lost with the connection,
+		// and then the refused upload would be sent again.
 		file := countingReader{reader: io.NewSectionReader(s.file.f, 0, s.file.size), count: s.read}
 		ctx, body = s.c.watchBody(ctx, reportUpload(ctx, s.file, s.c.limitBody(ctx, file)))
 	}
@@ -403,6 +406,9 @@ func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
 		return nil, err
 	}
 	req.ContentLength = s.file.size
+	if s.file.size > 0 {
+		req.Header.Set("Expect", "100-continue")
+	}
 	for k, v := range s.extra {
 		req.Header[k] = v
 	}

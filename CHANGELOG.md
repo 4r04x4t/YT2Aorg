@@ -23,6 +23,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   of a recording: after 12 hours), the job stops until you retry it.
 - When archive.org asks for fewer requests while a job only looks something up, the job waits for it without using
   up an attempt. A recording goes on.
+- An upload waits for archive.org's answer to its headers before it sends the file, so that a refusal that comes
+  early is not lost and the refused file is not sent again.
 - **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
   skipped until an administrator chooses otherwise with `yt2aorg channels set <channel ID> --members-only …`.
 - **Breaking:** `yt2aorg channels add` for a channel that is already watched changes nothing. Scripts that used it to change
