@@ -137,7 +137,7 @@ machine and of private networks, also after resolving, so that a site cannot sen
 | live media through yt-dlp | one pass for the life of the process |
 | live feed of Twitch (`live_feed.go`) | `Gate.Transport` with the ticket of the recording |
 | chat of Twitch, avatars, channel feeds | `Gate.Transport`, chosen per request; no proxy from the environment |
-| `urlcheck` | with a tunnel it resolves and asks through the tunnel. With a proxy it checks written addresses and asks through the proxy, which cannot reach the private network of the server |
+| `urlcheck` | with a tunnel it resolves and asks through the tunnel. With a proxy it checks written addresses and asks through the proxy. What a name leads to is known to the proxy only: one that runs on the server itself, such as `ssh -D`, can be led to services there by a hostile name, as with `proxy` before |
 
 The names of the proxy and of the VPN server themselves are resolved by the machine, because nothing else exists before
 the route. That tells its DNS server which VPN is used, and nothing about videos.
