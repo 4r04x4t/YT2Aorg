@@ -33,6 +33,8 @@ type colab struct {
 	secrets map[string]any
 	// files are what the user picks in the file chooser.
 	files map[string]string
+	// paths are files for the chooser that are no text, by their names.
+	paths map[string]string
 	runs  int
 }
 
@@ -55,7 +57,9 @@ func colabJourney(t *testing.T, notebook string, story func(*world, *colab)) {
 		}
 		t.Skip(reason)
 	}
-	journey(t, 8*time.Minute, func(w *world) { story(w, newColab(w, notebook)) })
+	journey(t, 8*time.Minute, func(w *world) {
+		story(w, newColab(w, filepath.Join(w.kit, deployDir, "colab", notebook)))
+	})
 }
 
 // newColab opens the notebook. The user has stored valid keys.
@@ -68,7 +72,7 @@ func newColab(w *world, notebook string) *colab {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	c := &colab{w: w, name: "first", notebook: filepath.Join(w.kit, deployDir, "colab", notebook), files: map[string]string{},
+	c := &colab{w: w, name: "first", notebook: notebook, files: map[string]string{}, paths: map[string]string{},
 		drive: filepath.Join(w.dir, "google-drive"), python: jupyter()}
 	if err := os.MkdirAll(c.drive, 0o700); err != nil {
 		w.t.Fatal(err)
@@ -158,7 +162,7 @@ func (c *colab) start(steps ...step) *process {
 		return path
 	}
 	stepsFile := write("steps.json", steps)
-	userFile := write("colab-user.json", map[string]any{"secrets": c.secrets, "drive": c.drive, "files": c.files})
+	userFile := write("colab-user.json", map[string]any{"secrets": c.secrets, "drive": c.drive, "files": c.files, "paths": c.paths})
 	// The process namespace is the machine: when its first process is killed,
 	// everything on it stops in the same moment.
 	cmd := exec.Command("sh", "-c", `"$@"; exit $?`, "sh", c.python, filepath.Join(c.w.dir, "colab", "run_notebook.py"),
