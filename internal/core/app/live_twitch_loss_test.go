@@ -145,7 +145,7 @@ func TestTwitchRefusesOneQuestion(t *testing.T) {
 			return ports.LiveRecordResult{}, fmt.Errorf("ask: %w", domain.ErrBotCheck)
 		})
 		result := b.run(Options{})
-		if result.Status != StatusFailed || errors.Is(result.Err, domain.ErrBotCheck) || jobErrorKind(result.Err) != "bot_check" {
+		if result.Status != StatusFailed || errors.Is(result.Err, domain.ErrBotCheck) || jobErrorKind(result.Err) != "rate_limited" {
 			t.Errorf("result %s, %v, kind %q", result.Status, result.Err, jobErrorKind(result.Err))
 		}
 	})

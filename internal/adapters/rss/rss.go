@@ -104,7 +104,7 @@ func (c *Client) Fetch(
 	}
 	if response.StatusCode == http.StatusTooManyRequests {
 		return ports.ChannelFeedResult{}, fmt.Errorf(
-			"fetch channel feed: %w: HTTP status %d", domain.ErrBotCheck, response.StatusCode)
+			"fetch channel feed: %w: HTTP status %d", domain.ErrRateLimited, response.StatusCode)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return ports.ChannelFeedResult{}, fmt.Errorf(

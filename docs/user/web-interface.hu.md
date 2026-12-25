@@ -175,6 +175,8 @@ fájl elérési útját. Bejelentkezés helyett egy másik címet adó `proxy` i
 | A `web login` szerint nem fut kiszolgáló | A kiszolgáló leállt, vagy másik felhasználó alatt fut | Indítsa el, vagy futtassa az üzenetben látható parancsot |
 | A kiszolgáló újraindult, és az oldal eltűnt | A `yt2aorg serve` véget ér, ha bezárják az ablakát | Telepítse szolgáltatásként (1. lépés); ekkor magától elindul |
 | „Megtelt a kiszolgáló lemeze” | A várólista vár, de a már letöltött videók feltöltése folytatódik | Szabadítson fel helyet, vagy [használjon másik lemezt a letöltésekhez](../deploy/server.md#downloads-on-another-disk) (angolul) |
+| „Egy videó sem indul el: az archive.org spamszűrője elutasított egy feltöltést” | Minden további feltöltés ronthat a helyzeten, ezért a várólista Önre vár | Küldje el az archive.org válaszát az info@archive.org címre, majd próbálja újra vagy szakítsa meg azt a feladatot |
+| Bármely más ok, amiért egy feladat vár vagy megállt | A feladat oldala megmondja az okot, a teendőt és azt, hogy mikor folytatódik | Lásd: [Miért áll le, és mikor folytatódik](why-it-stops.hu.md) |
 | Eltűntek a kulcsok, a várólista és a csatornák | A szolgáltatásnak saját mappája van | Lásd [a következő részt](#kezi-inditas-utan) |
 
 <a id="kezi-inditas-utan"></a>

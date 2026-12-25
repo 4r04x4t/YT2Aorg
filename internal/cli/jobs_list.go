@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -86,6 +87,9 @@ func listJobs(cmd *cobra.Command, deps Deps, service JobService, u *ui, flags jo
 			return err
 		}
 	}
+	if err := u.printListedReasons(cmd.OutOrStdout(), jobs, time.Now()); err != nil {
+		return err
+	}
 	return u.printPauses(cmd, service, func(string) bool { return true })
 }
 
@@ -93,6 +97,9 @@ func listJobs(cmd *cobra.Command, deps Deps, service JobService, u *ui, flags jo
 // that makes a job wait or that stopped it, so that such a job stands out
 // among the others. `jobs show` explains it in words.
 func jobReasonKind(job domain.Job) string {
+	if _, waits := app.ArchiveWait(job, time.Now()); waits {
+		return app.ArchiveBusyKind
+	}
 	if job.ErrorKind == "" || slices.Contains(app.ActiveStates(), job.State) {
 		return "-" // while a job runs, the kind is still that of the run before
 	}
@@ -106,7 +113,11 @@ func (u *ui) printQueueState(
 ) (left int, err error) {
 	// The job that met the problem of the server keeps its place, so it is among the
 	// first ones that wait.
-	if held := slices.IndexFunc(shown, app.OnHold); held >= 0 {
+	if refused := u.spamHold(cmd.Context(), service); refused != "" {
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), sanitize(u.stops().SpamHold(refused))+"\n"); err != nil {
+			return 0, err
+		}
+	} else if held := slices.IndexFunc(shown, app.OnHold); held >= 0 {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.jobs.hold", "hint", u.jobHint(shown[held]))+"\n"); err != nil {
 			return 0, err
 		}

@@ -41,3 +41,20 @@ func ReportProgress(ctx context.Context, progress TransferProgress) {
 		report(progress)
 	}
 }
+
+type archiveWaitKey struct{}
+
+// WithArchiveWait returns a context whose uploads tell waits how long they wait
+// before they ask an overloaded archive again. It is called before every such
+// wait, on the goroutine of the upload, and must not block.
+func WithArchiveWait(ctx context.Context, waits func(time.Duration)) context.Context {
+	return context.WithValue(ctx, archiveWaitKey{}, waits)
+}
+
+// ReportArchiveWait passes a wait to the receiver in ctx. It does nothing without
+// one.
+func ReportArchiveWait(ctx context.Context, wait time.Duration) {
+	if waits, ok := ctx.Value(archiveWaitKey{}).(func(time.Duration)); ok && waits != nil {
+		waits(wait)
+	}
+}

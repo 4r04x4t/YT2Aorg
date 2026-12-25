@@ -38,7 +38,7 @@ func (b *Bot) formatTelegramJob(lang string, viewer int64, job domain.Job) strin
 	if note := b.statusNote(lang, viewer, job); note != "" {
 		text += "\n" + note
 	}
-	if job.State == domain.JobBlocked || job.State == domain.JobFailed {
+	if (job.State == domain.JobBlocked || job.State == domain.JobFailed) && job.ErrorKind != app.ArchiveSpamKind {
 		text += "\n" + b.t(lang, "bot.retry_hint", map[string]string{"id": botText(job.ID)})
 	}
 	if page := app.ItemPage(job); job.State == domain.JobDone && page != "" {

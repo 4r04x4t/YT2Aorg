@@ -26,6 +26,12 @@ var (
 	ErrAlreadyArchived = errors.New("already archived")
 	// ErrBotCheck reports a "confirm you're not a bot" block or a rate limit.
 	ErrBotCheck = errors.New("blocked by bot check")
+	// ErrRateLimited is the ErrBotCheck of a site that wants fewer requests and
+	// did not ask for a confirmation. The site is left alone in the same way.
+	ErrRateLimited = refinedError{text: "the site takes no more requests for now", is: ErrBotCheck}
+	// ErrToolMissing reports a program that YT2Aorg needs, such as yt-dlp, and that
+	// is not on this computer any more.
+	ErrToolMissing = errors.New("a program that YT2Aorg needs is missing")
 	// ErrAgeRestricted reports a video that the site shows only to signed-in
 	// users, in most cases because of its age limit.
 	ErrAgeRestricted = errors.New("age-restricted or login-only content needs the cookies of a signed-in account")
@@ -153,3 +159,13 @@ var (
 	// ErrLiveSegmentNotFound reports an unknown live fragment sequence.
 	ErrLiveSegmentNotFound = errors.New("live segment not found")
 )
+
+// refinedError tells more exactly what the error is means, in words of its own.
+type refinedError struct {
+	text string
+	is   error
+}
+
+func (e refinedError) Error() string { return e.text }
+
+func (e refinedError) Unwrap() error { return e.is }

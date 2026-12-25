@@ -84,9 +84,9 @@
 {"want": "age", "site": "pr0gramm", "login_hint": false, "text": "Unverified account cannot access NSFW/NSFL (X)"}
 {"want": "age", "site": "soop", "login_hint": true, "text": "Only users older than 19 are able to watch this video"}
 {"want": "age", "site": "youtube", "login_hint": true, "text": "Sign in to confirm your age. This video may be inappropriate for some users"}
-{"want": "bot", "site": "bilibili", "login_hint": false, "text": "You have exceeded the rate limit. Try again later"}
-{"want": "bot", "site": "damtomo", "login_hint": false, "text": "You are rate-limited. Try again later."}
-{"want": "bot", "site": "instagram", "login_hint": true, "text": "The webpage request was redirected to the login page. You have exceeded the rate-limit for accessing posts anonymously"}
+{"want": "rate", "site": "bilibili", "login_hint": false, "text": "You have exceeded the rate limit. Try again later"}
+{"want": "rate", "site": "damtomo", "login_hint": false, "text": "You are rate-limited. Try again later."}
+{"want": "rate", "site": "instagram", "login_hint": true, "text": "The webpage request was redirected to the login page. You have exceeded the rate-limit for accessing posts anonymously"}
 {"want": "bot", "site": "youtube", "login_hint": true, "text": "Sign in to confirm you’re not a bot"}
 {"want": "login", "site": "10play", "login_hint": true, "text": "Login required to access this video"}
 {"want": "login", "site": "atresplayer", "login_hint": true, "text": "This video is only available for registered users"}

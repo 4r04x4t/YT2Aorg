@@ -353,7 +353,18 @@ the file in the item yet, it first waits for archive.org to list it, up to 24 ho
 | archive.org has not listed all uploaded files yet, or does not answer after a complete upload | Looks again after 1 to 30 minutes, without asking the video's site. 24 hours after the upload it blocks the job when a file that archive.org accepted is still not listed (only `yt2aorg jobs retry` or a retry button sends it again), or when the item is still not proven to be its own |
 | The data cap of this period is used up | Runs again when the next period starts, or after you have raised `data_cap.limit` and restarted the server |
 | A site asks for a bot check | Leaves the site alone for one to two hours (Twitch: 5 to 10 minutes), up to 24 hours when it happens again. The log says `queue paused` with the site and the time, and `queue goes on after a pause` when a video got through; every chat with waiting jobs is told once. `yt2aorg jobs list` shows the pause below the jobs. It survives a restart, and chats that were not told before are told then |
+| A site wants fewer requests (`rate_limited`) | The same as after a bot check |
+| archive.org's spam check refuses an upload | Blocks the job and starts no other one, because every further upload could make that worse. The log says `the queue is on hold`, and the web interface, `/queue` and `yt2aorg jobs list` name the job. Send archive.org's answer to info@archive.org; the queue goes on after `yt2aorg jobs retry <id>` or `yt2aorg jobs cancel <id>` |
+| archive.org keeps refusing one upload, or accepts a file and does not list it | Blocks that job alone. It is sent again only after `yt2aorg jobs retry <id>` |
+| archive.org is too busy during an upload | The upload waits for up to 24 hours and goes on by itself. The job says when the next try is |
+| archive.org takes no new items of your account in a collection | The videos of that collection wait, and one tries again every 6 hours. `yt2aorg jobs change-collection <old> <new>` moves them to another one |
+| A video needs a login | The job waits (`needs_session`) and starts by itself when a login that works is saved. While a login rests after a bot check, the job waits until it may be used again |
+| yt-dlp or another program disappears | The video fails with `tool_missing` and is tried again like any other failure. `yt2aorg setup` installs it |
+| The server is killed during every attempt at a video | The job fails with `attempts_exhausted`. Find out why, then retry it |
+| The server is told to stop | Running jobs go back into the queue. The log and the terminal say so, and so does the message of the job in Telegram |
 | The video needs more than the whole data cap | Blocks the job at once; raise `data_cap.limit`, restart the server, then retry the job |
+
+[Why it stops, and when it goes on](../user/why-it-stops.md) lists every reason with what you can do.
 
 These waits do not count as attempts. `yt2aorg jobs show <id>` shows the reason and the next run, and
 the message of a job in Telegram says until when it is paused and why. Rejected keys do not stop live

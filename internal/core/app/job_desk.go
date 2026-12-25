@@ -227,6 +227,9 @@ func (d *JobDesk) Problem(actor Actor, job domain.Job) *JobProblem {
 		}
 	case domain.JobBlocked, domain.JobNeedsSession, domain.JobFailed:
 	default:
+		if !job.Options.ArchiveBusyUntil.IsZero() && waitsForArchive(job, d.now()) {
+			return &JobProblem{Key: ArchiveBusyKind, Continues: true}
+		}
 		return nil
 	}
 	if actor.Admin() {

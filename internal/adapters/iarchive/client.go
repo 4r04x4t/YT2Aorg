@@ -675,7 +675,7 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 	}
 	patient := upload && state.afterBusy && c.retry.BusyPatience > 0
 	if patient && (failed.status == http.StatusTooManyRequests || x.overloaded(ctx)) {
-		return c.waitForRoom(req, state, failed)
+		return c.waitForRoom(ctx, req, state, failed)
 	}
 	state.failures++
 	if patient {
@@ -711,7 +711,7 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 // A busy answer shows that the archive is there and only has no room, so the
 // failures before it are over and their count starts again. The request still
 // ends: every busy answer uses up some of the patience.
-func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure) (time.Duration, error) {
+func (c *Client) waitForRoom(ctx context.Context, req *http.Request, state *attempts, failed failure) (time.Duration, error) {
 	left := c.retry.BusyPatience - state.waited
 	if left <= 0 {
 		return 0, state.mark(fmt.Errorf("%s %s: %w: waited %s in %d tries: %w",
@@ -726,6 +726,7 @@ func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure)
 			Wait: wait, Waited: state.waited, Patience: c.retry.BusyPatience, Try: state.tries,
 		})
 	}
+	ports.ReportArchiveWait(ctx, wait)
 	state.waited += wait
 	return wait, nil
 }

@@ -51,6 +51,11 @@ func runServe(cmd *cobra.Command, deps Deps, u *ui, flags serveFlags) error {
 		return errors.New(u.t("cli.serve.not_ready"))
 	}
 	err = deps.Serve(cmd.Context(), cfg, paths)
+	if cmd.Context().Err() != nil {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), u.t("stop.server"))
+	} else if err != nil {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), u.t("stop.server_failed"))
+	}
 	// Only the stop signal makes a cancellation a normal end.
 	if errors.Is(err, context.Canceled) && cmd.Context().Err() != nil {
 		return nil

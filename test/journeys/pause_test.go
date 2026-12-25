@@ -45,7 +45,7 @@ func TestPausedQueue(t *testing.T) {
 			w.pressArchive(member, preview)
 		}
 
-		const paused = "youtube.com asked for a bot check, so this server does not contact it before"
+		const paused = "youtube.com asked for a bot check or for fewer requests, so this server does not contact it before"
 		w.eventually(time.Minute, "the news about the pause", func() error {
 			_, err := w.telegram.find(member, paused)
 			return err

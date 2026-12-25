@@ -502,7 +502,7 @@ func TestColabWrongCollection(t *testing.T) {
 		corrected := form(false)
 		corrected.Form["collection"] = "test_collection"
 		shown := c.run(ready(wrong, corrected)...)
-		w.expect("the wrong collection", shown[2], "Your account may not add items to this collection", "Archived in this run: 0",
+		w.expect("the wrong collection", shown[2], "your archive.org account may not add items to this collection", "Archived in this run: 0",
 			"Still waiting: 1", "Choose another collection")
 		w.expect("the right one", shown[3], "Collection: test_collection.", "Archived in this run: 2")
 		if n := w.site.count("GET media colabColl02"); n != 1 {
@@ -577,7 +577,7 @@ func TestColabWhatPeoplePaste(t *testing.T) {
 		w.expect("no collection", shown[4], "A collection mező üres", "archive: error")
 		w.expect("the title of a collection", shown[5], "Ez nem egy gyűjtemény neve: „Community Video”")
 		w.expect("the address of a collection", shown[6], "Gyűjtemény: opensource_movies.", "Új videók ebben a tervben: 1")
-		w.expect("videos that cannot be archived", shown[7], "A videó privát, ezért kimarad", "Az adás még nem ért véget", "Nincs mit feltölteni")
+		w.expect("videos that cannot be archived", shown[7], "privát videó", "az adás még nem ért véget", "ha az adás véget ért", "Nincs mit feltölteni")
 		w.expect("no limit", shown[8], "A korlát legalább 1 legyen")
 		w.expect("a cancelled file chooser", shown[9], "Nem választott fájlt, ezért semmi sem történt", "archive: error")
 		if got := w.archive.identifiers(); len(got) != 0 {
@@ -651,11 +651,11 @@ func TestColabLongList(t *testing.T) {
 		}
 		shown = c.run(ready(channel(true, true), channel(false, true))...)
 		w.expect("the exact plan", shown[2], "New videos in this plan: 3", "Not archived: https://www.youtube.com/watch?v=colabLong02",
-			"The video is only shown to signed-in adults")
+			"the site shows it only to signed-in adults", "This notebook does not sign in to video sites")
 		if planned := looks(); planned < 5 || strings.Contains(shown[2], "was looked at") {
 			t.Errorf("%d looks:\n%s", planned, shown[2])
 		}
-		w.expect("the upload", shown[3], "Archived in this run: 3", "The video is only shown to signed-in adults",
+		w.expect("the upload", shown[3], "Archived in this run: 3", "the site shows it only to signed-in adults", "This notebook does not sign in to video sites",
 			"Waiting for a login, which this notebook does not have: 1", "The limit left something out")
 		for _, id := range []string{"colabLong01", "colabLong03", "colabLong04"} {
 			checkItem(w, "youtube-"+id, id)
@@ -674,9 +674,9 @@ func TestColabDisk(t *testing.T) {
 		w.site.publish(video{id: "colabHuge01", title: "Huge video", files: []string{bigVideo}, size: 300 << 30}, video{id: "colabHuge02", title: "Short video"})
 		huge, short := watchURL("colabHuge01"), watchURL("colabHuge02")
 		shown := c.run(ready(form(true, huge, short), form(false, huge, short))...)
-		w.expect("the plan", shown[2], "Not archived: Huge video", "needs more space than the disk", "New videos in this plan: 1",
+		w.expect("the plan", shown[2], "Failed: Huge video", "it needs more free disk space than this computer has", "from your own server or a computer at home", "New videos in this plan: 1",
 			"Not archived because of a problem (see above): 1")
-		w.expect("the upload", shown[3], "needs more space than the disk", "Archived in this run: 1", "Videos that were not archived: 1")
+		w.expect("the upload", shown[3], "it needs more free disk space than this computer has", "from your own server or a computer at home", "Archived in this run: 1", "Videos that were not archived: 1")
 		if n := strings.Count(shown[3], "Huge video"); n != 1 || strings.Contains(shown[3], "Tried again later") {
 			t.Errorf("the huge video was tried again:\n%s", shown[3])
 		}

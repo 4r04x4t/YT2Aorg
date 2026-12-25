@@ -2,7 +2,7 @@
   import { botCheckGuide } from '../docs.js';
   import { itemAddress } from '../format.js';
   import { hasText, language, moment, n, t } from '../language.svelte.js';
-  import { botTakesLogin, explain, hasGap, isActive, needsUser, waiting } from '../problem.js';
+  import { botTakesLogin, explain, hasGap, isActive, needsUser, waiting, whileWaiting } from '../problem.js';
   import { status } from '../state/server.svelte.js';
   import { session } from '../state/session.svelte.js';
   import CommandBox from './CommandBox.svelte';
@@ -19,11 +19,8 @@
   const hour = 3_600_000;
   const problem = $derived(explain(job, session.isAdmin, hasText));
   const plan = $derived(waiting(job, status.server, Date.now(), session.isAdmin));
-  const checked = $derived(job.problem?.key === 'bot_check' && session.isAdmin);
-  /** Waiting alone neither frees the disk nor opens a collection. */
-  const repair = $derived(
-    ['space', 'archive_access'].includes(job.problem?.key ?? '') ? problem?.step : null
-  );
+  const checked = $derived(['bot_check', 'rate_limited'].includes(job.problem?.key ?? '') && session.isAdmin);
+  const advice = $derived(job.problem ? whileWaiting(job.problem.key, session.isAdmin, hasText) : null);
   const item = $derived(itemAddress(job.item_url));
   const stopped = $derived(needsUser(job));
   const young = $derived(job.finished_at !== null && Date.now() - Date.parse(job.finished_at) < hour);
@@ -34,6 +31,12 @@
 {#if isActive(job)}
   <div class="panel padded stack">
     <JobProgress {job} full />
+    {#if plan && problem}
+      <Notice severity="warning" title={t(problem.reason)}>
+        <p>{t(plan.key, plan.time ? { time: moment(plan.time) } : {})}</p>
+        {#if advice}<p><strong>{t('web.common.next_step')}</strong> {t(advice)}</p>{/if}
+      </Notice>
+    {/if}
     {#if live}
       <div class="stack tight">
         {#if live.parts_uploaded}<p>{n('web.job.live.parts', live.parts_uploaded)}</p>{/if}
@@ -51,6 +54,7 @@
       <p><OuterLink href={item}>{t('web.job.fact.item')}</OuterLink></p>
     {/if}
     {#if problem.step}<p><strong>{t('web.common.next_step')}</strong> {t(problem.step)}</p>{/if}
+    {#if job.state !== 'needs_session'}<p>{t('web.job.never')}</p>{/if}
     {#if problem.login && problem.command}<p>{t('web.problem.login.command')}</p>{/if}
     {#if problem.command}<div class="command"><CommandBox command={problem.command} /></div>{/if}
     {#if problem.login && inBot}
@@ -68,8 +72,8 @@
 {:else if plan}
   <Notice severity={problem ? 'warning' : 'info'} title={problem ? t(problem.reason) : undefined}>
     <p>{t(plan.key, plan.time ? { time: moment(plan.time) } : {})}</p>
-    {#if repair}
-      <p><strong>{t('web.common.next_step')}</strong> {t(repair)}</p>
+    {#if advice}
+      <p><strong>{t('web.common.next_step')}</strong> {t(advice)}</p>
       {#if problem?.command}<div class="command"><CommandBox command={problem.command} /></div>{/if}
     {/if}
     {#snippet actions()}

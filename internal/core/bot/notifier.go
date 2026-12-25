@@ -49,6 +49,9 @@ func (b *Bot) progressText(lang string, job domain.Job) string {
 	if b.waiting(job) {
 		return aboutJob(job) + b.waitingText(lang, job.UserID, job)
 	}
+	if note := b.archiveWait(lang, job); note != "" {
+		return note
+	}
 	key := string(job.State)
 	if job.Kind == domain.JobLive && job.State == domain.JobDownloading {
 		key = "recording"
@@ -57,7 +60,16 @@ func (b *Bot) progressText(lang string, job domain.Job) string {
 	if job.Identifier == "" {
 		name = botURL(job.URL) // the user may want to open it
 	}
-	return b.t(lang, "bot.progress."+key, map[string]string{"name": name}) + b.recordingNote(lang, job)
+	return b.t(lang, "bot.progress."+key, map[string]string{"name": name}) + b.recordingNote(lang, job) + b.queuedNote(lang, job)
+}
+
+// queuedNote says why a job is in the queue again although nothing keeps it from its turn,
+// for example because the server was stopped.
+func (b *Bot) queuedNote(lang string, job domain.Job) string {
+	if job.State != domain.JobQueued || job.ErrorKind == "" {
+		return ""
+	}
+	return "\n" + b.statusNote(lang, job.UserID, job)
 }
 
 // Complete implements ports.Notifier and ends the editable progress message
@@ -109,7 +121,7 @@ func (b *Bot) completionText(lang string, job domain.Job) string {
 	case domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession:
 		return aboutJob(job) + b.statusNote(lang, job.UserID, job)
 	default:
-		return aboutJob(job) + b.failedText(lang, job.UserID, job)
+		return aboutJob(job) + b.failedText(lang, job.UserID, job) + "\n" + b.t(lang, "bot.never")
 	}
 }
 

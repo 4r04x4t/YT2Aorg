@@ -64,7 +64,7 @@
     <section class="stack">
       <h2>{t('web.overview.attention')}</h2>
       <ul class="stack" role="list">
-        {#each data.notices as notice (`${notice.code} ${notice.params.site ?? ''}`)}
+        {#each data.notices as notice (`${notice.code} ${notice.params.site ?? notice.params.reasons ?? ''}`)}
           <li><NoticeRow {notice} solved={overview.reload} /></li>
         {/each}
       </ul>

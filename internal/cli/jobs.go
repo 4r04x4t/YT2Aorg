@@ -332,8 +332,8 @@ func (u *ui) waitingReason(job domain.Job) string {
 		return u.t("cli.jobs.reason.upload_pending")
 	case "data_cap":
 		return u.t("cli.jobs.reason.data_cap_wait", "time", formatJobTime(job.NotBefore))
-	case "bot_check":
-		return u.t("cli.jobs.reason.bot_check", "time", formatJobTime(job.NotBefore))
+	case "bot_check", "rate_limited":
+		return u.t("cli.jobs.reason."+job.ErrorKind, "time", formatJobTime(job.NotBefore))
 	case app.ArchiveBusyKind:
 		return u.t("cli.jobs.reason." + job.ErrorKind)
 	case app.ArchiveBusyPartialKind:
@@ -402,7 +402,7 @@ func newJobsShowCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), u.formatJobDetail(service, job))
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), u.formatJobDetail(cmd.Context(), service, job))
 				return err
 			})
 		},
@@ -487,7 +487,7 @@ func runJobs(cmd *cobra.Command, deps Deps, configPath string, run func(JobServi
 	return run(service)
 }
 
-func (u *ui) formatJobDetail(service JobService, job domain.Job) string {
+func (u *ui) formatJobDetail(ctx context.Context, service JobService, job domain.Job) string {
 	detail := formatJobState(u, job)
 	if extras := u.savedExtras(job); extras != "" {
 		detail += "\n" + sanitize(extras)
@@ -495,9 +495,11 @@ func (u *ui) formatJobDetail(service JobService, job domain.Job) string {
 	if u.shortened(job) {
 		detail += "\n" + u.t("cli.jobs.detail_original", "error", sanitize(job.ErrorMessage))
 	}
-	if hint := u.jobHint(job); hint != "" {
+	hint := u.jobHint(job)
+	if hint != "" {
 		detail += "\n" + u.t("cli.hint", "text", hint)
 	}
+	detail += u.stopDetail(job, hint, u.spamHold(ctx, service), time.Now())
 	if job.State == domain.JobCancelled && job.Kind == domain.JobLive {
 		detail += "\n" + u.t("cli.jobs.cancelled_live", "id", sanitize(job.ID))
 	}

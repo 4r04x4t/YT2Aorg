@@ -218,7 +218,10 @@ See [Comments and chat replays](comments-and-chat.md).
 |---|---|
 | 0 | every video was archived or skipped on purpose |
 | 1 | the command could not run (bad option, configuration, missing yt-dlp) |
-| 3 | at least one video failed or is blocked; for `check` and `setup`: a required part is missing |
+| 3 | at least one video failed, is blocked or is left for later; for `check` and `setup`: a required part is missing |
+
+The code does not say why. The last lines of the output do, and with `--json` the line of the type `end`. A stopped
+`yt2aorg serve` ends with 0. All reasons are in [Why it stops, and when it goes on](why-it-stops.md).
 
 ## Language
 

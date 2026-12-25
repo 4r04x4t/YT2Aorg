@@ -102,7 +102,8 @@ func texts(language string) (map[string]string, error) {
 		return nil, err
 	}
 	found["language"] = language
-	return found, nil
+	found["stops"], err = stopTexts(language)
+	return found, err
 }
 
 func render(language string) ([]byte, error) {
@@ -205,10 +206,13 @@ func fill(line string, texts map[string]string, code bool) (string, error) {
 }
 
 // literal writes text as a Python string. JSON strings are valid Python.
-func literal(text string) (string, error) {
+func literal(text string) (string, error) { return jsonText(text) }
+
+// jsonText writes value as JSON that people can read.
+func jsonText(value any) (string, error) {
 	var out strings.Builder
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
-	err := encoder.Encode(text)
+	err := encoder.Encode(value)
 	return strings.TrimSuffix(out.String(), "\n"), err
 }

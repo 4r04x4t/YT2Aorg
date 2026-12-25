@@ -19,7 +19,8 @@ const forAdmins = new Set([
   'private_content',
   'kept_private',
   'session_unreadable',
-  'attempts_exhausted'
+  'attempts_exhausted',
+  'tool_missing'
 ]);
 
 /** A login solves these. Whoever uses the Telegram bot adds it there, an administrator also on the server. */
@@ -83,14 +84,24 @@ export function explain(job, isAdmin, exists) {
 }
 
 /**
+ * What helps when a job has stopped.
+ * @param {string} key
+ * @param {boolean} isAdmin
+ * @returns {string} key of a text
+ */
+export function stepFor(key, isAdmin) {
+  if (!isAdmin && key === 'generic') return 'web.problem.generic_user.step';
+  if (!isAdmin && forAdmins.has(key)) return 'web.problem.admin_step';
+  return `web.problem.${key}.step`;
+}
+
+/**
  * @param {string} key
  * @param {boolean} isAdmin
  * @returns {Explanation}
  */
 function plain(key, isAdmin) {
-  let step = `web.problem.${key}.step`;
-  if (!isAdmin && key === 'generic') step = 'web.problem.generic_user.step';
-  if (!isAdmin && forAdmins.has(key)) step = 'web.problem.admin_step';
+  const step = stepFor(key, isAdmin);
   return {
     reason: `web.problem.${key}.reason`,
     step,
@@ -134,10 +145,13 @@ export const botTakesLogin = (job, session, server) =>
  * @returns {{key: string, time: string | null} | null}
  */
 export function waiting(job, server, now, withAdvice = false) {
+  // The upload of a running job waits for the overloaded archive.
+  if (isActive(job) && job.problem && job.next_run_at) {
+    return { key: 'web.job.archive_busy', time: job.next_run_at };
+  }
   if (job.state !== 'queued') return null;
-  if (job.problem?.on_hold) return { key: 'web.job.on_hold', time: null };
-  if (server && !server.ready) return { key: 'web.job.waiting_setup', time: null };
-  if (server?.queue === 'held') return { key: 'web.job.on_hold', time: null };
+  const stopped = heldBy(job, server);
+  if (stopped) return { key: stopped, time: null };
   if (job.next_run_at && Date.parse(job.next_run_at) > now) {
     if (losesStream(job)) return { key: 'web.job.stream_lost', time: job.next_run_at };
     return { key: laterText(job.problem?.key, withAdvice), time: job.next_run_at };
@@ -146,11 +160,24 @@ export function waiting(job, server, now, withAdvice = false) {
 }
 
 /**
+ * What keeps every job from starting, so that there is no time to name.
+ * @param {Job} job
+ * @param {ServerState | null} server
+ * @returns {string | null} key of a text
+ */
+function heldBy(job, server) {
+  if (server?.ready && server.hold === 'archive_spam') return 'web.job.on_hold_spam';
+  if (job.problem?.on_hold) return 'web.job.on_hold';
+  if (server && !server.ready) return 'web.job.waiting_setup';
+  return server?.queue === 'held' ? 'web.job.on_hold' : null;
+}
+
+/**
  * Whether nobody can fetch later what is not recorded now: Twitch keeps such a stream not at all.
  * @param {Job} job
  */
 function losesStream({ kind, site, problem }) {
-  const waits = ['bot_check', 'live_interrupted'].includes(problem?.key ?? '');
+  const waits = ['bot_check', 'rate_limited', 'live_interrupted'].includes(problem?.key ?? '');
   return waits && kind === 'live' && /(^|\.)twitch\.tv$/.test(site);
 }
 
@@ -159,6 +186,29 @@ function laterText(problem, withAdvice) {
   if (!problem) return 'web.job.waiting_until';
   if (problem === 'data_cap') return 'web.job.paused_until';
   return problem === 'bot_check' && withAdvice ? 'web.job.site_paused' : 'web.job.retries_at';
+}
+
+/** Only somebody with access to the server can make these waits shorter. */
+const repairs = new Set([
+  'archive_access',
+  'archive_keys',
+  'cookies_file',
+  'data_cap',
+  'disk_full',
+  'space',
+  'tool_missing'
+]);
+
+/**
+ * What somebody can do while a job waits, which is not what helps when it has stopped.
+ * @param {string} problem
+ * @param {boolean} isAdmin
+ * @param {(key: string) => boolean} exists
+ * @returns {string} key of a text
+ */
+export function whileWaiting(problem, isAdmin, exists) {
+  if (!isAdmin && repairs.has(problem)) return 'web.wait.admin';
+  return exists(`web.wait.${problem}`) ? `web.wait.${problem}` : 'web.wait.default';
 }
 
 /** @typedef {'check' | 'download' | 'record' | 'upload' | 'verify' | 'done'} StepName */

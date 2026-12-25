@@ -71,6 +71,7 @@ Details: [PLAN.md](PLAN.md).
 - [Getting started](docs/user/getting-started.md)
 - [Web interface](docs/user/web-interface.md) ([magyarul](docs/user/web-interface.hu.md)),
   [Telegram bot](docs/user/telegram-bot.md), [Google Colab](docs/deploy/colab.md)
+- [Why it stops, and when it goes on](docs/user/why-it-stops.md) ([magyarul](docs/user/why-it-stops.hu.md))
 - [Watched channels](docs/user/channels.md), [Sites](docs/user/sites.md), [Twitch](docs/user/twitch.md)
 - [Comments and chat replays](docs/user/comments-and-chat.md),
   [Videos that need a login](docs/user/login-sessions.md)

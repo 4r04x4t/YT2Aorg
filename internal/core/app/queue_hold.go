@@ -58,11 +58,11 @@ func serverProblemOf(err error) (serverProblem, bool) {
 // OnHold reports a queued job that waits until the server is repaired. It has no
 // time to name: it goes on when the problem is solved, and so does the whole queue.
 func OnHold(job domain.Job) bool {
-	switch job.ErrorKind {
-	case archiveKeysKind, cookiesFileKind, diskFullKind:
-		return job.State == domain.JobQueued
-	}
-	return false
+	return job.State == domain.JobQueued && holdsQueue(job.ErrorKind)
+}
+
+func holdsQueue(kind string) bool {
+	return kind == archiveKeysKind || kind == cookiesFileKind || kind == diskFullKind
 }
 
 // QueueHold keeps the video jobs of one process in the queue while the server
@@ -87,6 +87,8 @@ type QueueHold struct {
 	reviewed bool
 	// worked are the collections whose last answer was that they took a video.
 	worked map[string]bool
+
+	spam spamWatch
 }
 
 // place holds the queue. It returns true when it was not held for this problem

@@ -175,7 +175,15 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 			err = errors.Join(err, closer.Close())
 		}
 	}()
-	return runServerComponents(ctx, components)
+	err = runServerComponents(ctx, components)
+	const next = "jobs that were in work are in the queue again and go on when the server runs again"
+	if ctx.Err() != nil {
+		logger.Info("server stopped", "reason", "it was told to stop", "goes_on", next, "help", "start it again with `yt2aorg serve`")
+	} else if err != nil {
+		logger.Error("server stopped", "reason", "a part of it failed", "error", withoutAddresses(err.Error()),
+			"goes_on", next, "help", "solve the problem, then start it again with `yt2aorg serve`")
+	}
+	return err
 }
 
 func (w *wiring) buildServer(

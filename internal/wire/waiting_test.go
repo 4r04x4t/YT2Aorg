@@ -142,7 +142,7 @@ func (s *blockedServer) observer() ServerComponent {
 // told returns the messages about a paused site.
 func (s *blockedServer) told() []string {
 	return slices.DeleteFunc(s.chat.snapshot(), func(text string) bool {
-		return !strings.Contains(text, "asked for a bot check, so this server")
+		return !strings.Contains(text, "asked for a bot check or for fewer requests, so this server")
 	})
 }
 

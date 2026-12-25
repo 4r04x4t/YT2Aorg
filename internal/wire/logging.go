@@ -18,7 +18,8 @@ func logArchiveWait(logger *slog.Logger) func(iarchive.BusyNotice) {
 	return func(n iarchive.BusyNotice) {
 		logger.Warn("archive.org is overloaded, the upload waits",
 			"url", n.URL, "status", n.Status, "code", n.Code, "reason", n.Reason, "try", n.Try,
-			"wait", n.Wait.Round(time.Second), "waited", n.Waited.Round(time.Second), "patience", n.Patience)
+			"wait", n.Wait.Round(time.Second), "waited", n.Waited.Round(time.Second), "patience", n.Patience,
+			"help", "you do not have to do anything; the upload goes on by itself after each wait")
 	}
 }
 

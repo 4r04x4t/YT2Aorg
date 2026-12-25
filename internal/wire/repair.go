@@ -245,7 +245,7 @@ func (p place) job(job domain.Job, problem string) string {
 		return p.command("jobs", "retry", "--item-is-mine", job.ID)
 	case "age", app.ProblemSessionAge:
 		return p.addLogin(job, "--age-verified")
-	case app.ProblemSessionLogin, "bot_check":
+	case app.ProblemSessionLogin, "bot_check", "rate_limited":
 		return p.addLogin(job)
 	case app.ProblemSessionMember:
 		return p.addLogin(job, "--member")

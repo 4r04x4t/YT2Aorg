@@ -40,7 +40,7 @@ const (
 // which only a skipped job has.
 func ProblemKeys() []string {
 	return []string{
-		"bot_check", "age", ProblemUnverified, ProblemMembersOnly, ProblemSubscribersOnly, ProblemPrivate,
+		pausedKind, rateLimitedKind, "tool_missing", "age", ProblemUnverified, ProblemMembersOnly, ProblemSubscribersOnly, ProblemPrivate,
 		"access_unclear", ProblemKeptPrivate, ProblemSessionAge, ProblemSessionLogin, ProblemSessionMember,
 		"session_rests", "session_unreadable", "login_exposed", "unavailable", "upload_lost", "site_unreachable",
 		"space", ProblemDiskFull, "data_cap", ProblemArchiveKeys, "archive_access", "identifier_taken",

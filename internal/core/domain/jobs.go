@@ -72,6 +72,9 @@ type JobOptions struct {
 	// accepted and never listed. A live job sends nothing that was accepted
 	// later; a video job notes it in Upload instead.
 	Resend time.Time `json:"resend,omitzero"`
+	// ArchiveBusyUntil is when the upload under way asks the overloaded archive.org
+	// again. It counts only while the job runs and the time is not over.
+	ArchiveBusyUntil time.Time `json:"archive_busy_until,omitzero"`
 }
 
 // Durable returns a job snapshot without machine-local credentials.

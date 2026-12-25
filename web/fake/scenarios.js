@@ -121,6 +121,25 @@ function held(api) {
   api.nextJob = 20;
 }
 
+/** archive.org's spam check has refused an upload, and other jobs wait for reasons of their own. */
+function refused(api) {
+  const now = api.now();
+  api.hold = 'archive_spam';
+  const spam = makeProblemJob(now, 1, 'archive_spam', { title: 'Refused video', state: 'blocked' });
+  const rests = makeJob(now, 2, { title: 'Behind a login', attempts: 1, next_run_at: iso(now, 7200) });
+  rests.problem = { ...makeProblem('session_rests', rests), continues: true };
+  const unreachable = makeJob(now, 3, { title: 'No answer', attempts: 1, next_run_at: iso(now, 600) });
+  unreachable.problem = { ...makeProblem('site_unreachable', unreachable), continues: true };
+  const overloaded = makeJob(now, 4, {
+    title: 'Busy upload',
+    state: 'uploading',
+    next_run_at: iso(now, 600)
+  });
+  overloaded.problem = { ...makeProblem('archive_busy', overloaded), continues: true };
+  api.jobs = [spam, rests, unreachable, makeJob(now, 5, { title: 'Next in line' }), overloaded];
+  api.nextJob = 20;
+}
+
 function attention(api) {
   const now = api.now();
   /** @type {Record<string, string>} */
@@ -253,6 +272,7 @@ export const scenarios = {
   empty: () => {},
   busy,
   held,
+  refused,
   attention,
   lost_part: lostPart,
   large,

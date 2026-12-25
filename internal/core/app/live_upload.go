@@ -283,14 +283,14 @@ func (r *liveRun) sendSegment(ctx context.Context, item domain.Item) error {
 	}
 	r.emit(EventUploading, r.result)
 	if !create {
-		return r.Archive.Append(ctx, item)
+		return r.Archive.Append(r.tellWaits(ctx), item)
 	}
 	creating := r.state.Creating
 	r.state.Creating = true
 	if err := r.saveState(); err != nil {
 		return err
 	}
-	err = r.Archive.Upload(ctx, item)
+	err = r.Archive.Upload(r.tellWaits(ctx), item)
 	if errors.Is(err, domain.ErrNothingUploaded) && !creating {
 		// Nothing was stored, so an item that appears later is not this job's.
 		r.state.Creating = false

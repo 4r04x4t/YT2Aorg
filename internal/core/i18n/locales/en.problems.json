@@ -23,7 +23,7 @@
   "bot.reason_item_busy": "Another yt2aorg command on the server is archiving this video, or has just sent it to archive.org.",
   "bot.step_item_busy": "You do not have to do anything. The job looks again by itself.",
   "cli.reason.dry_run_plan": "this was only a dry run; nothing was uploaded",
-  "cli.reason.site_paused": "{site} asked for a bot check, so nobody asks it before {time}; add this channel or list again after that",
+  "cli.reason.site_paused": "{site} asked for a bot check or for fewer requests, so nobody asks it before {time}; add this channel or list again after that",
   "cli.jobs.refused": "Not queued: {url}\n  Reason: {reason}",
   "cli.jobs.exists_refused": "Not queued: {url} already has job {id}, which is blocked and does not run by itself.\n  Reason: archive.org takes no new items of your account in the collection {collection}\n  To move all its videos to another collection, for example opensource_movies, run: yt2aorg jobs change-collection {collection} opensource_movies",
   "cli.hint.archive_access_job": "your archive.org account may not add items to the collection {collection}. To move all its videos to another one, for example opensource_movies: yt2aorg jobs change-collection {collection} opensource_movies. Or ask archive.org for access; then run: yt2aorg jobs retry {id}",

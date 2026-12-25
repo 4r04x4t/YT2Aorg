@@ -26,9 +26,9 @@ func TestJobsAddNamesWhatItCannotQueue(t *testing.T) {
 	until := time.Now().Add(50 * time.Minute)
 	for lang, want := range map[string][]string{
 		"en": {"Queued 1 job(s).", "Not queued: " + gone + "\n  Reason: ", "Not queued: not a link\n",
-			"Not queued: " + channel + "\n  Reason: youtube.com asked for a bot check, so nobody asks it before " + formatJobTime(until)},
+			"Not queued: " + channel + "\n  Reason: youtube.com asked for a bot check or for fewer requests, so nobody asks it before " + formatJobTime(until)},
 		"hu": {"1 feladat sorba állítva.", "Nem került sorba: " + gone + "\n  Oka: eltávolították, privát, vagy innen nem érhető el", "Nem került sorba: not a link\n",
-			"youtube.com webhely robotellenőrzést kért, ezért eddig senki sem kérdezi: " + formatJobTime(until)},
+			"youtube.com webhely robotellenőrzést kért, vagy kevesebb kérést szeretne, ezért eddig senki sem kérdezi: " + formatJobTime(until)},
 	} {
 		service := &fakeJobService{added: []domain.Job{{ID: "new", URL: vURL, State: domain.JobQueued}}, left: &app.UnqueuedLinksError{Links: []app.UnqueuedLink{
 			{URL: gone, Err: fmt.Errorf("yt-dlp: %w", domain.ErrUnavailable)},

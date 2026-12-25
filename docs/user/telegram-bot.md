@@ -191,8 +191,17 @@ of yt-dlp or the server are never sent; an administrator can read them with
 | another video may just have been uploaded under the same item name | retry in a few hours |
 | an item with the same public address may hold this video or another one | open the linked item and compare |
 | the link is a direct link to a media file with a signature or token | send the address of the page that shows the video |
+| the site wants fewer requests | wait some hours, then retry |
+| archive.org's spam check refused the upload | do not retry it yet: the administrator sends archive.org's answer to info@archive.org. Until the job is retried or cancelled, no other video starts, and `/queue` says so to everybody |
+| archive.org keeps refusing this upload, or accepted a file and does not list it | the administrator looks at archive.org's answer, or at the item, before anybody retries |
+| archive.org is too busy | nothing to do: the job goes on by itself, also when the upload waits in the middle |
+| the recording of a stream broke off | retry while the stream still runs |
+| the server was stopped | nothing to do: the job starts by itself when the server runs again |
 | an item on archive.org may not be ours | open the linked item and decide; it is never overwritten |
 | the item holds a video or audio file that the site no longer delivers | open the linked item; if it is not complete, remove the named file there, then retry |
+
+Every message about a job that has stopped says that it does not go on by itself. All reasons are in
+[Why it stops, and when it goes on](why-it-stops.md).
 
 An upload that was interrupted continues by itself, and **Retry** continues it too. Archive.org can need
 hours to list new files. The job waits for that, for at most 24 hours after the upload, and `/job` says

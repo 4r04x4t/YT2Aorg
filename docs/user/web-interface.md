@@ -168,6 +168,8 @@ where `config.yaml` says, the server starts all the same, and the setup page nam
 | `web login` says that no server is running | The server has stopped, or it runs for another user | Start it, or use the command that the message shows |
 | The server was restarted and the page is gone | `yt2aorg serve` ends when its window is closed | Install it as a service (step 1); then it starts by itself |
 | "The disk of the server is full" | The queue waits, and videos that are downloaded already are still uploaded | Free up space, or [download to another disk](../deploy/server.md#downloads-on-another-disk) |
+| "No video starts: archive.org's spam check refused an upload" | Every further upload could make it worse, so the queue waits for you | Send archive.org's answer to info@archive.org, then try that job again or cancel it |
+| Any other reason why a job waits or has stopped | The page of the job names the cause, the next step and when it goes on | See [Why it stops, and when it goes on](why-it-stops.md) |
 | Keys, queue and channels are gone | The service has its own folder | See [the next section](#from-a-server-started-by-hand-to-a-service) |
 
 ## From a server started by hand to a service

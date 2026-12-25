@@ -19,8 +19,11 @@ import (
 const pauseRetry = time.Minute
 
 // pauseHelp is what an administrator reads in the log about a pause.
-const pauseHelp = "the jobs continue by themselves; if this happens often, set a cookies file or another proxy " +
-	"in config.yaml, or raise rate_limit.sleep_min and sleep_max"
+const pauseHelp = "the jobs continue by themselves; if this happens often, save a login for the site with " +
+	"`yt2aorg sessions add cookies.txt --site <site>`, or raise rate_limit.sleep_min and sleep_max in config.yaml"
+
+// PauseHelp is pauseHelp for the log of a server that starts during a pause.
+func PauseHelp() string { return pauseHelp }
 
 // PauseNotices tells the users of waiting jobs that a site is paused after a bot
 // check, and that their jobs go on: once per chat, not once per job. The
@@ -70,7 +73,7 @@ func (p *PauseNotices) paused(ctx context.Context, site string, until time.Time)
 	notice := &pauseNotice{until: until}
 	p.sites[site] = notice
 	waiting := p.tell(ctx, site, notice)
-	p.log(slog.LevelWarn, "queue paused: the site asked for a bot check", "site", site,
+	p.log(slog.LevelWarn, "queue paused: the site asked for a bot check or for fewer requests", "site", site,
 		"until", until.UTC().Format(time.RFC3339), "waiting_jobs", waiting, "help", pauseHelp)
 }
 
