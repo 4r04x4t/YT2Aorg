@@ -235,3 +235,49 @@ func TestReasonHidesAccountsAndIsShort(t *testing.T) {
 		})
 	}
 }
+
+// TestAnOutageIsNotARefusal: a refusal stops the job for a person, so it must
+// not be read into an outage in which one of the answers was a 503.
+func TestAnOutageIsNotARefusal(t *testing.T) {
+	broken := status(http.StatusBadGateway)
+	type answers = []func(http.ResponseWriter)
+	for _, tt := range []struct {
+		name    string
+		answers answers
+		refused bool
+	}{
+		{"every answer refuses", answers{slowDown}, true},
+		{"a refusal after errors", answers{broken, broken, slowDown}, false},
+		{"errors after a refusal", answers{slowDown, broken, broken}, false},
+		{"a refusal between errors", answers{broken, slowDown, slowDown}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+			fake := newFakeIA(t)
+			answerPuts(fake, tt.answers)
+			c, _ := newTestClient(t, &limitServer{fakeIA: fake, answer: overLimit("0")}, WithRetry(patient(time.Hour)))
+			err := c.Upload(t.Context(), item)
+			if sent := sentPuts(fake, item, "a.webm"); err == nil || sent != 3 {
+				t.Fatalf("err = %v after %d tries, want a failure after 3", err, sent)
+			}
+			if errors.Is(err, domain.ErrArchiveRefused) != tt.refused {
+				t.Errorf("err = %v, want ErrArchiveRefused: %t", err, tt.refused)
+			}
+		})
+	}
+}
+
+// TestAnOverloadEndsAnOutage: what failed before the archive was busy says
+// nothing about the refusals after it.
+func TestAnOverloadEndsAnOutage(t *testing.T) {
+	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+	fake := newFakeIA(t)
+	answerPuts(fake, []func(http.ResponseWriter){status(http.StatusBadGateway), slowDown})
+	server := &limitServer{fakeIA: fake, answer: func(w http.ResponseWriter, check int) {
+		overLimit(map[bool]string{true: "1", false: "0"}[check == 1])(w, check)
+	}}
+	c, _ := newTestClient(t, server, WithRetry(patient(time.Hour)))
+	if err := c.Upload(t.Context(), item); !errors.Is(err, domain.ErrArchiveRefused) {
+		t.Errorf("err = %v, want domain.ErrArchiveRefused: an error, an overload, three refusals", err)
+	}
+}

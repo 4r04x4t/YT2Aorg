@@ -41,25 +41,26 @@ var errTooManyRedirects = errors.New("stopped after 10 redirects")
 // time in [d/2, d] with d = BaseDelay·2^(n-1) capped at MaxDelay, or longer
 // when the server sends Retry-After.
 //
-// An upload has more patience with an archive that answers that it is busy
-// (HTTP 503 or 429): see BusyPatience. Lookups never have it, so that they
-// cannot hang for hours.
+// An upload has more patience with an overloaded archive: see BusyPatience.
+// Lookups never have it, so that they cannot hang for hours.
 type RetryPolicy struct {
 	// MaxAttempts is the total number of tries, at least 1. For an upload
-	// with BusyPatience it is the number of tries in a row that fail in
-	// another way than with a busy answer.
+	// with BusyPatience it is the number of tries in a row that fail for
+	// another reason than an overload.
 	MaxAttempts int
 	BaseDelay   time.Duration
 	MaxDelay    time.Duration
-	// BusyPatience is how long an upload keeps trying while the archive
-	// answers that it is busy. It is the sum of the waits between those
-	// tries, not time on the clock, so that it does not depend on how long
-	// the tries take or on a clock that jumps. While patience is left, a
-	// busy answer is not one of MaxAttempts, and the count of the other
-	// failures starts again after it: an overloaded archive mixes a few bad
-	// gateways and broken connections into a day of busy answers, and they
-	// must not add up to the end of the upload. Zero keeps the old
-	// behaviour: a busy answer is one of MaxAttempts.
+	// BusyPatience is how long an upload keeps trying while the archive is
+	// overloaded. That is an HTTP 429, or a 503 while the archive's own load
+	// check does not say that there is room; a 503 with room is a refusal of
+	// this upload and one of MaxAttempts (see overload.go). The patience is
+	// the sum of the waits between those tries, not time on the clock, so
+	// that it does not depend on how long the tries take or on a clock that
+	// jumps. While it lasts, an overload is not one of MaxAttempts, and the
+	// count of the other failures starts again after it: an overloaded
+	// archive can mix bad gateways and broken connections into its answers,
+	// and they must not add up to the end of the upload. Zero keeps the old
+	// behaviour: an overload is one of MaxAttempts.
 	BusyPatience time.Duration
 	// BusyMaxDelay caps one wait while the archive is busy: the n-th busy
 	// answer is followed by a random wait in [d/2, d] with
@@ -68,8 +69,8 @@ type RetryPolicy struct {
 }
 
 // DefaultRetryPolicy returns the policy used when none is configured. It
-// waits out a busy archive for a day: archive.org has been overloaded for
-// that long, and giving up earlier means downloading the video again.
+// waits out an overloaded archive for up to a day, because giving up earlier
+// means downloading the video again.
 func DefaultRetryPolicy() RetryPolicy {
 	return RetryPolicy{
 		MaxAttempts: 8, BaseDelay: 2 * time.Second, MaxDelay: 2 * time.Minute,
@@ -534,6 +535,9 @@ type attempts struct {
 	tries, failures, busyWaits int
 	// waited is the sum of the waits for a busy archive.
 	waited time.Duration
+	// broken says that one of failures was not a refusal, such as an internal
+	// server error, so together they do not mean that the archive refuses this.
+	broken bool
 	// refused stays true while every attempt was turned down.
 	refused bool
 	// afterBusy says that the latest attempt got a busy answer.
@@ -642,8 +646,9 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 		return c.waitForRoom(req, state, failed)
 	}
 	state.failures++
+	state.broken = state.broken || !patient
 	if state.failures >= c.retry.MaxAttempts {
-		if patient {
+		if !state.broken {
 			failed.err = fmt.Errorf("%w: %w", domain.ErrArchiveRefused, failed.err)
 		}
 		return 0, state.mark(fmt.Errorf("%s %s: giving up after %d attempts: %w",
@@ -665,7 +670,7 @@ func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure)
 		return 0, state.mark(fmt.Errorf("%s %s: %w: waited %s in %d tries: %w",
 			req.Method, req.URL.Redacted(), domain.ErrArchiveBusy, state.waited, state.tries, failed.err))
 	}
-	state.failures = 0
+	state.failures, state.broken = 0, false
 	state.busyWaits++
 	wait := c.retry.busyWait(state.busyWaits, failed.retryAfter, left)
 	if c.busyNotice != nil {
