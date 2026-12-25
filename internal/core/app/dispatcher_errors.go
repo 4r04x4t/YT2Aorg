@@ -22,6 +22,9 @@ const (
 	// proof that the job created it (see domain.ErrItemOwnershipUnverified) the
 	// next run stops, and the owner has to look at it.
 	ArchiveBusyPartialKind = "archive_busy_partial"
+	// ArchiveDownKind is the kind of a job that waits because archive.org does not
+	// answer look-ups. It goes on by itself, but not for ever: see archiveDownPatience.
+	ArchiveDownKind = "archive_down"
 	// ArchiveSpamKind is the kind of a job that is blocked because the
 	// archive's spam check refused its upload. Only a person can go on: the
 	// stored error text is what the archive wants to be sent.
@@ -201,6 +204,7 @@ func jobErrorKinds() []jobErrorName {
 		// Before the kinds of a transfer: whatever else went wrong on the way,
 		// the job waits for the archive.
 		{domain.ErrArchiveBusy, ArchiveBusyKind},
+		{domain.ErrArchiveDown, ArchiveDownKind},
 		{domain.ErrArchiveSpam, ArchiveSpamKind}, // it wraps ErrArchiveRefused
 		{domain.ErrArchiveRefused, ArchiveRefusedKind},
 		{domain.ErrUploadUnlisted, UploadUnlistedKind},

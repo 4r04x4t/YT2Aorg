@@ -562,3 +562,31 @@ func TestLookupsNeverWaitOutBusyArchive(t *testing.T) {
 		})
 	}
 }
+
+// TestLookupTellsAnOutageFromTooManyRequests: the last answer of a look-up that gave up
+// decides how long its job waits.
+func TestLookupTellsAnOutageFromTooManyRequests(t *testing.T) {
+	bare, gateway := status(http.StatusServiceUnavailable), status(http.StatusBadGateway)
+	for _, tt := range []struct {
+		name       string
+		answers    []func(http.ResponseWriter)
+		down, busy bool
+	}{
+		{"bare 503", []func(http.ResponseWriter){bare}, true, false},
+		{"bare 503 after another error", []func(http.ResponseWriter){gateway, bare}, true, false},
+		{"slow down", []func(http.ResponseWriter){bare, slowDown}, false, true},
+		{"429", []func(http.ResponseWriter){status(http.StatusTooManyRequests)}, false, true},
+		{"bad gateway", []func(http.ResponseWriter){bare, gateway}, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var asked atomic.Int32
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tt.answers[min(int(asked.Add(1)), len(tt.answers))-1](w)
+			}), WithRetry(RetryPolicy{MaxAttempts: 3}), WithIdentifier(tubeupID))
+			_, _, err := c.Find(t.Context(), meInfo)
+			if err == nil || errors.Is(err, domain.ErrArchiveDown) != tt.down || errors.Is(err, domain.ErrLookupBusy) != tt.busy {
+				t.Errorf("err = %v; want down %t, busy %t", err, tt.down, tt.busy)
+			}
+		})
+	}
+}

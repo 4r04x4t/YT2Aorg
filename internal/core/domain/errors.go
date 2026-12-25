@@ -98,6 +98,10 @@ var (
 	// ErrLookupBusy is ErrArchiveBusy for a look-up, which gives up after a few
 	// tries: trying again soon is worth it, unlike after an upload's long wait.
 	ErrLookupBusy = fmt.Errorf("look-up turned down: %w", ErrArchiveBusy)
+	// ErrArchiveDown reports that the Internet Archive answered look-ups with a bare 503
+	// until the client gave up: its service was not available. That says nothing about
+	// the video, and unlike ErrLookupBusy nothing about the number of requests.
+	ErrArchiveDown = errors.New("the internet archive does not answer look-ups")
 	// ErrArchiveRefused reports an upload that the Internet Archive kept turning
 	// down although it has room for others. Sending the video again, and
 	// downloading it again for that, has not helped, so a person has to look.

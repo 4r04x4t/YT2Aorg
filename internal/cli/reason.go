@@ -71,7 +71,7 @@ func (u *ui) kindReason(kind, message string) (text string, known bool) {
 		"kept_private", "private_content", "access_unclear", "login_exposed", "attempts_exhausted", "invalid_info",
 		"lease_renewal_failed", "cancelled", "disk_full", "not_live", "live_handed_over", "live_not_finished",
 		"stream_not_started", "data_cap", "other_streams", "item_ownership_unverified", "upload_pending", "dry_run_plan", "item_busy",
-		app.ArchiveBusyKind, app.ArchiveBusyPartialKind, app.ArchiveSpamKind, app.ArchiveRefusedKind,
+		app.ArchiveBusyKind, app.ArchiveBusyPartialKind, app.ArchiveDownKind, app.ArchiveSpamKind, app.ArchiveRefusedKind,
 		app.UploadUnlistedKind:
 		return u.t("cli.reason."+kind, "error", message), true
 	}

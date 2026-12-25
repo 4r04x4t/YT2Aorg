@@ -170,7 +170,7 @@ func TestOutageAfterTheUploadIsNoFailure(t *testing.T) {
 				}
 			}
 			if outage > listingGrace {
-				requireKind(t, job, domain.JobFailed, "unknown")
+				requireKind(t, job, domain.JobFailed, "archive_down")
 				return
 			}
 			r.site.configure(func(s *archiveSite) { s.down = false })
@@ -182,17 +182,18 @@ func TestOutageAfterTheUploadIsNoFailure(t *testing.T) {
 	}
 }
 
-// An archive that does not answer before everything was sent is an ordinary
-// failure, which uses up an attempt.
-func TestOutageDuringTheUploadIsAFailure(t *testing.T) {
+// An archive that does not answer before everything was sent is no failure of the job
+// either. (It used to use up an attempt, so that a job could end as failed within minutes
+// although nothing was wrong with it.) The site is not asked meanwhile.
+func TestOutageDuringTheUploadIsNoFailure(t *testing.T) {
 	t.Parallel()
 	r := newRecovery(t)
 	r.cutOff(".webm", false)
 	r.site.configure(func(s *archiveSite) { s.down = true })
 	r.wait(r.stored())
 	job := r.runOnce()
-	requireKind(t, job, domain.JobQueued, "unknown")
-	if job.Attempts != 1 || r.requests != 0 {
+	requireKind(t, job, domain.JobQueued, "archive_down")
+	if job.Attempts != 0 || r.requests != 0 {
 		t.Fatalf("attempts = %d, requests = %d", job.Attempts, r.requests)
 	}
 	r.site.configure(func(s *archiveSite) { s.down = false })

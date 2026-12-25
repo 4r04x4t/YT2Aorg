@@ -28,6 +28,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   says so and sends nothing, also with `--fill-incomplete`. A job for the same video waits, and a command does not send
   again what a job has sent, also when that job was cancelled. To send it anyway: `yt2aorg jobs retry` with the item
   identifier or the job ID that the message names.
+- When archive.org does not answer the look-ups of a job (HTTP 503), the job waits without using up an attempt and says so.
+  Before, a short outage could end it as failed. After a day of that it does fail, and needs `yt2aorg jobs retry`.
 - When archive.org asks for fewer requests while a job only looks something up, the job waits for it without using
   up an attempt. A recording goes on.
 - An upload waits for archive.org's answer to its headers before it sends the file, so that a refusal that comes

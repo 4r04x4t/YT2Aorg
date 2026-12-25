@@ -33,6 +33,7 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 		"needs_space":               "max_work",
 		"data_cap":                  "data_cap",
 		"archive_busy":              "tries again by itself",
+		"archive_down":              "tries again by itself for a day",
 		"archive_spam":              "info@archive.org",
 		"archive_refused":           "does not try again by itself",
 		"archive_busy_partial":      "only if it can prove that its own upload began it",

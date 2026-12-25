@@ -73,6 +73,9 @@ type JobOptions struct {
 	// later. A video job notes it in Upload as well, and looks here for what others
 	// have sent to its item.
 	Resend time.Time `json:"resend,omitzero"`
+	// DownSince is when archive.org stopped to answer look-ups for this job. It is zero
+	// after any other answer and after a retry.
+	DownSince time.Time `json:"down_since,omitzero"`
 }
 
 // Durable returns a job snapshot without machine-local credentials.

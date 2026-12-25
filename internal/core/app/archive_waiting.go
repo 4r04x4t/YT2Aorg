@@ -30,7 +30,12 @@ type UploadPendingError struct {
 	RetryAt time.Time
 	// Reason names what is awaited.
 	Reason string
+	// Cause is why the archive could not be asked, if that is the reason.
+	Cause error
 }
+
+// Unwrap returns the cause.
+func (e *UploadPendingError) Unwrap() error { return e.Cause }
 
 // Error implements error.
 func (e *UploadPendingError) Error() string {
@@ -106,6 +111,7 @@ func (p *UploadProof) unanswered(err error) error {
 		return err
 	}
 	if pending := p.pending(p.lastSent(), err.Error()); pending != nil {
+		pending.Cause = err
 		return pending
 	}
 	return err

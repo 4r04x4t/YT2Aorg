@@ -154,6 +154,20 @@ item of the other video, and the job would then end as done although its own vid
 
 For a live job, `--item-is-mine` allows adding segments to an item that holds other footage.
 
+### When archive.org does not answer
+
+A look-up is tried up to eight times within a few minutes. What follows depends on the last answer:
+
+| Answer to the look-up | Job |
+|---|---|
+| 429, or 503 with the code `SlowDown` | Waits an hour (`archive_busy`), however often. The archive is there and asks for fewer requests |
+| 503 without a code | Waits without using up an attempt (`archive_down`): first a minute, then as long as the outage has lasted, at most an hour. When 24 hours have passed without any other result, further ones use up attempts, and the job ends as failed |
+| Anything else, or none | Uses up an attempt |
+
+A bare 503 used to use up an attempt too, so an outage of some minutes could end every job in the queue as failed. A limit is
+still needed: a job that waits for ever is not noticed by anybody. The beginning of the outage is stored with the job. Another
+result, or the owner's retry, ends it.
+
 ## Consequences
 
 - A stop, a crash, a lost lease, a verify timeout or a refused file no longer leaves an item of a

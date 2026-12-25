@@ -89,6 +89,8 @@ func asked(kind, identifier string, now time.Time) retried {
 func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobState, after retried) error {
 	resend, unfinished := after.resend, after.unfinished
 	return changeOptions(ctx, tx, id, func(options *domain.JobOptions) bool {
+		wasDown := !options.DownSince.IsZero()
+		options.DownSince = time.Time{}
 		if !resend.IsZero() {
 			options.Resend = resend
 		}
@@ -96,7 +98,7 @@ func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobSta
 			if unfinished != "" {
 				options.Unfinished = unfinished
 			}
-			return unfinished != "" || !resend.IsZero()
+			return wasDown || unfinished != "" || !resend.IsZero()
 		}
 		journal := options.Upload.Retried(state == domain.JobDone || !resend.IsZero())
 		options.Upload = &journal

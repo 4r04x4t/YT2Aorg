@@ -29,6 +29,7 @@ func (d *Dispatcher) finishRun(ctx context.Context, job domain.Job, run jobRun, 
 		job.Attempts = 0 // the next failure is the first of a new series
 	}
 	if settled(result) || (ctx.Err() == nil && leaseErr == nil) {
+		d.noteOutage(&job, result.Err)
 		var pending *UploadPendingError
 		if errors.As(result.Err, &pending) {
 			return d.awaitArchive(ctx, job, result, pending.RetryAt)
@@ -113,7 +114,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusBlocked, tooLarge(job, result):
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
-	case archiveBusy(result):
+	case d.archiveUnable(job, result):
 		return d.waitForArchive(ctx, job, leased, result.Err)
 	case result.Status == StatusFailed && result.Err == nil:
 		result.Err = errors.New("archive failed without a reason")
@@ -161,10 +162,10 @@ func tooLarge(job domain.Job, result Result) bool {
 // time, and the next run downloads the video again, so there is no hurry.
 const archiveBusyRecheck = time.Hour
 
-// archiveBusy reports whether the run failed only because the Internet Archive
-// took no upload.
-func archiveBusy(result Result) bool {
-	return result.Status == StatusFailed && errors.Is(result.Err, domain.ErrArchiveBusy)
+// archiveUnable reports whether the run failed only because the Internet Archive
+// took no upload, or has not answered look-ups for less than archiveDownPatience.
+func (d *Dispatcher) archiveUnable(job domain.Job, result Result) bool {
+	return result.Status == StatusFailed && (errors.Is(result.Err, domain.ErrArchiveBusy) || d.outageLasts(job, result.Err))
 }
 
 // mayHaveLeftPart reports a job that waits for the busy archive and may have
@@ -184,6 +185,9 @@ func mayHaveLeftPart(leased domain.Job, cause error) bool {
 // run left it. A busy archive is not the job's fault, so the run uses up no
 // attempt and the job never fails for it, however long the archive stays busy.
 func (d *Dispatcher) waitForArchive(ctx context.Context, job, leased domain.Job, failure error) error {
+	if errors.Is(failure, domain.ErrArchiveDown) {
+		return d.waitForAnswers(ctx, job, leased)
+	}
 	job.ErrorKind = ArchiveBusyKind
 	if mayHaveLeftPart(leased, failure) {
 		job.ErrorKind = ArchiveBusyPartialKind
@@ -196,6 +200,39 @@ func (d *Dispatcher) waitForArchive(ctx context.Context, job, leased domain.Job,
 		wait = d.backoffBase()
 	}
 	retryAt := d.now().Add(wait + d.jitter(d.backoffBase()))
+	if err := d.deferJob(ctx, job, retryAt); err != nil {
+		return err
+	}
+	d.logArchiveWait(job, cause, retryAt)
+	return nil
+}
+
+// archiveDownPatience is how long a job waits for an archive that does not answer
+// look-ups. Then the outage counts like any other failure, so that the job ends as failed
+// after its remaining attempts and its owner learns about it.
+const archiveDownPatience = 24 * time.Hour
+
+// noteOutage remembers since when archive.org has not answered look-ups for the job.
+func (d *Dispatcher) noteOutage(job *domain.Job, cause error) {
+	switch now := d.now().UTC(); {
+	case !errors.Is(cause, domain.ErrArchiveDown):
+		job.Options.DownSince = time.Time{}
+	case job.Options.DownSince.IsZero() || job.Options.DownSince.After(now):
+		job.Options.DownSince = now
+	}
+}
+
+func (d *Dispatcher) outageLasts(job domain.Job, cause error) bool {
+	return errors.Is(cause, domain.ErrArchiveDown) && d.now().Sub(job.Options.DownSince) < archiveDownPatience
+}
+
+// waitForAnswers queues the job again without using up an attempt. The next look comes
+// after as much time as the outage has lasted, between a minute and an hour.
+func (d *Dispatcher) waitForAnswers(ctx context.Context, job, leased domain.Job) error {
+	lasted := d.now().Sub(job.Options.DownSince)
+	retryAt := d.now().Add(min(max(lasted, minListingWait), archiveBusyRecheck) + d.jitter(d.backoffBase()))
+	cause := job.ErrorKind
+	job.ErrorKind = requeuedKind(leased, job.ErrorKind)
 	if err := d.deferJob(ctx, job, retryAt); err != nil {
 		return err
 	}

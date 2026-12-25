@@ -231,7 +231,7 @@ func (u *ui) existingJob(job domain.Job) string {
 	switch job.State {
 	case domain.JobQueued:
 		key = "cli.jobs.exists_queued"
-		if job.ErrorKind == app.ArchiveBusyKind || job.ErrorKind == app.ArchiveBusyPartialKind {
+		if job.ErrorKind == app.ArchiveBusyKind || job.ErrorKind == app.ArchiveBusyPartialKind || job.ErrorKind == app.ArchiveDownKind {
 			key = "cli.jobs.exists_waiting"
 		}
 	case domain.JobNeedsSession:
@@ -334,7 +334,7 @@ func (u *ui) waitingReason(job domain.Job) string {
 		return u.t("cli.jobs.reason.data_cap_wait", "time", formatJobTime(job.NotBefore))
 	case "bot_check":
 		return u.t("cli.jobs.reason.bot_check", "time", formatJobTime(job.NotBefore))
-	case app.ArchiveBusyKind:
+	case app.ArchiveBusyKind, app.ArchiveDownKind:
 		return u.t("cli.jobs.reason." + job.ErrorKind)
 	case app.ArchiveBusyPartialKind:
 		return u.t("cli.jobs.reason."+job.ErrorKind, "id", job.ID, "url", itemPage(job))
@@ -366,6 +366,10 @@ func (u *ui) jobHint(job domain.Job) string {
 		return u.t("cli.hint." + job.ErrorKind)
 	case "disk_full":
 		return u.t("cli.hint.needs_space")
+	case app.ArchiveDownKind:
+		if job.State == domain.JobFailed {
+			return u.t("cli.hint.archive_down_job", "id", sanitize(job.ID))
+		}
 	case "session_age", "session_login", "session_member":
 		return u.loginHint("cli.hint."+job.ErrorKind, job)
 	case "age_restricted":

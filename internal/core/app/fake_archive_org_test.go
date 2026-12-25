@@ -30,6 +30,14 @@ type probeIA struct {
 	puts   []string
 	// busy answers every look-up with "503 SlowDown".
 	busy bool
+	// down answers every look-up with a bare 503.
+	down bool
+}
+
+func (f *probeIA) setDown(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
 }
 
 func (f *probeIA) setBusy(busy bool) {
@@ -52,6 +60,10 @@ func (f *probeIA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *probeIA) lookup(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.down {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	if f.busy {
 		probeSlowDown(w, "")
 		return

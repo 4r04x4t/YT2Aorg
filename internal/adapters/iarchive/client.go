@@ -714,11 +714,8 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 		if 2*state.refusals > state.failures {
 			failed.err = fmt.Errorf("%w: %w", domain.ErrArchiveRefused, failed.err)
 		}
-		// A look-up has no patience, but when the archive asked for fewer
-		// requests, giving up is not the video's fault. A bare 503 can be an
-		// outage and counts like any other failure.
-		if !upload && (failed.status == http.StatusTooManyRequests || failed.code == "SlowDown") {
-			failed.err = fmt.Errorf("%w: %w", domain.ErrLookupBusy, failed.err)
+		if !upload {
+			failed.err = lookupFailure(failed)
 		}
 		return 0, state.mark(fmt.Errorf("%s %s: giving up after %d attempts: %w",
 			req.Method, req.URL.Redacted(), state.tries, failed.err))
@@ -729,6 +726,19 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 		wait = min(wait, c.retry.longestWait())
 	}
 	return max(wait, c.retry.backoff(state.failures)), nil
+}
+
+// lookupFailure is the error of a look-up that gave up. It has no patience, but when the
+// archive asked for fewer requests, or its service was not available, giving up is not
+// the video's fault, and the caller can tell.
+func lookupFailure(failed failure) error {
+	switch {
+	case failed.status == http.StatusTooManyRequests || failed.code == "SlowDown":
+		return fmt.Errorf("%w: %w", domain.ErrLookupBusy, failed.err)
+	case failed.status == http.StatusServiceUnavailable:
+		return fmt.Errorf("%w: %w", domain.ErrArchiveDown, failed.err)
+	}
+	return failed.err
 }
 
 // waitForRoom handles a busy answer to a patient request. It returns the
