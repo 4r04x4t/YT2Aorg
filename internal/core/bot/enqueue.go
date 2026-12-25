@@ -99,9 +99,14 @@ func (b *Bot) moreText(lang string, count int) string {
 	return b.t(lang, "bot.and_more", map[string]string{"count": strconv.Itoa(count)})
 }
 
-// retryButtons offers Retry for a job that stopped and may run again.
+// retryButtons offers Retry for a job that stopped and may run again. A job that
+// the spam check refused has none: one tap would send the upload again, so its
+// user types /retry once archive.org has allowed it.
 func (b *Bot) retryButtons(lang string, job domain.Job) [][]ports.TelegramButton {
 	if job.State != domain.JobBlocked && job.State != domain.JobNeedsSession && job.State != domain.JobFailed {
+		return nil
+	}
+	if job.ErrorKind == app.ArchiveSpamKind {
 		return nil
 	}
 	return [][]ports.TelegramButton{{
