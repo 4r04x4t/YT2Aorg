@@ -138,7 +138,9 @@ type JobStore interface {
 	// Retry makes a terminal or blocked job runnable at notBefore. A job that
 	// is blocked because its item may be a leftover of an earlier attempt
 	// (domain.ErrItemOwnershipUnverified) forgets its identifier and item URL:
-	// the retry says that its owner looked at the item. Every other job keeps
+	// the retry says that its owner looked at the item. So does a video job
+	// that is blocked because the item it found holds no video
+	// (domain.ErrIncompleteItem): it sent nothing there. Every other job keeps
 	// both.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
 	// Cancel marks a job cancelled and invalidates its lease.
