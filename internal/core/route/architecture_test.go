@@ -25,6 +25,8 @@ var connects = map[string]string{
 	"internal/adapters/urlcheck":   "WithRoutes takes the place of its own transport",
 	"internal/adapters/ytdlp":      "Runner.route gives the live feed its transport",
 	"internal/adapters/routeproxy": "it is a route",
+	"internal/adapters/routeshare": "its client connects through its route",
+	"internal/adapters/routewg":    "it is a route; it looks up and reaches only its VPN server without itself",
 	"internal/core/route":          "the gate itself",
 	"internal/wire":                "it connects the parts",
 }

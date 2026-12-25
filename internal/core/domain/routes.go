@@ -34,6 +34,12 @@ const (
 	RouteFileMissing      RouteProblem = "file_missing"      // its secret file cannot be read
 	RouteFileOpen         RouteProblem = "file_open"         // other users can read its secret file
 	RouteFileInvalid      RouteProblem = "file_invalid"      // its secret file has another form
+	RouteProfileInvalid   RouteProblem = "profile_invalid"   // its VPN file has a mistake
+	RouteProfileNarrow    RouteProblem = "profile_narrow"    // its VPN file leads to private networks only
+	RouteNoHandshake      RouteProblem = "no_handshake"      // the VPN server is silent; it does not say why
+	RouteDNSMissing       RouteProblem = "dns_missing"       // no DNS server is known that the VPN reaches
+	RouteDNSSilent        RouteProblem = "dns_silent"        // the DNS server in the VPN does not answer
+	RouteNotShared        RouteProblem = "not_shared"        // another program of the user has the VPN and does not share it
 	RouteFrontUnavailable RouteProblem = "front_unavailable" // the loopback proxy cannot be opened
 )
 
@@ -42,13 +48,15 @@ func RouteProblems() []RouteProblem {
 	return []RouteProblem{
 		RouteOff, RouteUnreachable, RouteLoginRefused, RouteCertificate, RouteCarriesNothing,
 		RouteFileMissing, RouteFileOpen, RouteFileInvalid, RouteFrontUnavailable,
+		RouteProfileInvalid, RouteProfileNarrow, RouteNoHandshake, RouteDNSMissing, RouteDNSSilent,
+		RouteNotShared,
 	}
 }
 
 // Lasting reports a problem that time alone does not solve.
 func (p RouteProblem) Lasting() bool {
 	switch p {
-	case RouteOff, RouteFileMissing, RouteFileOpen, RouteFileInvalid:
+	case RouteOff, RouteFileMissing, RouteFileOpen, RouteFileInvalid, RouteProfileInvalid, RouteProfileNarrow, RouteDNSMissing:
 		return true
 	}
 	return false
@@ -119,10 +127,14 @@ const (
 // RouteStatus describes a route for its owner. It holds no secret.
 type RouteStatus struct {
 	Name, Kind string
-	// Via is the host and port of a proxy, never with a login.
+	// Via is the host and port of a proxy or VPN server, never with a login.
 	Via     string
 	State   RouteState
 	Problem RouteProblem
+	// Line is where in its file the problem is, or 0.
+	Line int
+	// Ignored are the names of settings in its file that have no effect, such as PostUp.
+	Ignored []string
 	// Rests are the sites that asked for a bot check on it.
 	Rests []RouteRest
 }

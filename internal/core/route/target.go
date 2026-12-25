@@ -23,7 +23,7 @@ func publicTarget(address string) error {
 
 func publicHost(host string) bool {
 	if literal, err := netip.ParseAddr(host); err == nil {
-		return publicAddress(literal)
+		return PublicAddress(literal)
 	}
 	name := strings.TrimSuffix(strings.ToLower(host), ".")
 	labels := strings.Split(name, ".")
@@ -42,7 +42,10 @@ func publicHost(host string) bool {
 	return !strings.HasSuffix(name, ".home.arpa")
 }
 
-func publicAddress(address netip.Addr) bool {
+// PublicAddress reports whether an address is on the public Internet. A route that looks
+// up names itself asks this about the result: a site must not lead yt-dlp into the network
+// of a VPN.
+func PublicAddress(address netip.Addr) bool {
 	address = address.Unmap()
 	if !address.IsValid() || address.Zone() != "" || !address.IsGlobalUnicast() || address.IsPrivate() {
 		return false

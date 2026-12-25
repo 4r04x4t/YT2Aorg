@@ -1,2 +1,3 @@
 /internal/adapters/routetest$
 /internal/adapters/routeproxy/proxytest$
+/internal/adapters/routewg/wgtest$
