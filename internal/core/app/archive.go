@@ -105,6 +105,12 @@ type Archiver struct {
 	// there is only this one.
 	Claims ports.ItemClaims
 
+	// Sent remembers what commands send, and tells what others have sent to the same
+	// item; nil remembers nothing.
+	Sent ports.SentMemory
+	// Now returns the current time; nil means the clock.
+	Now func() time.Time
+
 	claims     claims
 	keys       keyState
 	items      itemLocks

@@ -126,7 +126,7 @@ func (u *ui) addJobs(cmd *cobra.Command, deps Deps, service JobService, list lin
 func (u *ui) refusal(link app.Result) string {
 	text := u.reasonText(link.Err)
 	if key := resultHint(link); key != "" && !errors.As(link.Err, new(*app.SitePausedError)) {
-		text += " (" + u.t(key, "site", sanitize(app.SiteOf(link.URL))) + ")"
+		text += " (" + u.hintText(key, link) + ")"
 	}
 	return sanitize(text)
 }

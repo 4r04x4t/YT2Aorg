@@ -70,12 +70,22 @@ func (s *fileSend) watch(ctx context.Context) {
 	if s.steps.HandOver == nil {
 		return
 	}
-	s.handed = &handOver{left: s.file.size, note: func() error {
-		if err := s.steps.HandOver(ctx); err != nil {
-			return fmt.Errorf("note that %s is sent: %w", s.file.Name, err)
-		}
-		return nil
-	}}
+	s.handed = &handOver{left: s.file.size, note: func() error { return s.noteHandOver(ctx) }}
+}
+
+// noteHandOver tells the caller that the last bytes come next. An upload that is being
+// stopped does not get that far: then it is known that the archive lacks them.
+func (s *fileSend) noteHandOver(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.steps.HandOver(ctx); err != nil {
+		return fmt.Errorf("note that %s is sent: %w", s.file.Name, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, s.steps.TurnDown(ctx))
+	}
+	return nil
 }
 
 // settle decides what an attempt without success means for a file that the archive

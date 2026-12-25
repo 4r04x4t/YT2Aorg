@@ -54,6 +54,12 @@ var shared = []sharedTable{
 		conflict: `ON CONFLICT(identifier) DO NOTHING`,
 	},
 	{
+		// So does what a command has sent and nobody has seen in its item.
+		name:     "sent_uploads",
+		columns:  []string{"identifier", "journal", "updated_at"},
+		conflict: `ON CONFLICT(identifier) DO NOTHING`,
+	},
+	{
 		name:    "live_segments",
 		columns: []string{"job_id", "sequence", "name", "path", "size", "started_at", "ended_at", "created_at", "uploaded_at"},
 	},

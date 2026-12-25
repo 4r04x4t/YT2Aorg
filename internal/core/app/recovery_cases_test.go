@@ -79,8 +79,8 @@ func TestStoppedServerFinishesTheUpload(t *testing.T) {
 			if at < 20 {
 				t.Fatalf("only %d steps", steps)
 			}
-			if asked > 4 {
-				t.Errorf("the owner was asked at %d steps, want at most one for each file", asked)
+			if asked > 0 {
+				t.Errorf("the owner was asked at %d steps, but a regular stop knows what it sent", asked)
 			}
 			return
 		}

@@ -70,7 +70,8 @@ type JobOptions struct {
 	Unfinished string `json:"unfinished,omitempty"`
 	// Resend is when the user last asked to send again what archive.org had
 	// accepted and never listed. A live job sends nothing that was accepted
-	// later; a video job notes it in Upload instead.
+	// later. A video job notes it in Upload as well, and looks here for what others
+	// have sent to its item.
 	Resend time.Time `json:"resend,omitzero"`
 }
 

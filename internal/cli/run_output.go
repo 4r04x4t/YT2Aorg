@@ -268,6 +268,9 @@ func (o runOutput) hint(r app.Result, job *domain.Job) string {
 	if job != nil && job.State == domain.JobBlocked && unprovenItem(job.ErrorKind) {
 		return "" // the reason tells everything
 	}
+	if job != nil && (errors.As(r.Err, new(*app.SentEarlierError)) || errors.Is(r.Err, domain.ErrUploadUnanswered)) {
+		return "" // the job waits, or its reason names the command
+	}
 	key := resultHint(r)
 	switch {
 	case key == "", job != nil && errors.Is(r.Err, app.ErrLiveNotFinished): // the job waits for the end of the stream
@@ -277,7 +280,7 @@ func (o runOutput) hint(r app.Result, job *domain.Job) string {
 	case job != nil && job.State == domain.JobNeedsSession:
 		return o.u.loginHint(key, *job)
 	}
-	return o.u.t(key, "site", sanitize(app.SiteOf(r.URL)))
+	return o.u.hintText(key, r)
 }
 
 // waiting prints that the run pauses until next may run.

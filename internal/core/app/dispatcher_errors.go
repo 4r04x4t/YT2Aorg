@@ -167,6 +167,9 @@ func jobErrorKind(err error) string {
 	if errors.As(err, new(*ItemBusyError)) {
 		return itemBusyKind
 	}
+	if errors.As(err, new(*UploadPendingError)) {
+		return uploadPendingKind
+	}
 	for _, known := range jobErrorKinds() {
 		if errors.Is(err, known.err) {
 			return known.kind

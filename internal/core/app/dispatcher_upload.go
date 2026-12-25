@@ -16,7 +16,7 @@ const uploadPendingKind = "upload_pending"
 // stores a change of the job under the job's lease, so it fails as soon as
 // another worker owns the job, and then no further file is sent.
 func (d *Dispatcher) uploadProof(job domain.Job, save func(context.Context, domain.UploadJournal) error) *UploadProof {
-	proof := &UploadProof{OwnItem: job.Options.OwnItem, Unfinished: job.Options.Unfinished, Save: save, Now: d.now}
+	proof := &UploadProof{OwnItem: job.Options.OwnItem, Unfinished: job.Options.Unfinished, Resend: job.Options.Resend, Save: save, Now: d.now}
 	if job.Options.Upload != nil {
 		proof.Journal = *job.Options.Upload
 	}

@@ -132,3 +132,34 @@ func TestNoPlaceholderIsShown(t *testing.T) {
 		}
 	}
 }
+
+// What an earlier run has sent is not sent again, and the way to do it all the same is
+// named with what `jobs retry` wants to know.
+func TestAVideoThatWasSentEarlierNamesTheRetry(t *testing.T) {
+	t.Parallel()
+	bundle, err := i18n.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := &app.UploadPendingError{Reason: "x.webm is not listed yet"}
+	for lang, text := range map[string]string{"en": "does not list it yet", "hu": "még nem listázza"} {
+		for name, tt := range map[string]struct {
+			err   error
+			parts []string
+		}{
+			"by a command": {&app.SentEarlierError{Identifier: "youtube-x", Err: pending}, []string{text, "yt2aorg jobs retry youtube-x`"}},
+			"by a job":     {&app.SentEarlierError{Identifier: "youtube-x", Job: "job-7", Err: pending}, []string{text, "job-7", "yt2aorg jobs retry job-7`"}},
+			"answer lost":  {domain.ErrUploadUnanswered, []string{"yt2aorg jobs retry youtube-x`"}},
+		} {
+			var out strings.Builder
+			result := app.ResultFor("https://www.youtube.com/watch?v=x", tt.err)
+			result.Identifier = "youtube-x"
+			(&ui{bundle: bundle, lang: lang}).printResult(&out, result)
+			for _, part := range tt.parts {
+				if !strings.Contains(out.String(), part) {
+					t.Errorf("%s, %s: %q lacks %q", lang, name, out.String(), part)
+				}
+			}
+		}
+	}
+}

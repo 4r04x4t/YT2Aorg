@@ -28,6 +28,8 @@ type UploadProof struct {
 	OwnItem string
 	// Unfinished is an item that the job began and left without a journal.
 	Unfinished string
+	// Resend is when the user last asked to send again what the archive had not listed.
+	Resend time.Time
 	// Save stores the journal with the job. It must fail when the job no longer
 	// belongs to this worker, because a file is sent right after it. An empty
 	// journal means that the file is not in the journal.
@@ -87,7 +89,7 @@ func (a *Archiver) lookupOwn(
 		a.finished(opts, res)
 		return existingState{}, true, true
 	}
-	return existingState{found: true, own: own}, false, true
+	return existingState{found: true, own: own, identifier: identifier, originals: existing.Originals}, false, true
 }
 
 // recall completes the result of an attempt that found the item complete with
@@ -303,7 +305,7 @@ func (o *ownItem) lacks(files []domain.File) ([]domain.File, error) {
 	var left []domain.File
 	for _, file := range files {
 		present := slices.Contains(o.listed, file.Name)
-		if same, err := o.holds(file); err != nil {
+		if same, err := holdsFile(o.originals, file); err != nil {
 			return nil, fmt.Errorf("compare %s with the item: %w", file.Name, err)
 		} else if same {
 			continue
@@ -319,10 +321,10 @@ func (o *ownItem) lacks(files []domain.File) ([]domain.File, error) {
 	return left, nil
 }
 
-// holds reports whether the item has a file with this name and content already. The
-// archive has accepted it, so it is not sent once more.
-func (o *ownItem) holds(file domain.File) (bool, error) {
-	for _, listed := range o.originals {
+// holdsFile reports whether an item with these files has one with this name and content
+// already. The archive has accepted it, so it is not sent once more.
+func holdsFile(originals []domain.ArchivedFile, file domain.File) (bool, error) {
+	for _, listed := range originals {
 		if listed.Name != file.Name || listed.Size != file.Size || listed.MD5 == "" {
 			continue
 		}

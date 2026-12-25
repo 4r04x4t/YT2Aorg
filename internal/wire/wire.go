@@ -223,6 +223,9 @@ func (w *wiring) newArchiver(
 		Extras:       extras,
 	}
 	a.Budget = dataBudget(cfg, paths)
+	if upload {
+		a.Sent = sentMemory{refusalMemory{path: jobList}}
+	}
 	return a, nil
 }
 

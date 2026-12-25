@@ -115,7 +115,7 @@
   "cli.jobs.detail": "ID: {id}\nURL: {url}\nState: {state}\nAttempts: {attempts}\nNext run: {not_before}\nIdentifier: {identifier}\nItem URL: {item_url}\nError kind: {error_kind}\nError: {error}\nUser ID: {user_id}\nChat ID: {chat_id}\nCreated: {created_at}\nUpdated: {updated_at}\nFinished: {finished_at}",
   "cli.jobs.retried": "Job {id} was queued for retry.",
   "cli.jobs.cancelled": "Job {id} was cancelled.",
-  "cli.jobs.refusal_forgotten": "The refusal is forgotten: files may be sent to {id} again.",
+  "cli.jobs.refusal_forgotten": "Files may be sent to {id} again, also those that archive.org refused or did not list.",
   "cli.jobs.hold_lifted": "The queue goes on. The refusal is still remembered, so nothing is sent to {id}.",
   "cli.jobs.added": "Queued {count} job(s).",
   "cli.jobs.added_live": "Live stream: job {id} records {url}",

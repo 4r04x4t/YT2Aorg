@@ -225,8 +225,9 @@ func (u *ui) addError(err error, urls []string) error {
 		if len(urls) > 1 && !strings.Contains(err.Error(), "resolve "+url+":") {
 			continue
 		}
-		if key := resultHint(app.Result{URL: url, Err: err}); key != "" {
-			return fmt.Errorf("%w (%s)", err, u.t(key, "site", sanitize(app.SiteOf(url))))
+		link := app.Result{URL: url, Err: err}
+		if key := resultHint(link); key != "" {
+			return fmt.Errorf("%w (%s)", err, u.hintText(key, link))
 		}
 	}
 	return err

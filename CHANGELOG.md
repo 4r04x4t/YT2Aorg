@@ -12,7 +12,7 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 
 ### Changed
 
-- **Breaking:** the job database has a new format, version 14. The first start of the new program changes it, also when
+- **Breaking:** the job database has a new format, version 15. The first start of the new program changes it, also when
   that is only `yt2aorg jobs list`, and saves a checked copy next to it, for example `jobs.sqlite.v4.bak`. An older program
   cannot open the new format. Never use both on the same data, and upgrade only while no upload runs.
 - An upload that archive.org has refused is not sent again by anything but `yt2aorg jobs retry` or a retry button: not by
@@ -24,6 +24,10 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 - The same holds for a file that archive.org got whole while its answer was lost, because the server was killed or the
   connection broke at that moment: nothing sends it again by itself, neither in the same run nor after a restart. A file
   that was cut off in the middle is still sent again without help.
+- `yt2aorg archive` remembers what it has sent, together with the queue. Run again before archive.org lists the upload, it
+  says so and sends nothing, also with `--fill-incomplete`. A job for the same video waits, and a command does not send
+  again what a job has sent, also when that job was cancelled. To send it anyway: `yt2aorg jobs retry` with the item
+  identifier or the job ID that the message names.
 - When archive.org asks for fewer requests while a job only looks something up, the job waits for it without using
   up an attempt. A recording goes on.
 - An upload waits for archive.org's answer to its headers before it sends the file, so that a refusal that comes

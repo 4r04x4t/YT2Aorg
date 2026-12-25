@@ -67,6 +67,8 @@ type heldUpload struct {
 	arrived chan struct{}
 	release chan struct{}
 	once    sync.Once
+	// whole means that the file has arrived and only its answer is held.
+	whole bool
 }
 
 func newArchive() *archive { return &archive{items: map[string]*item{}} }
@@ -87,6 +89,13 @@ func (a *archive) holdUploadOf(file string) *heldUpload {
 		a.hold = nil
 		return held
 	}
+	return held
+}
+
+// holdAnswer takes the next media file whole and does not answer.
+func (a *archive) holdAnswer() *heldUpload {
+	held := a.holdUpload()
+	held.whole = true
 	return held
 }
 
@@ -199,9 +208,12 @@ func (a *archive) put(w http.ResponseWriter, r *http.Request, id, name string) {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.items[id].store(&storedFile{name: name, body: body, sum: sum, stored: time.Now()})
 	a.note("PUT %s/%s -> 200 (%d bytes)", id, name, len(body))
+	a.mu.Unlock()
+	if held != nil && held.whole {
+		held.wait(r)
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -253,7 +265,7 @@ func (a *archive) refusal(r *http.Request, id string) *s3Problem {
 
 // readHeld reads the body. It pauses in the middle when the upload is held.
 func readHeld(r *http.Request, held *heldUpload) ([]byte, error) {
-	if held == nil {
+	if held == nil || held.whole {
 		return readAll(r.Body, nil)
 	}
 	first, err := readAll(io.LimitReader(r.Body, r.ContentLength/2), nil)

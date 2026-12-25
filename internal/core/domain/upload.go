@@ -144,6 +144,25 @@ func (j UploadJournal) Retried(finished bool) UploadJournal {
 	return j
 }
 
+// SentAfter returns the journal without the files that were sent before that time. The
+// owner has asked then to send again what the archive did not list.
+func (j UploadJournal) SentAfter(at time.Time) UploadJournal {
+	j.Files = slices.DeleteFunc(slices.Clone(j.Files), func(file SentFile) bool { return !file.At.After(at) })
+	return j
+}
+
+// Awaited returns the files, newest first, that the archive has or may have and that
+// are not listed.
+func (j UploadJournal) Awaited(listed []ArchivedFile) []SentFile {
+	var awaited []SentFile
+	for _, sent := range slices.Backward(j.Files) {
+		if sent.MayHaveArrived() && !slices.ContainsFunc(listed, func(f ArchivedFile) bool { return f.Name == sent.Name }) {
+			awaited = append(awaited, sent)
+		}
+	}
+	return awaited
+}
+
 // Mentions reports whether the job was about to send a file with this name.
 func (j UploadJournal) Mentions(name string) bool {
 	return slices.ContainsFunc(j.Files, func(f SentFile) bool { return f.Name == name })
@@ -172,6 +191,15 @@ func IsMediaFile(name string) bool {
 		return true
 	}
 	return false
+}
+
+// SentUpload is what a job or a command has sent to an item, as a queue remembers it.
+type SentUpload struct {
+	// Job is the job that sent it, "" for a command.
+	Job string
+	// Goes tells that this job goes on by itself.
+	Goes    bool
+	Journal UploadJournal
 }
 
 // SentItem tells that files were sent to an item which archive.org did not list yet.

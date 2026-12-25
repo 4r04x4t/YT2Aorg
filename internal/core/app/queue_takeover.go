@@ -23,6 +23,10 @@ type TransferStore interface {
 	// ImportRefusal remembers one of another queue, unless this one knows as
 	// late a refusal of the same item.
 	ImportRefusal(ctx context.Context, refusal domain.RememberedRefusal) error
+	// CommandUploads lists what commands have sent and archive.org did not list yet.
+	CommandUploads(ctx context.Context) ([]domain.UploadJournal, error)
+	// ImportCommandUpload remembers one of another queue, unless this one knows the item.
+	ImportCommandUpload(ctx context.Context, journal domain.UploadJournal) error
 }
 
 // TakeOver brings into own what only another queue knows: the uploads that were
@@ -80,7 +84,23 @@ func takeWarnings(ctx context.Context, own, other TransferStore) error {
 	if err := takePauses(ctx, own, other); err != nil {
 		return err
 	}
-	return takeRefusals(ctx, own, other)
+	if err := takeRefusals(ctx, own, other); err != nil {
+		return err
+	}
+	return takeCommandUploads(ctx, own, other)
+}
+
+func takeCommandUploads(ctx context.Context, own, other TransferStore) error {
+	journals, err := other.CommandUploads(ctx)
+	if err != nil {
+		return err
+	}
+	for _, journal := range journals {
+		if err := own.ImportCommandUpload(ctx, journal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func takePauses(ctx context.Context, own, other TransferStore) error {

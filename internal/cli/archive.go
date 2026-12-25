@@ -301,7 +301,7 @@ func (u *ui) printResult(w io.Writer, r app.Result) {
 	}
 	_, _ = fmt.Fprintln(w, sanitize(line))
 	if key := resultHint(r); key != "" {
-		_, _ = fmt.Fprintln(w, "           "+u.t("cli.hint", "text", u.t(key, "site", sanitize(app.SiteOf(r.URL)))))
+		_, _ = fmt.Fprintln(w, "           "+u.t("cli.hint", "text", u.hintText(key, r)))
 	}
 	u.printExtras(w, r)
 	if r.Status == app.StatusPlanned {
@@ -309,11 +309,28 @@ func (u *ui) printResult(w io.Writer, r app.Result) {
 	}
 }
 
+// hintText is the text of a hint for one video.
+func (u *ui) hintText(key string, r app.Result) string {
+	retry := r.Identifier
+	var earlier *app.SentEarlierError
+	if errors.As(r.Err, &earlier) && earlier.Job != "" {
+		retry = earlier.Job
+	}
+	return u.t(key, "site", sanitize(app.SiteOf(r.URL)), "retry", sanitize(retry))
+}
+
 // hintKey returns the message key of a hint for a blocked, skipped or failed
 // video.
 func hintKey(err error) string {
 	if key := accessHint(err); key != "" {
 		return key
+	}
+	var earlier *app.SentEarlierError
+	if errors.As(err, &earlier) && earlier.Job != "" {
+		return "cli.hint.sent_earlier_job"
+	}
+	if earlier != nil || errors.Is(err, domain.ErrUploadUnanswered) {
+		return "cli.hint.sent_earlier"
 	}
 	for _, hint := range []struct {
 		cause error

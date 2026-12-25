@@ -77,6 +77,22 @@ func TestTakeOverKeepsTheRefusalsOfTheCopy(t *testing.T) {
 	}
 }
 
+// What commands sent on the other computer is not sent by this one either.
+func TestTakeOverKeepsWhatCommandsSent(t *testing.T) {
+	t.Parallel()
+	own, other := openDispatchStore(t, time.Now), openDispatchStore(t, time.Now)
+	journal := domain.UploadJournal{Identifier: "youtube-x"}.Announce(domain.SentFile{Name: "x.webm", At: time.Now()}).Accept()
+	if err := other.NoteSentUpload(t.Context(), journal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TakeOver(t.Context(), own, other); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := own.SentUploads(t.Context(), "youtube-x", ""); err != nil || len(got) != 1 {
+		t.Errorf("known here: %+v, %v", got, err)
+	}
+}
+
 // The released program stored a refused upload as failed for an unknown reason.
 // Filling the queue after the upgrade must not send it again.
 func TestAnUploadThatTheReleasedProgramGaveUpOnIsNotQueuedAgain(t *testing.T) {

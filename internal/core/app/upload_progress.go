@@ -66,29 +66,29 @@ func (p *UploadProgress) State() UploadState {
 	}
 }
 
-// watch lets res follow an upload that no journal follows, so that a user who
-// interrupts it learns what the item holds.
+// watch lets res follow the upload of a command, so that a user who interrupts it learns
+// what the item holds.
 func (plan *sending) watch(res *Result) {
-	if plan.steps.Announce != nil {
-		return
-	}
 	names := make([]string, len(plan.files))
 	for i, file := range plan.files {
 		names[i] = file.Name
 	}
 	confirmed := 0
-	nothing := func(context.Context) error { return nil }
-	plan.steps = ports.UploadSteps{
-		Announce: func(context.Context, domain.SentFile) error {
-			res.Upload = NewUploadProgress(names, confirmed)
-			return nil
-		},
-		HandOver: nothing, TurnDown: nothing,
-		Accept: func(context.Context) error {
-			confirmed++
-			res.Upload = NewUploadProgress(names, confirmed)
-			return nil
-		},
+	noted := plan.steps
+	if noted.Announce == nil {
+		nothing := func(context.Context) error { return nil }
+		noted = ports.UploadSteps{Announce: func(context.Context, domain.SentFile) error { return nil },
+			HandOver: nothing, TurnDown: nothing, Accept: nothing}
+	}
+	plan.steps = noted
+	plan.steps.Announce = func(ctx context.Context, file domain.SentFile) error {
+		res.Upload = NewUploadProgress(names, confirmed)
+		return noted.Announce(ctx, file)
+	}
+	plan.steps.Accept = func(ctx context.Context) error {
+		confirmed++
+		res.Upload = NewUploadProgress(names, confirmed)
+		return noted.Accept(ctx)
 	}
 }
 

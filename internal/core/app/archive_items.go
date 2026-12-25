@@ -98,10 +98,24 @@ func (a *Archiver) noteRefusal(err error, creating bool) error {
 	return err
 }
 
-// lookup asks the archive for the video. done is true when res already holds
+// lookup asks the archive for the video, and then the memory of this computer for what
+// the archive may still have to list. done is true when res already holds
 // the outcome. The result tells whether there is an item to add to, and which
 // files an unfinished item of ours has.
 func (a *Archiver) lookup(ctx context.Context, res *Result, info domain.Info, opts Options) (item existingState, done bool) {
+	if item, done = a.lookItUp(ctx, res, info, opts); done {
+		return item, true
+	}
+	identifier := a.Items.Identifier(published(a.Items, info, opts))
+	if err := a.sentEarlier(ctx, identifier, item, opts); err != nil {
+		res.Identifier = identifier
+		res.fail(err)
+		return existingState{}, true
+	}
+	return item, false
+}
+
+func (a *Archiver) lookItUp(ctx context.Context, res *Result, info domain.Info, opts Options) (item existingState, done bool) {
 	video := originOf(a.Items, info, opts)
 	info = published(a.Items, info, opts)
 	identifier := a.Items.Identifier(info)
@@ -144,7 +158,7 @@ func (a *Archiver) lookup(ctx context.Context, res *Result, info domain.Info, op
 		}
 		return existingState{}, true
 	}
-	return existingState{found: true, files: files}, false
+	return existingState{found: true, identifier: existing.Identifier, originals: existing.Originals, files: files}, false
 }
 
 // checkMatch returns why the existing item does not count as the one of video.
@@ -220,6 +234,9 @@ func existingItemDecision(existing domain.ExistingItem, opts Options) ([]string,
 type existingState struct {
 	found bool
 	files []string
+	// identifier and originals say which item it is and what somebody has uploaded.
+	identifier string
+	originals  []domain.ArchivedFile
 	// own is set when the item is known to be this job's.
 	own *ownItem
 }

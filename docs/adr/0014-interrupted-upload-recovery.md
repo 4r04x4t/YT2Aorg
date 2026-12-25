@@ -167,6 +167,24 @@ For a live job, `--item-is-mine` allows adding segments to an item that holds ot
   there locked (`ports.ItemClaims`, `internal/adapters/itemclaim`). A command skips a video that a job has and names the
   job. A job whose video a command has waits and looks again every minute, without using up an attempt. What was sent and
   is not listed yet stays noted in the file, for a day at most. The system releases the lock when a program ends.
+- What is sent once must not be sent again later either, so `yt2aorg archive` keeps a journal like that of a job. It is in
+  the job database (`sent_uploads`, one entry for each item), which commands and the queue share. Before anything is sent
+  to an item, a command looks at the entry and at the journals of all jobs for the same item; a job looks at the entry and
+  at the journals of the other jobs. A file in there that archive.org has or may have, and that is not listed, holds the
+  upload back:
+
+  | Who asks | Who sent it | Result |
+  |---|---|---|
+  | a command | an earlier command | blocked; the message names `yt2aorg jobs retry <item>` |
+  | a command | a job that goes on by itself | skipped, as before; the job is named |
+  | a command | a job that stopped or was cancelled | blocked; the message names `yt2aorg jobs retry <job>` |
+  | a job | a command or another job | waits like for its own upload, and is blocked as `upload_unlisted` after 24 hours |
+
+  The entry is dropped when archive.org lists everything, or stored nothing. Otherwise only the owner's `jobs retry` with
+  the item, or with a job that stopped for it, drops it. There is no flag of `archive` for that, because a command can take
+  a whole channel, and the word of the owner is about one item. When the database cannot be read, nothing is sent.
+- The journal of a command says only what not to send. It does not prove an item to be the user's own: an unfinished item
+  still needs `--fill-incomplete`, as before.
 - Two servers with the same account and separate data directories are not protected from each other until archive.org
   lists the item. archive.org refuses the later one only when the accounts differ. Live recordings take no part in the
   turns either: each segment has a name of its own.
@@ -174,7 +192,7 @@ For a live job, `--item-is-mine` allows adding segments to an item that holds ot
   then delivers another container, the item can end up with both.
 - Derived files such as the web player's version are made after the last file. If the video was
   removed from its site before a missing side file could be added, archive.org may not make them.
-- `yt2aorg archive` has no queue and no journal. Media goes last there too, so with the default
+- `yt2aorg archive` has no queue and does not continue an unfinished item by itself. Media goes last there too, so with the default
   `streams: mux` an interrupted run leaves an item without media, which `--fill-incomplete` completes.
   With `--streams separate` it can leave one of two streams. `--fill-incomplete` takes such an item for
   complete, because it holds a media file; the queue (`yt2aorg jobs add`) does not have this gap.

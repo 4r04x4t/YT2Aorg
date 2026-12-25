@@ -115,7 +115,7 @@
   "cli.jobs.detail": "Azonosító: {id}\nURL: {url}\nÁllapot: {state}\nKísérletek: {attempts}\nKövetkező futás: {not_before}\nElem azonosítója: {identifier}\nElem URL-je: {item_url}\nHiba típusa: {error_kind}\nHiba: {error}\nFelhasználóazonosító: {user_id}\nCsevegésazonosító: {chat_id}\nLétrehozva: {created_at}\nFrissítve: {updated_at}\nBefejezve: {finished_at}",
   "cli.jobs.retried": "A(z) {id} feladat újrapróbálásra vár.",
   "cli.jobs.cancelled": "A(z) {id} feladat megszakítva.",
-  "cli.jobs.refusal_forgotten": "Az elutasítás törölve: a(z) {id} elembe ismét küldhetők fájlok.",
+  "cli.jobs.refusal_forgotten": "A(z) {id} elembe ismét küldhetők fájlok, azok is, amelyeket az archive.org elutasított vagy nem listázott.",
   "cli.jobs.hold_lifted": "A sor folytatódik. Az elutasítás megmarad, ezért semmit sem küld a program a(z) {id} elembe.",
   "cli.jobs.added": "{count} feladat sorba állítva.",
   "cli.jobs.added_live": "Élő közvetítés: a(z) {id} feladat rögzíti: {url}",

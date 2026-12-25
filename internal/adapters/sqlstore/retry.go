@@ -155,8 +155,7 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 		Scan(&url, &state, &kind, &identifier); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			_ = tx.Rollback()
-			// id may name the item of a refusal that has no job.
-			return s.actOnRefusal(ctx, `DELETE FROM refused_uploads WHERE identifier = ?`, id)
+			return s.sendAnyway(ctx, id)
 		}
 		return fmt.Errorf("retry job: read: %w", err)
 	}
@@ -176,6 +175,12 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	// The owner's word that the refused upload may be sent again.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM refused_uploads WHERE `+ofRefusedJob, id); err != nil {
 		return fmt.Errorf("retry job: forget the refusal: %w", err)
+	}
+	// The same for a file that archive.org had long enough to list. A command may have
+	// sent it.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sent_uploads WHERE identifier =
+		(SELECT identifier FROM jobs WHERE id = ? AND error_kind = 'upload_unlisted')`, id); err != nil {
+		return fmt.Errorf("retry job: forget the sent upload: %w", err)
 	}
 	if err := retryUpload(ctx, tx, id, domain.JobState(state), asked(kind, identifier, now)); err != nil {
 		return fmt.Errorf("retry job: %w", err)

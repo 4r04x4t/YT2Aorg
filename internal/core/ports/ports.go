@@ -108,8 +108,9 @@ type UploadSteps struct {
 	// HandOver comes right before the connection gets the last bytes of that file.
 	// From then on the archive may have it, although nobody has heard so.
 	HandOver func(ctx context.Context) error
-	// TurnDown comes when the archive has answered such a file with an error, so it
-	// does not have it. The file may be sent again after that.
+	// TurnDown comes when the archive has answered such a file with an error, or when
+	// the last bytes were not sent after all, so it does not have the file. The file may
+	// be sent again after that.
 	TurnDown func(ctx context.Context) error
 	// Accept comes as soon as the archive has confirmed the file, before anything is
 	// done for the next one.
@@ -204,6 +205,19 @@ type JobStore interface {
 	List(ctx context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error)
 	// Stats returns totals grouped by state.
 	Stats(ctx context.Context) (domain.JobStats, error)
+}
+
+// SentMemory remembers beyond one run what was sent to an item that archive.org does not
+// list yet, so that nobody sends it again. Jobs keep such a journal themselves.
+type SentMemory interface {
+	// SentUploads returns what commands and jobs have sent to the item. except is the
+	// job that asks, "" for a command.
+	SentUploads(ctx context.Context, identifier, except string) ([]domain.SentUpload, error)
+	// NoteSentUpload stores the journal of a command, in place of an earlier one for
+	// the same item.
+	NoteSentUpload(ctx context.Context, journal domain.UploadJournal) error
+	// ForgetSentUpload drops it.
+	ForgetSentUpload(ctx context.Context, identifier string) error
 }
 
 // ItemClaims lets the programs of this computer take turns with an item: the server and a

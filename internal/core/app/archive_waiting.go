@@ -53,10 +53,7 @@ func (p *UploadProof) unlisted(identifier string, listed []domain.ArchivedFile) 
 		return nil
 	}
 	var lost error
-	for _, sent := range slices.Backward(p.Journal.Files) {
-		if !sent.MayHaveArrived() || slices.ContainsFunc(listed, func(f domain.ArchivedFile) bool { return f.Name == sent.Name }) {
-			continue
-		}
+	for _, sent := range p.Journal.Awaited(listed) {
 		if pending := p.pending(sent.At, sent.Name+" is not listed yet"); pending != nil {
 			return pending
 		}

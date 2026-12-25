@@ -173,6 +173,9 @@ See [Comments and chat replays](comments-and-chat.md).
   it, see [below](#run-as-a-service). In a list of more than three videos, a lone separate file is not noticed.
 - The item is looked at once more right before the upload. If somebody, such as your own server, has archived
   the video meanwhile, nothing is sent.
+- archive.org can need hours to list what it has received. If you run the same command again before that, it says so and
+  sends nothing a second time. Run it once more later. If the item still lacks files after a day, run
+  `yt2aorg jobs retry <item identifier>`, for example `youtube-dQw4w9WgXcQ`, and then the command again.
 - A queued job whose upload was interrupted finishes the same item by itself and adds only what is
   missing. It changes an existing item only when its own record proves that it created the item.
   Otherwise the job is **blocked** and shows the item. Open it; if it

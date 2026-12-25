@@ -101,7 +101,8 @@ func (r *Result) fail(err error) Result {
 		return *r
 	}
 	switch {
-	case errors.Is(err, domain.ErrBotCheck), errors.Is(err, domain.ErrAgeRestricted),
+	case errors.As(err, new(*SentEarlierError)),
+		errors.Is(err, domain.ErrBotCheck), errors.Is(err, domain.ErrAgeRestricted),
 		errors.Is(err, domain.ErrAccessUnverified), errors.Is(err, domain.ErrDataCap),
 		errors.Is(err, domain.ErrItemOwnershipUnverified), errors.Is(err, domain.ErrIdentifierTaken),
 		errors.Is(err, domain.ErrItemUncertain),

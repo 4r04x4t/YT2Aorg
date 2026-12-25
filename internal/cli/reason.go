@@ -15,7 +15,12 @@ import (
 func (u *ui) reasonText(err error) string {
 	var paused *app.SitePausedError
 	var busy *app.ItemBusyError
+	var earlier *app.SentEarlierError
 	switch {
+	case errors.As(err, &earlier) && earlier.Job != "":
+		return u.t("cli.reason.sent_earlier_job", "id", sanitize(earlier.Job))
+	case errors.As(err, &earlier):
+		return u.t("cli.reason.sent_earlier")
 	case errors.As(err, &paused):
 		return u.pausedText(paused)
 	case errors.As(err, &busy) && busy.Job != "" && busy.SentAt.IsZero():

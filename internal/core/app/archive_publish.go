@@ -69,7 +69,9 @@ func (a *Archiver) publish(
 	}
 	a.emit(opts, EventUploading, res)
 	item.Files = plan.files
-	plan.watch(res)
+	if opts.Proof == nil {
+		plan.watch(res)
+	}
 	if len(plan.files) > 0 {
 		a.noteSending(opts)
 		err = a.upload(ctx, item, plan)
@@ -80,6 +82,7 @@ func (a *Archiver) publish(
 	if err != nil {
 		a.items.finished(res.Identifier, video, err)
 		noteSent(opts, err)
+		a.forgetSent(ctx, res.Identifier, opts, err)
 		res.uploadFailed(err)
 		if errors.Is(err, domain.ErrUploadUnanswered) && a.awaited(ctx, res, opts) {
 			return *res
@@ -91,6 +94,7 @@ func (a *Archiver) publish(
 	err = a.Store.Verify(ctx, item)
 	a.items.finished(res.Identifier, video, err)
 	noteSent(opts, err)
+	a.forgetSent(ctx, res.Identifier, opts, err)
 	if err != nil {
 		if a.awaited(ctx, res, opts) {
 			return *res
@@ -160,7 +164,11 @@ func (a *Archiver) planUpload(
 		return sending{}, true
 	}
 	if opts.Proof == nil {
-		return sending{files: withoutNames(files, current.files), verify: files, create: true}, false
+		plan, err := a.planCommand(res, files, current)
+		if err != nil {
+			res.fail(err)
+		}
+		return plan, err != nil
 	}
 	if current.own != nil {
 		var err error
