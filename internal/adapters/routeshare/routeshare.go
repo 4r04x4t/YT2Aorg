@@ -148,6 +148,14 @@ func (r *Route) find() (guest *routeproxy.Proxy, err error) {
 	return r.guest, err
 }
 
+// Offer makes this program the owner of the tunnel, without opening it, when there is no
+// owner yet. The server does so at its start: a command beside it may lack the rights that
+// the tunnel needs, and could not know that the server has them.
+func (r *Route) Offer() error {
+	_, err := r.find()
+	return err
+}
+
 func (r *Route) path(kind string) string { return filepath.Join(r.opts.Folder, r.opts.Name+"."+kind) }
 
 // own opens the proxy for the others and tells them where it is.

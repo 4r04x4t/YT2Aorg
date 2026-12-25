@@ -64,6 +64,26 @@ func problem(err error) domain.RouteProblem {
 	return problemOf(err)
 }
 
+// TestAnOfferedTunnel: a program that could not open the tunnel itself uses the one of the
+// server, also when the server has not needed it yet.
+func TestAnOfferedTunnel(t *testing.T) {
+	peer, folder := newPeer(t), filepath.Join(t.TempDir(), "routes")
+	server, command := program(t, folder, peer.File("x")), program(t, folder, peer.File("x"))
+	if err := server.Offer(); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := server.State(); state != domain.RouteUnused || peer.Received() != 0 {
+		t.Errorf("the tunnel was opened: %s", state)
+	}
+	checkSite(t, command)
+	if command.guest == nil {
+		t.Error("the command has a tunnel of its own")
+	}
+	if err := command.Offer(); err != nil || command.lock != nil {
+		t.Errorf("a second offer: %v", err)
+	}
+}
+
 func TestTwoProgramsUseOneTunnel(t *testing.T) {
 	peer, folder := newPeer(t), filepath.Join(t.TempDir(), "routes")
 	first, second := program(t, folder, peer.File("x")), program(t, folder, peer.File("x"))
