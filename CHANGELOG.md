@@ -256,12 +256,21 @@ Installation:
 - Google Colab notebooks in English and Hungarian that work without a release. They archive smaller lists from the browser,
   show a plan with number, hours and size first, and go on after a lost session
   ([guide](docs/deploy/colab.md)).
+- `make colab` makes a folder for Google Colab that needs no published version: a static program, its checksum, both notebooks and a
+  short guide in English and Hungarian. The notebook takes the program from an uploaded file or from Google Drive and starts it
+  only when it matches the checksum.
+- The Colab notebook explains an upload that archive.org has refused, never sends it again by itself, and has a step to leave it
+  out or to send it once archive.org allows it.
+- `yt2aorg jobs run` names the videos of its list that archive.org has refused, also with `--dry-run`. With `--json` the last line
+  has the upload that holds the queue in `held`.
 - A [guide for upgrading a server](docs/deploy/upgrade.md) from an older version, also [in Hungarian](docs/deploy/upgrade.hu.md).
 
 ### Fixed
 
 Uploads and the queue:
 
+- `yt2aorg jobs restore` no longer calls a copy of the queue damaged that a newer version has made. It says so (`copy_too_new`) and
+  leaves the copy alone.
 - A recording, or an upload of separate streams, that was cut off no longer counts as the archived video. `jobs add`, the bot and
   `archive` say that a part is missing, and the job that began it can be retried to add the rest.
 - What the queue knows about uploads and recordings survives a power failure.

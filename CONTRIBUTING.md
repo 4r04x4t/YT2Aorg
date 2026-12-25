@@ -33,6 +33,7 @@ below apply to every change.
 | `make release-check VERSION=x.y.z` | Check that this version can be tagged; publishes nothing |
 | `go test -count=1 -v -timeout 40m -tags journeys ./test/journeys` | Use the finished program like a person does, against copies of all sites; Linux, see [its page](test/journeys/README.md) |
 | `go run ./deploy/colab/notebook` | Write the Google Colab notebooks after a change of their [source](docs/deploy/colab.md#for-maintainers) |
+| `make colab` | Make a [folder for Google Colab](docs/deploy/colab.md#without-a-published-version) with the program, so that it works without a release |
 
 The tests of `internal/wire` start the server, which wants 1 GB of free space by default. Point
 `TMPDIR` at a disk with more than that when `/tmp` is small.

@@ -42,6 +42,9 @@ ADVICE = {
     "archive_keys": [[advice.archive_keys]],
     "archive_access": [[advice.archive_access]],
     "needs_space": [[advice.needs_space]],
+    "archive_spam": [[advice.archive_spam]],
+    "archive_refused": [[advice.archive_refused]],
+    "upload_unlisted": [[advice.upload_unlisted]],
 }
 # Why the work ended. The program says it too, but for people who use it in a terminal.
 ENDS = {
@@ -54,6 +57,7 @@ ENDS = {
     "taken_over": [[drive.taken_over]],
 }
 unproven = globals().get("unproven", {})  # unfinished items that nobody knows the owner of, for step 5
+refused = globals().get("refused", {})  # jobs that archive.org has refused, by their item, for step 6
 completed = globals().get("completed", set())  # items that were archived in this session
 saving, drive_problems = threading.Thread(), []
 
@@ -107,10 +111,12 @@ def follow(arguments, environment=None):
         if news["type"] != "result":
             more.append(reason == "limit")
             # The end says it too, and the plan in words that fit this notebook.
-            if reason not in ("bot_check", "listing") and not (environment and reason == "limit"):
+            if reason not in ("bot_check", "listing") and not (environment and reason == "limit") and not for_terminal(news["text"]):
                 print(news["text"])
             return
         results.append(news)
+        if reason in ("archive_spam", "archive_refused", "upload_unlisted"):
+            remember_refused(news)
         if environment and news["status"] in ("done", "blocked", "failed"):
             note(news)
         if reason == "already_archived":
@@ -128,9 +134,14 @@ def follow(arguments, environment=None):
         elif reason in ADVICE:
             print([[archive.not_now]].format(name=name))
             print("  " + ADVICE[reason])
+            if reason in ("archive_refused", "upload_unlisted"):  # the end tells the answer of the spam check
+                print("  " + [[advice.answer]].format(answer=short_answer(news.get("detail", ""))))
+        elif for_terminal(news["text"]):
+            print([[archive.not_now]].format(name=name))
+            print("  " + [[advice.other]].format(reason=news.get("detail", reason)))
         else:
             print(news["text"])
-            if "hint" in news:
+            if "hint" in news and not for_terminal(news["hint"]):
                 print("  " + news["hint"])
         if "item_url" in news:
             print("  " + news["item_url"])
@@ -150,12 +161,32 @@ def follow(arguments, environment=None):
         raise disk_is_full()
     if not end or end["status"] in refusals:
         raise Stop(refusals.get(end.get("status"), [[run.failed]].format(code=code)))
+    if "held" in end:
+        remember_refused(end["held"])
     return results, {**end, "more": any(more)}
+
+
+def for_terminal(text):
+    """Tells whether a text of the program names a command, which nobody can enter here."""
+    return bool(re.search(r"\byt2aorg [a-z]|(?<!\S)`?--[a-z]", text))
+
+
+def short_answer(detail):
+    """Returns what archive.org has answered, without what the program did before."""
+    answer = re.search(r"HTTP \d{3}.*", detail, re.DOTALL)
+    return answer[0] if answer else detail
+
+
+def remember_refused(upload):
+    """Notes a refused upload for step 6. Only that step can send it again."""
+    refused[upload.get("identifier") or upload["job"]] = upload["job"]
 
 
 def note(news):
     """Keeps a result for later sessions."""
     text = news["text"]
+    if news.get("reason") in ADVICE:
+        text = " ".join([ADVICE[news["reason"]], news.get("detail", "")]).strip()
     if news.get("reason") in ("item_ownership_unverified", "incomplete_item") and "job" in news:
         unproven[news["identifier"]] = news["job"]
         text = [[advice.cut_off]]
@@ -302,13 +333,25 @@ def show_plan(arguments):
     if waits:
         minutes = -(-end["wait_seconds"] // 60)
         print("\n" + [[plan.bot_check]].format(hours=minutes // 60, minutes=minutes % 60))
+    if "held" in end:
+        show_hold(end["held"])
     return {
         # The upload takes the same videos: as many of the list as were looked at now.
         "left": plan.get("taken", 0), "more": end["more"],
         "videos": plan["videos"], "unfinished": plan.get("unfinished", 0), "lists": plan.get("lists", 0),
         "cut_off": sum(news.get("reason") in ("incomplete_item", "item_ownership_unverified") for news in results),
-        "problems": count("blocked", "failed"), "waits": waits,
+        "problems": count("blocked", "failed"), "waits": waits or "held" in end, "held": "held" in end,
     }
+
+
+def show_hold(upload):
+    """Explains why nothing is uploaded any more, and what archive.org has to be told."""
+    print("\n" + [[end.held_archive_spam]])
+    print("  " + [[advice.refused_item]].format(name=upload.get("title") or upload.get("identifier"), item=upload.get("identifier")))
+    if upload.get("detail"):
+        print("  " + [[advice.answer]].format(answer=short_answer(upload["detail"])))
+    if globals().get("drive_folder") is None:
+        print("  " + [[advice.refused_drive]])
 
 
 def work(arguments):
@@ -341,6 +384,9 @@ def work(arguments):
         kept.pop("collection", None)  # the next run must not go on with it
         SETTINGS.write_text(json.dumps(kept))
         save_to_drive()
+    if "held" in end:
+        show_hold(end["held"])
+        return
     minutes = -(-end.get("wait_seconds", 0) // 60)
     reason = f"{end['status']} {end.get('reason', '')}".strip()
     print("\n" + ENDS.get(reason, ENDS.get(end["status"], end["text"])).format(hours=minutes // 60, minutes=minutes % 60))
@@ -376,6 +422,8 @@ def archive():
     community = plan["lists"] and re.match("open_?source", settings["collection"])
     if community:
         print("\n" + [[archive.channel_warning]].format(collection=settings["collection"]))
+    if plan.get("held"):
+        return  # the plan has said why nothing can be uploaded
     if not plan["videos"] and not plan["unfinished"] and not plan["cut_off"]:
         print("\n" + ([[archive.nothing_possible]] if plan["problems"] or plan["waits"] else [[archive.nothing_new]]))
     elif dry_run:

@@ -15,7 +15,7 @@ import (
 
 func mustNotebooks(t *testing.T) map[string][]byte {
 	t.Helper()
-	files, err := notebooks()
+	files, err := notebooks(newestRelease())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,9 @@ func TestTextsAreComplete(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, match := range placeholder.FindAllSubmatch(raw, -1) {
-			used[string(match[1])] = true
+			if key := string(match[1]); !strings.HasPrefix(key, "default.") { // these are no texts
+				used[key] = true
+			}
 		}
 	}
 	if want, got := slices.Sorted(maps.Keys(used)), slices.Sorted(maps.Keys(english)); !slices.Equal(want, got) {

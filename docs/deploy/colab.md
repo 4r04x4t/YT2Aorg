@@ -12,6 +12,30 @@ your links on archive.org. You only need a browser, a Google account and an arch
 free of charge it lasts 12 hours at most. For large channels, for channels that should be watched and
 for live streams, use [a computer of your own](README.md).
 
+## Without a published version
+
+While there is no release, `newest` in step 1 builds the newest public source code. Somebody who has the
+source tree can also make a folder with everything in it:
+
+```bash
+make colab COLAB_DIR=/path/to/colab-build
+```
+
+It holds a static program for Colab (`yt2aorg-linux-amd64`), its checksum, both notebooks and a short guide in
+[English](../../deploy/colab/notebook/guide/en.md) and [Hungarian](../../deploy/colab/notebook/guide/hu.md). Upload the
+notebook with *File > Upload notebook*. Step 1 then takes the program from a file:
+
+| `version` in step 1 | Where the program comes from |
+|---|---|
+| `my file` | The folder view on the left, where you drag the file first. When it is not there, step 1 asks for it |
+| `my file in Google Drive` | *My Drive*, or its folder `YT2Aorg` or `colab-build`. A new session finds it there again. Google asks for permission |
+| `newest`, a release, a branch or a commit | GitHub, as described above. This also works in the notebook of the folder |
+
+The notebook of the folder knows the checksum of its program (`program_checksum`), and no other file is started. A
+file that is missing, not complete, damaged or something else is named, with what to do. In the notebook from
+GitHub the field is empty: copy the content of `yt2aorg-linux-amd64.sha256` into it. yt-dlp and Deno still come from
+their makers on GitHub, with their checksums.
+
 ## How to use it
 
 1. Open <https://archive.org/account/s3.php> while you are signed in. It shows an access key and a
@@ -74,6 +98,21 @@ to a folder of their own and begins a new list.
 
 The stop button of a step is safe too. The next run goes on.
 
+## When archive.org refuses an upload
+
+Its spam check refuses some uploads. Trying again does not help and can make the check stricter. So:
+
+- The notebook sends nothing to that item again, however often you run a step. After a refusal by the spam check
+  it uploads no other video either. Step 4 says so, names the item and shows what archive.org answered.
+- Write to info@archive.org with the name of the item and that answer, and ask them to allow the upload.
+- Step 6 is where you decide. `leave it out` goes on with the other videos. `archive.org has allowed it` sends the upload
+  again, but only after you have typed a word, each time. Running all steps at once therefore sends nothing.
+- **A new session only knows about the refusal with step 3.** Without it the video would be sent again. If
+  you did not use step 3, run it after the refusal and then step 4 once more. That uploads nothing.
+
+The same holds for an upload that archive.org refuses for another reason, or accepts and never shows. Other videos go
+on then.
+
 ## What is stored where
 
 - **Keys:** in the *Secrets* of Colab, or typed into a hidden field for one session. They are handed
@@ -129,6 +168,9 @@ short time twice. The plan names videos that are too large, as far as it has loo
 its source code, which needs GitHub and go.dev. The field `version` can name a release (`v0.2.0`), a
 branch or a commit; step 1 shows which commit was installed.
 
+**"A newer version of the program made the list in your Google Drive."** The list stays as it is. Choose that newer version in
+step 1. An older list is brought up to date by itself.
+
 **Anything else.** The folder view on the left has `yt2aorg/log.txt`. It holds no keys, but it does name
 your videos.
 
@@ -145,6 +187,12 @@ A test fails when the notebooks are out of date or when a language lacks a text.
 `text/en.json` to `text/<language>.json` and translate it. The program has to know the language too,
 because it writes the lines about each video.
 
+`version` and `program_checksum` get their first values from the command: `newest` and nothing for the notebooks in the
+repository, `my file` and the checksum with `-build DIR`. `-program FILE` takes a finished program instead of building one.
+
 The [journeys](../../test/journeys/README.md) run the notebooks in a real Jupyter kernel with an imitated
 `google.colab`, against copies of archive.org, YouTube and GitHub. The reasons for this design are in
 [ADR-0020](../adr/0020-google-colab.md).
+
+Google's own Colab is not part of any test. The guide of the build folder ends with a checklist for a person with a Google
+account.

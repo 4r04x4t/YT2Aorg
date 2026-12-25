@@ -1,13 +1,17 @@
 # @title [[install.title]] { display-mode: "form" }
 # @markdown [[install.what]]
-version = "newest"  # @param {type:"string"}
+version = [[default.version]]  # @param ["newest", "my file", "my file in Google Drive"] {allow-input: true}
 # @markdown [[install.version_help]]
+program_checksum = [[default.checksum]]  # @param {type:"string"}
+# @markdown [[install.file_help]]
 installed = False  # the other steps look at it
 
 import errno
+import hashlib
 import json
 import os
 import pathlib
+import platform
 import queue
 import re
 import shutil
@@ -24,6 +28,7 @@ CONTENT = pathlib.Path("/content") if pathlib.Path("/content").is_dir() else pat
 HOME = CONTENT / "yt2aorg"
 PROGRAM = HOME / "program" / "yt2aorg"
 LOG = HOME / "log.txt"
+FILE = "yt2aorg-linux-amd64"  # the program as a file of the user
 
 
 class Stop(Exception):
@@ -151,16 +156,133 @@ def ask(arguments, on_news, status, environment=None):
     return end, code
 
 
+def mount_drive(refused):
+    """Connects Google Drive and returns the user's part of it. refused is what to say when that
+    does not work."""
+    from google.colab import drive
+
+    try:
+        drive.mount(str(CONTENT / "drive"))
+        return CONTENT / "drive" / "MyDrive"
+    except Exception as problem:  # Colab raises many kinds, also when the question is declined
+        raise Stop(refused.format(reason=problem)) from None
+
+
+def file_problem(content, wanted):
+    """Returns what is wrong with a file that should be the program, or "" when it is the one
+    with the checksum wanted."""
+    if hashlib.sha256(content).hexdigest() == wanted:
+        return ""
+    # A program for 64-bit Linux on Intel or AMD begins like this.
+    if content[:5] != b"\x7fELF\x02" or content[18:20] != b"\x3e\x00":
+        return [[file.wrong]]
+    return [[file.damaged]]
+
+
+def take_file(names, wanted):
+    """Puts the first good file in the place of the program and returns True. Tells what is wrong
+    with the others. A file is only started after its checksum was compared."""
+    for name in names:
+        content = name.read_bytes()
+        problem = file_problem(content, wanted)
+        if problem:
+            print(problem.format(name=name.name, size=f"{len(content) / 1e6:.1f}"))
+            continue
+        fresh = PROGRAM.with_name("new")
+        fresh.write_bytes(content)
+        fresh.chmod(0o700)
+        fresh.replace(PROGRAM)
+        return True
+    return False
+
+
+def files_in(*folders):
+    """Returns the files of these folders that may be the program. A browser and Colab write
+    "name (1)" for a second one."""
+    return [file for folder in folders for file in sorted(folder.glob(FILE + "*"))
+            if file.is_file() and file.suffix != ".sha256"]
+
+
+def choose_file(wanted):
+    """Asks for the program with the file chooser of Colab."""
+    print([[file.choose]].format(name=FILE))
+    try:
+        from google.colab import files
+
+        chosen = [pathlib.Path(name) for name in files.upload()]
+    except Exception:  # some browsers do not let Colab show the chooser
+        raise Stop([[file.no_chooser]].format(name=FILE)) from None
+    if not chosen:
+        raise Stop([[file.missing]].format(name=FILE))
+    try:
+        return take_file(chosen, wanted)
+    finally:
+        for file in chosen:  # it is in its place now, or of no use
+            file.unlink(missing_ok=True)
+
+
+def install_file(in_drive, wanted):
+    """Installs the program from a file of the user, and what it needs from the makers of that."""
+    if not re.fullmatch(r"[0-9a-f]{64}", wanted):
+        raise Stop([[file.no_checksum]].format(name=FILE))
+    if platform.machine() != "x86_64":
+        raise Stop([[file.other_computer]])
+    PROGRAM.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if PROGRAM.exists() and not file_problem(PROGRAM.read_bytes(), wanted):
+        found = True
+    elif in_drive:
+        mine = mount_drive([[file.drive_failed]])
+        try:
+            names = files_in(mine, *(mine / name for name in ("YT2Aorg", "colab-build", "Colab Notebooks")))
+            found = take_file(names, wanted)
+        except OSError as problem:
+            if problem.errno == errno.ENOSPC:
+                raise
+            raise Stop([[file.drive_failed]].format(reason=problem)) from None
+        if not names:
+            raise Stop([[file.not_in_drive]].format(name=FILE))
+    else:
+        found = take_file(files_in(CONTENT), wanted) or choose_file(wanted)
+    if not found:
+        raise Stop([[file.not_installed]])
+    status, last = Status(), []
+    status.show([[install.tools]])
+    run([PROGRAM, "setup", "--non-interactive", "--skip-keys"], lambda _, line: last.append(line), status)
+    checks = []
+    ask(["check"], checks.append, status)
+    missing = [check["text"] for check in checks if check["status"] == "fail" and check["reason"] != "Internet Archive keys"]
+    if missing or not checks:
+        status.show([[install.failed_short]])
+        print("\n".join(missing or last[-15:]))
+        raise Stop([[install.failed]])
+    status.show([[install.finished]])
+
+
 def install(wanted):
-    """Gets the program with the installer of the project. It takes the published release, or
-    builds the program from its source code while there is no release."""
+    """Gets the program and notes which one that is, so that a second run has nothing to do."""
     done = HOME / "installed.txt"
-    if PROGRAM.exists() and done.exists() and done.read_text() == wanted:
+    from_file = wanted.lower() in ("my file", "my file in google drive")
+    checksum = program_checksum.strip().lower()[:64]
+    name = f"file {checksum}" if from_file else wanted
+    if PROGRAM.exists() and done.exists() and done.read_text() == name:
         return
-    if re.search(r"[^A-Za-z0-9._/-]|^-|\.\.", wanted):
-        raise Stop([[install.bad_version]].format(version=wanted))
     if shutil.disk_usage(CONTENT).free < 2e9:
         raise disk_is_full()
+    if from_file:
+        install_file("drive" in wanted.lower(), checksum)
+    else:
+        install_online(wanted)
+    about = subprocess.run([PROGRAM, "jobs", "run", "--help"], capture_output=True, text=True).stdout
+    if "archive.org has refused" not in about:
+        raise Stop([[install.too_old]])
+    done.write_text(name)
+
+
+def install_online(wanted):
+    """Gets the program with the installer of the project. It takes the published release, or
+    builds the program from its source code while there is no release."""
+    if re.search(r"[^A-Za-z0-9._/-]|^-|\.\.", wanted):
+        raise Stop([[install.bad_version]].format(version=wanted))
     options, source = [], "main"
     if re.fullmatch(r"v?\d+\.\d+\.\d+.*", wanted):
         options = ["--version", wanted]
@@ -202,7 +324,6 @@ def install(wanted):
         status.show([[install.failed_short]])
         print("\n".join(last[-15:]))
         raise Stop([[install.failed]])
-    done.write_text(wanted)
     status.show([[install.finished]])
 
 

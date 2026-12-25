@@ -48,17 +48,16 @@ def bring_notes(folder, go_on):
 
 def open_drive():
     """Connects Google Drive and returns the folder for the list."""
-    from google.colab import drive
-
+    folder = mount_drive([[drive.failed]]) / "YT2Aorg"
     try:
-        drive.mount(str(CONTENT / "drive"))
-        folder = CONTENT / "drive" / "MyDrive" / "YT2Aorg"
         folder.mkdir(exist_ok=True)
-    except Exception as problem:  # Colab raises many kinds, also when the question is declined
+    except OSError as problem:
         raise Stop([[drive.failed]].format(reason=problem)) from None
     end = take_list(folder)
     if end.get("status") == "copy_in_use":
         raise Stop([[drive.in_use]])
+    if end.get("status") == "copy_too_new":
+        raise Stop([[drive.too_new]])
     if end.get("status") not in ("restored", "taken_over", "own", "nothing"):
         raise Stop([[drive.not_read]])
     print([[drive.ready]].format(folder="MyDrive/YT2Aorg"))
