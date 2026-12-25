@@ -129,7 +129,9 @@ func (t *Route) ready(ctx context.Context) (*tunnel, error) {
 			return nil, t.down(t.problem)
 		case t.running != nil:
 			defer t.mu.Unlock()
-			t.state, t.problem, t.dead = domain.RouteUp, "", nil
+			if t.problem != "" { // its pause is over, so it gets another chance
+				t.state, t.problem, t.dead = domain.RouteUp, "", nil
+			}
 			return t.running, nil
 		case t.starting == nil:
 			t.starting = make(chan struct{})
