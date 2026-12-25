@@ -5,7 +5,7 @@ go 1.27.0
 ignore ./web/node_modules
 
 require (
-	github.com/go-telegram/bot v1.31.1
+	github.com/go-telegram/bot v1.32.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.9
 	golang.org/x/net v0.65.0
