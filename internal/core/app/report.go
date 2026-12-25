@@ -73,7 +73,8 @@ func (r *Result) fail(err error) Result {
 	case errors.Is(err, domain.ErrBotCheck), errors.Is(err, domain.ErrAgeRestricted),
 		errors.Is(err, domain.ErrAccessUnverified), errors.Is(err, domain.ErrDataCap),
 		errors.Is(err, domain.ErrItemOwnershipUnverified), errors.Is(err, domain.ErrIdentifierTaken),
-		errors.Is(err, domain.ErrRemoteFileDiffers), errors.Is(err, domain.ErrArchiveAccess):
+		errors.Is(err, domain.ErrRemoteFileDiffers), errors.Is(err, domain.ErrArchiveAccess),
+		errors.Is(err, domain.ErrArchiveRefused):
 		r.Status = StatusBlocked
 	case errors.Is(err, domain.ErrMembersOnly), errors.Is(err, ErrLiveNotFinished):
 		r.Status = StatusSkipped

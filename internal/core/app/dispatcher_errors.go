@@ -22,6 +22,15 @@ const (
 	// (see domain.ErrItemOwnershipUnverified): when the item is there, the next
 	// run stops, and the owner has to look at it.
 	ArchiveBusyPartialKind = "archive_busy_partial"
+	// ArchiveSpamKind is the kind of a job that is blocked because the
+	// archive's spam check refused its upload. Only a person can go on: the
+	// stored error text is what the archive wants to be sent.
+	ArchiveSpamKind = "archive_spam"
+	// ArchiveRefusedKind is the kind of a job that is blocked because the
+	// archive kept refusing its upload although it had room for others. The
+	// job does not try again by itself, because every try downloads the video
+	// again.
+	ArchiveRefusedKind = "archive_refused"
 )
 
 func (d *Dispatcher) logNotificationError(jobID string, err error) {
@@ -151,6 +160,10 @@ func jobErrorKind(err error) string {
 		// Before the kinds of a transfer: whatever else went wrong on the way,
 		// the job waits for the archive.
 		return ArchiveBusyKind
+	case errors.Is(err, domain.ErrArchiveSpam):
+		return ArchiveSpamKind
+	case errors.Is(err, domain.ErrArchiveRefused):
+		return ArchiveRefusedKind
 	default:
 		return jobTransferErrorKind(err)
 	}

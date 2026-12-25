@@ -241,6 +241,14 @@ func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
 			want: "az elem hiányos maradhatott: https://archive.org/details/youtube-x"},
 		{lang: "hu", kind: "archive_busy_partial", state: domain.JobQueued, unwanted: "magától újrapróbálja",
 			want: "nézze meg az elemet az archive.org-on, majd futtassa: yt2aorg jobs retry job-1"},
+		// The archive's own words stay in the text: it wants them sent back.
+		{lang: "en", kind: "archive_spam", message: "HTTP 503 (it appears to be spam)",
+			want: "refused this upload: HTTP 503 (it appears to be spam); trying again does not help"},
+		{lang: "hu", kind: "archive_spam", message: "HTTP 503 (it appears to be spam)",
+			want: "elutasította ezt a feltöltést: HTTP 503 (it appears to be spam); az újrapróbálás nem segít"},
+		{lang: "en", kind: "archive_refused", message: "HTTP 503 (why)",
+			want: "although it has room for others: HTTP 503 (why); the job does not try again by itself"},
+		{lang: "hu", kind: "archive_refused", message: "HTTP 503 (why)", want: "HTTP 503 (why); a feladat magától nem próbálja újra"},
 		// A job that was cancelled while it waited does not try again.
 		{lang: "en", kind: "archive_busy", state: domain.JobCancelled, showOnly: true,
 			message: "upload: too busy", want: "upload: too busy"},

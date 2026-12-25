@@ -160,6 +160,8 @@ func (u *ui) jobProblem(job domain.Job) string {
 		return u.t("cli.jobs.reason." + job.ErrorKind)
 	case "item_ownership_unverified":
 		return u.t("cli.jobs.reason.item_ownership_unverified", "id", job.ID, "url", jobItemPage(job))
+	case app.ArchiveSpamKind, app.ArchiveRefusedKind:
+		return u.t("cli.jobs.reason."+job.ErrorKind, "id", job.ID, "error", job.ErrorMessage)
 	case "data_cap":
 		if need, dataCap, ok := app.DataCapNeed(job.ErrorMessage); ok {
 			return u.t("cli.jobs.reason.data_cap",

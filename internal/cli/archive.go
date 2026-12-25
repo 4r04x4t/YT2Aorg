@@ -318,6 +318,10 @@ func hintKey(err error) string {
 		return "cli.hint.incomplete"
 	case errors.Is(err, domain.ErrArchiveBusy):
 		return "cli.hint.archive_busy"
+	case errors.Is(err, domain.ErrArchiveSpam):
+		return "cli.hint.archive_spam"
+	case errors.Is(err, domain.ErrArchiveRefused):
+		return "cli.hint.archive_refused"
 	}
 	return ""
 }

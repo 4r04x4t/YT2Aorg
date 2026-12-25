@@ -31,6 +31,8 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 		"needs_space":               "max_work",
 		"data_cap":                  "data_cap",
 		"archive_busy":              "tries again by itself",
+		"archive_spam":              "info@archive.org",
+		"archive_refused":           "does not try again by itself",
 		"archive_busy_partial":      "never continues an upload into an existing item",
 		"dry_run_plan":              "/cancel job-1",
 		"item_ownership_unverified": "https://archive.org/details/youtube-x",

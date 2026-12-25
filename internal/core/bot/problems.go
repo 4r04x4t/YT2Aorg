@@ -17,7 +17,8 @@ func problemKey(kind string) string {
 	case "bot_check", "access_unverified", "dry_run_plan", "item_ownership_unverified",
 		"incomplete_item", "data_cap", "unavailable", "unsupported_url", "members_only",
 		"live_not_finished", "stream_not_started", "archive_keys", "archive_access",
-		"identifier_taken", "remote_file_differs", "archive_busy", "archive_busy_partial":
+		"identifier_taken", "remote_file_differs", "archive_busy", "archive_busy_partial",
+		"archive_spam", "archive_refused":
 		return kind
 	case "age_restricted":
 		return "age"
