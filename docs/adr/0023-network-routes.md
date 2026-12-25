@@ -1,7 +1,6 @@
 # ADR-0023: Network routes for downloads
 
-- Status: Proposed; the core with proxies, WireGuard and the sharing of a tunnel are built (commits 1 to 11 and 13 of
-  [the order](#order-of-commits)). OpenVPN and free public proxies are not. The owner has to confirm [some points](#for-the-owner-to-confirm)
+- Status: Proposed; everything but free public proxies is built (commits 1 to 13 of [the order](#order-of-commits)). The owner has to confirm [some points](#for-the-owner-to-confirm)
 - Date: 2026-12-25
 - Plan decisions: D24, D25, D32, D33
 - Replaces the proxy pool of [ADR-0009](0009-proxies-and-cookie-sessions.md). Its cookie sessions are
@@ -36,7 +35,7 @@ Facts that shape the design. *Tried* means tried for this record, see [What was 
 | OpenVPN 2.7 runs a `--dns-updown` script of its own by default, which changes the DNS of the machine | `openvpn(8)`, its changes file |
 | With `--management-client`, OpenVPN ends when the management connection is lost | `openvpn(8)`, tried |
 | A socket can be bound to a device without rights since Linux 5.7, unless it is bound already | `net/core/sock.c` of v5.7, tried |
-| Reverse path filtering in strict mode (`rp_filter` 1) drops the answers from such a tunnel. The higher value of `all` and the device counts | kernel `ip-sysctl`, tried |
+| Reverse path filtering in strict mode (`rp_filter` 1) drops the answers from such a tunnel. The higher value of `all` and the device counts, and loose (2) is higher than strict | kernel `ip-sysctl`, tried |
 | Google Colab forbids "connecting to remote proxies" on all managed runtimes | [FAQ](https://research.google.com/colaboratory/faq.html), read 2026-12-25 |
 
 ## Decision
@@ -89,8 +88,7 @@ kind; `RouteFront`, the loopback proxy; `RouteStore` for rests and switches in t
 
 Adapters, each in a package of its own: `routefront` (the loopback proxy), `routeproxy` (http, https, socks5, socks5h),
 `routewg` (WireGuard) with `userstack` (its TCP/IP) and `tunneldns` (names looked up in a tunnel), `routeshare` (one tunnel for
-several processes); planned `routeovpn` and `routepublic` (lists and ranking). `tunneldns` and `routeshare` know nothing of
-WireGuard, so OpenVPN can use them.
+several processes), `routeovpn` (OpenVPN) and `tunnelroute` (what both VPNs have in common); planned `routepublic` (lists and ranking).
 
 ### One enforcement point
 
@@ -214,7 +212,8 @@ within the last minute proves that it is up. Tunnels report their own state. Idl
 other off the server. The first process takes a lock per route (`filelock`) in `routes/` below the data directory, mode `0700`,
 opens one more visit at its loopback proxy and writes the address of that, with its random password, into a `0600` file there.
 Others reach the tunnel through it with the HTTP proxy client that exists already; at a reserved name the owner tells how the
-tunnel does, so that they show the true reason. When the owner is gone, the lock is free and the next one takes over.
+tunnel does, so that they show the true reason. When the owner is gone, the lock is free and the next one takes over. `serve`
+takes the locks at its start, without opening the tunnels: a command beside it may lack the right that OpenVPN needs.
 
 The first version of this record had a unix socket and let the gate of the owner decide. A socket path may have only 104 to
 108 bytes, which a data directory can exceed, and it would have needed a protocol of its own. Each program asks its own gate
@@ -276,55 +275,77 @@ socket that is wrapped, and the unit stays as strict as it is. After a change of
 ### OpenVPN
 
 Linux only for now; elsewhere the route is broken and says so. Needed: `openvpn` 2.5 or newer, `/dev/net/tun`,
-`CAP_NET_ADMIN`, Linux 5.7. Each is checked by itself, and the message names what is missing and the lines that help.
+`CAP_NET_ADMIN`, Linux 5.7. Each is checked by itself before openvpn starts, and has a message of its own. The owner may
+repair it at any time, so it is looked at again after the ordinary pauses.
 
-**The profile is never given to openvpn.** A parser reads it against an allow list and writes a new file (`0600`) from what it
-understood. An unknown directive refuses the profile by name. The first list: `client`, `tls-client`, `pull`, `dev`, `dev-type`
-(`tun` only), `proto`, `remote`, `<connection>`, `port`, `rport`, `nobind`, `remote-random`, `resolv-retry`, `connect-retry`,
-`connect-retry-max`, `connect-timeout`, `server-poll-timeout`, `persist-key`, `persist-tun`, `ca`, `cert`, `key`, `pkcs12`,
-`tls-auth`, `tls-crypt`, `tls-crypt-v2`, `key-direction`, `extra-certs`, `cipher`, `data-ciphers`, `data-ciphers-fallback`, `auth`,
-`tls-version-min`, `tls-cipher`, `tls-ciphersuites`, `remote-cert-tls`, `remote-cert-eku`, `verify-x509-name`, `peer-fingerprint`,
-`auth-user-pass`, `reneg-sec`, `ping`, `ping-restart`, `keepalive`, `tun-mtu`, `mssfix`, `fragment`, `explicit-exit-notify`, `verb`,
-`mute`. Files are read by the program, inside the directory of the profile only, and written inline.
+**The profile is never given to openvpn.** A parser reads it against an allow list and writes new text from what it understood.
+openvpn reads that from its standard input (`--config /dev/stdin`), so no copy of the keys lies on the disk. (The first version of
+this record wrote a file, which a crash would have left behind.) The lists are in `routeovpn/profile.go`:
 
-- Read and left out, with a note: `route`, `route-ipv6`, `redirect-gateway`, `dhcp-option`, `dns`, `block-outside-dns`, `block-ipv6`,
-  `setenv`, `user`, `group`, `route-metric`, `route-delay`, `auth-nocache`. `dhcp-option DNS` and `dns server` are used as addresses for the
-  resolver of the route.
-- Refused, with the name: `up`, `down`, `route-up`, `ipchange`, `tls-verify` and all other scripts, `plugin`, `script-security`,
-  `dns-updown`, `management*`, `config`, `iproute`, `pkcs11-*`, `engine`, `providers`, `chroot`, `cd`, `log*`, `writepid`, `status`, `daemon`,
-  `dev-node`, `compress`, `comp-lzo`, and whatever is not in a list.
+- *Passed on*, each with the form that its values must have: the servers and `<connection>`, certificates and keys, ciphers, checks
+  of the server, limits of time and size. Everything is written again in quotes.
+- *Files* that the profile names are read by the program, inside the folder of the profile only, also through links. Those with a key
+  must be closed to others. Only the lines from `-----BEGIN` to `-----END` go on: a line such as `</ca>` in a file could otherwise
+  smuggle settings past the lists.
+- *Decided by the program*, without a word: `dev`, `nobind`, `persist-tun`, `resolv-retry`, `connect-retry`, `verb` and the like.
+- *Without effect*, shown to the owner like `PostUp` of WireGuard: `route`, `redirect-gateway`, `dhcp-option`, `dns`, `setenv`, `user`,
+  `pull-filter` and the like. `dhcp-option DNS` and `dns server` are used as addresses for the resolver of the route.
+- *Refused with the line and the reason `profile_forbidden`*: scripts, `plugin`, `script-security`, `management*`, `config`, `iproute`,
+  `pkcs11-*`, `engine`, `providers`, `log`, `cd`, `dev-node` and the like. Some providers put `up` and `down` scripts into their files;
+  the owner deletes these lines.
+- *Everything else* refuses the file with its line. `comp-lzo no` and `compress stub` are taken, because old servers need this form
+  of packets; real compression is refused.
 
-The program adds: `--script-security 1 --route-noexec --route-nopull --ifconfig-noexec --dns-updown disable --disable-dco
---auth-nocache --management <socket> unix --management-client --management-hold --management-query-passwords`, and
-`--ignore-unknown-option` for those that older versions lack. No secret is in the arguments: user name and password go over the
-management connection. The program listens there itself, in a `0700` directory. If it dies, even by `SIGKILL`, OpenVPN ends too.
+The program adds `--script-security 0 --ifconfig-noexec --route-noexec --route-nopull --allow-compression no --auth-nocache
+--auth-retry none --management <socket> unix --management-client --management-hold --management-query-passwords`, since 2.6
+`--disable-dco` and since 2.7 `--dns-updown disable`. They come after the file and win over it. Level 0 instead of 1 works, because
+openvpn has nothing left to call. No secret and no text of the profile is in the arguments. User name and password go over the management connection. The
+program listens there itself, in a `0700` directory that is deleted as soon as openvpn has connected. If the program dies, even by `SIGKILL`,
+OpenVPN ends too.
 
 **`--ifconfig-noexec` is not optional.** `route-nopull` lets the server choose address *and* prefix, and the kernel adds a route for the
 prefix. A bad server could so take over half of the Internet of the machine. The program takes only the IPv4 address from the
-`CONNECTED` state and sets it as `/32`. It refuses loopback, multicast and addresses that the machine has.
+`CONNECTED` state and sets it as `/32`.
+
+**The address alone can do harm**, which the first version of this record did not see: the kernel keeps packets to an address of its
+own, whoever they are meant for. A server that gives out the address of archive.org, of the gateway or of the DNS server would cut
+it off. So only private and shared (`100.64.0.0/10`) addresses are taken, and none that the machine has, to which it has a route
+besides the default one, or that it asks for names. A VPN that gives out public addresses cannot be used; WireGuard can.
 
 - The sockets of the loopback proxy are bound to the device (`SO_BINDTODEVICE`), which needs no route. IPv4 only: for IPv6 the kernel
   wants a route. When the device goes away, bound sockets fail and do not use another one.
 - DNS: `dns` of the route, then the profile, then what the server pushed (it stands in the log line `PUSH_REPLY`, although it is not
-  applied). Only addresses are taken. None: the route is broken.
-- `rp_filter`: when the higher value of `all` and the device is 1, the route is broken and the message names the setting. The program
-  never writes it.
+  applied). Only addresses are taken, and not the own one of the tunnel: there the resolver of the machine might answer. None: the route is broken.
+- **`rp_filter`** needs nothing from the owner. The kernel counts the higher value of the machine and the device, and 2 (loose) is higher than 1
+  (strict). The program sets it for its own device, by netlink like the address, because `ProtectKernelTunables` makes `/proc/sys` read-only.
+  Everything else on the machine stays strict. (The first version called the route broken.) Loose still wants some route to the
+  sender, which the default route is.
+- **Forwarding** is switched off for the device in the same way. On a machine with containers the VPN server could otherwise send packets on
+  into their networks.
 - **IPv6 router advertisements.** `route-noexec` and `route-nopull` only stop OpenVPN's own routing; once the program
   brings the device up itself, the kernel's normal IPv6 autoconfiguration still applies to it, and a server that sends
   one router advertisement on the tunnel gives the whole machine a default IPv6 route through the VPN ([tried](#what-was-tried)).
   Before the device comes up, its MTU is set to 1279, one below the size IPv6 needs to run at all: the kernel then
   never assigns it an IPv6 address and never accepts a router advertisement on it. `accept_ra` and `disable_ipv6` would
-  do the same job, but both live under `/proc/sys`, which `ProtectKernelTunables=true` in the shipped unit makes
-  read-only; the MTU is an ordinary device setting under the `CAP_NET_ADMIN` the route already needs. The cost is a
+  do the same job, but both live under `/proc/sys`; the MTU is an ordinary device setting. The cost is a
   slightly smaller maximum segment size; no VPN of this record needs more than an IPv4 tunnel.
-- Rights: `docs/deploy` gets a drop-in for the systemd service that adds `CapabilityBoundingSet=CAP_NET_ADMIN`,
+- Rights: `deploy/systemd/yt2aorg-openvpn.conf` is a drop-in for the systemd service that adds `CapabilityBoundingSet=CAP_NET_ADMIN`,
   `AmbientCapabilities=CAP_NET_ADMIN`, `RestrictAddressFamilies=AF_NETLINK` (added to the existing families) and,
   because the unit sets `PrivateDevices=true`, `BindPaths=/dev/net/tun` with `DeviceAllow=/dev/net/tun rw`: adding the
   device to `ReadWritePaths` alone does not reach through `PrivateDevices`. The shipped unit stays as strict as it is.
   At start the program empties its ambient capabilities in all threads and gives the right only to openvpn, so that
-  yt-dlp, ffmpeg and Deno never have it. If that fails, the route is broken.
-- States of the management connection map to those of the route. A wrong password makes it broken, without a loop of logins.
-  To stop: `signal SIGTERM`, 5 s, then a kill of this process only.
+  yt-dlp, ffmpeg and Deno never have it. If that fails, the route is broken. It cannot be done in a program with cgo; releases have none.
+- **One process, one tunnel.** While it starts, openvpn goes through the servers of the profile, five seconds each and 25 in all; the next
+  start begins with the one after them, or with the one that worked. Once connected, any restart of openvpn is a loss: all connections
+  end, the process is ended, and a new one follows after the ordinary pause. `persist-tun` is not used, so the device goes with the connection.
+- How soon the loss of a server is noticed depends on `ping` and `ping-restart`, which servers push; without them OpenVPN takes two minutes. TCP
+  itself ends a connection that gets no answer for 45 s, so a download does not hang that long.
+- A refused login rests for an hour. Servers lock accounts that try too often, but some also refuse while the last
+  session has not ended. (The first version gave up until a restart.) Codes that are valid once and keys with a password cannot be used and say so.
+- To stop: `signal SIGTERM`, 5 s, then a kill of this process only.
+
+What it has in common with WireGuard (when a tunnel is opened, left alone and given up, and how a site is reached) is in
+`tunnelroute`.
 
 ### Free public proxies
 
@@ -370,8 +391,8 @@ routes:
     sources: []
 ```
 
-- Built so far: `type: proxy` with `address` and `login_file`, `type: wireguard` with `file` and `dns`, `order` and `check`.
-  `type: openvpn` and `public` come with their commits and are refused until then.
+- Built so far: `type: proxy` with `address` and `login_file`, `type: wireguard` with `file` and `dns`, `type: openvpn` with `file`,
+  `login_file` and `dns`, `order` and `check`. `public` comes with its commit and is refused until then.
 - Two routes cannot have the same `file`, because they would push each other off the server.
 - Names: `[a-z0-9-]{1,32}`, not `direct`, `proxy` or `public`. Secret files must be regular, belong to the user or root and be closed to others;
   on Windows only the first is checked.
@@ -443,7 +464,7 @@ Everything runs on this computer against fakes; no test needs a VPN, a video sit
 | WireGuard | a second user-space peer in the test (`wgtest`) over loopback UDP, with a DNS server and sites inside; lost peer; wrong keys; IPv6; keepalive; nothing left after the end; every key of `wg-quick`, and a fuzz test |
 | OpenVPN profile | allow list with good and bad profiles, fuzz test: what is written never holds a directive outside the list |
 | OpenVPN process | a fake `openvpn` (the test binary) that speaks the management protocol: states, passwords, wrong password, silence, crash |
-| OpenVPN for real | client and server in a user and network namespace (`unshare -Urn`) when `openvpn` is there; otherwise skipped **with a line that says so**. Compares routes and `resolv.conf` before and after, and injects a router advertisement to check the device's MTU still stops it |
+| OpenVPN for real | client and server (`ovpntest`) in user and network namespaces of their own when `openvpn` is there; otherwise skipped **with a line that says so**, or failed with `YT2AORG_OPENVPN_REQUIRED=1`. Compares routes and `resolv.conf` before and after, counts packets on the default route, and injects a router advertisement to check the device's MTU still stops it |
 | ffmpeg and certificates | a fake site with a certificate that changes after the first request; ffmpeg 7 and 9 with and without `-tls_verify 1`, a `public` pass refused by the format selector |
 | Formats without proxy support | rtmp, rtsp, mms and ws refused by the selector for every kind but `direct` |
 | Public | hostile lists: huge, endless, private and mapped addresses, names, redirects; a proxy that shows its own certificate |
@@ -480,6 +501,23 @@ Each one passes `make lint` and the tests, and brings its texts in both language
 The refusal on Colab is in commit 8, before any command can use a route.
 
 ## What was tried
+
+With OpenVPN 2.7.10, on 2026-12-25, in user and network namespaces on this computer, without root: a real server in a network of its own, with
+DNS and the sites behind it, pushes `redirect-gateway`, routes for IPv4 and IPv6, an IPv6 address and DNS.
+
+- As an ordinary user who has `CAP_NET_ADMIN` as an ambient capability, as from systemd: a page and 20 MiB came through the tunnel, a program started
+  beside it had no right at all, routes and `resolv.conf` stayed the same, no packet went to the default route, and neither the
+  password nor the key was in any process argument. When the server vanished, a connection that only waited ended, and the route came back
+  by itself after the server. No process or device was left.
+- The same in a transient user unit with the hardening of the shipped one and the lines of the drop-in, except for
+  `RestrictNamespaces` and the empty capability sets, which the test cannot have.
+- With `rp_filter` 1 for the machine and 2 for the device the answers came; the machine stayed at 1. Without any default route they did not.
+- A forged router advertisement changed nothing at an MTU of 1279, and at 1500 it brought a default route.
+- Wrong password, foreign certificate, silent server, unknown cipher and a server with public addresses each gave their own reason.
+- The finished program with the real yt-dlp and ffmpeg in the sandbox of `test/journeys`, the same journeys as with WireGuard: `archive`, a recording by
+  `serve`, `routes` and `archive` beside it, and a server that vanishes in the middle of a download while the sites can be reached directly. Every request to the
+  sites came through the tunnel and every one to archive.org directly. There the program ran as root of the sandbox; a command without the right
+  used the tunnel of the server.
 
 With WireGuard, on 2026-12-25, without root: a second WireGuard peer in the test process serves DNS and the sites, whose names
 and addresses exist only behind it.
@@ -544,8 +582,8 @@ netstacks in one process over loopback UDP:
   certificate swapped in after the playlist fetched every HLS segment successfully, even with `-tls_verify 1` given:
   the check covers the first request only. yt-dlp's own native HLS downloader refused the same swap immediately.
 
-Not proven: WireGuard with a real provider or over a real network, with packets lost or put in another order; OpenVPN under the real systemd service with the drop-in (only its device-access lines were checked in a
-transient user unit), older OpenVPN versions, any real VPN provider, the speed of netstack on the server, and above
+Not proven: a VPN with a real provider or over a real network, with packets lost or put in another order; OpenVPN under the real systemd service with
+the drop-in, OpenVPN 2.5 and 2.6 (only their source was read), OpenVPN over TCP, any real VPN provider, the speed of netstack on the server, and above
 all whether YouTube accepts the address of a given route. An address of a data centre may meet the same bot check.
 `phantomjs`, used by a few extractors, was not tried; nothing found shows it asks for a proxy.
 
@@ -561,11 +599,12 @@ all whether YouTube accepts the address of a given route. An address of a data c
    weakness for `socks5` or `socks5h`. The same proxy as a route has neither, because the front is always `http://`.
    Separately, every ffmpeg older than 9.0 skips checking the site's certificate by default for anything it does
    fetch; that is unrelated to the route and already true today.
-6. New in this record: a tun device can pick up an IPv6 default route from inside the tunnel by plain kernel
+6. A tun device can pick up an IPv6 default route from inside the tunnel by plain kernel
    autoconfiguration, without OpenVPN's `redirect-gateway` or `route` being involved. Setting its MTU below 1280 before
    bringing it up closes this and is in the design now. Please check whether a different fix is wanted instead.
-7. OpenVPN needs `CAP_NET_ADMIN` for the service. OpenVPN 2.7 could instead hand its packets to our program (`--dev-node unix:`), without rights,
-   device or `rp_filter` trouble. That was made for tests and few distributions ship 2.7, so it is not chosen now. The runtime port allows it later.
+7. OpenVPN needs `CAP_NET_ADMIN` for the service. OpenVPN 2.7 could instead hand its packets to our program (`--dev-node unix:`), without rights
+   or a device. That was made for tests and few distributions ship 2.7, so it is not chosen now. The runtime port allows it later.
+8. An OpenVPN server that gives out public addresses is refused, because its choice could cut off any site or the owner's own computer.
 
 ## Alternatives
 

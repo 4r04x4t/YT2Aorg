@@ -31,7 +31,7 @@ the open points under "For the owner to confirm".
 | [0020](0020-google-colab.md) | Google Colab as a notebook for small lists; `jobs run` with a copy of the queue | **Proposed**, the owner has to confirm points |
 | [0021](0021-work-directory-leftovers.md) | Files of a killed run are recognized by a free lock | Accepted |
 | [0022](0022-archive-first.md) | Archive.org is asked before the video's site; one look at a page per run | Accepted |
-| [0023](0023-network-routes.md) | Network routes for downloads: proxies, WireGuard, OpenVPN, free proxies | **Proposed**, proxies and WireGuard built, OpenVPN and free proxies not; the owner has to confirm points |
+| [0023](0023-network-routes.md) | Network routes for downloads: proxies, WireGuard, OpenVPN, free proxies | **Proposed**, all built but free proxies; the owner has to confirm points |
 
 ## Template
 

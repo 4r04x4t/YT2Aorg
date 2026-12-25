@@ -199,8 +199,9 @@ attempt gets a longer delay between its requests. With routes, only the route re
 `route.Gate` (`internal/core/route`, [ADR-0023](adr/0023-network-routes.md)) is the only place that permits the use of a
 route, and `route.Allowed` is its whole policy. `ytdlp.Runner` asks it before every run and gives yt-dlp the address of
 a loopback proxy (`routefront`) that ends with the run; the program's own requests to video sites use `Gate.Transport`.
-`routeproxy` connects through the owner's proxies and `routewg` through a WireGuard server; the TCP/IP (`userstack`) and
-the DNS client (`tunneldns`) of the tunnel run inside the program. `routeshare` lets a command beside the server use its tunnel. `domain.RouteTicket` keeps a video on one route. Uploads and the other
+`routeproxy` connects through the owner's proxies, `routewg` through a WireGuard server, whose TCP/IP (`userstack`) runs inside the
+program, and `routeovpn` through an `openvpn` that it starts and supervises, with sockets bound to its device. Both VPNs share
+`tunnelroute`, which opens tunnels and gives them up, and `tunneldns`, the DNS client. `routeshare` lets a command beside the server use its tunnel. `domain.RouteTicket` keeps a video on one route. Uploads and the other
 services have HTTP clients of their own, which do not know the gate. `wire/routes.go` builds the one gate of the process
 and refuses every proxy on Google Colab.
 

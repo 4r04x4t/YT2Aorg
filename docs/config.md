@@ -67,6 +67,11 @@ routes:                          # several ways to video sites, see "Routes" bel
       type: wireguard
       file: vienna.conf          # the file of your VPN provider for wg-quick, chmod 600
       dns: []                    # DNS servers in the VPN, instead of those in the file
+    oslo:
+      type: openvpn              # Linux only, and needs a right; WireGuard is easier
+      file: oslo.ovpn            # the profile of your VPN provider, chmod 600
+      login_file: oslo.login     # as for a proxy, when the VPN wants a login
+      dns: []                    # as above
   check:                         # what `yt2aorg routes test` asks
     address: https://checkip.amazonaws.com/
     speed: https://speed.cloudflare.com/__down?bytes=5000000 # "" does not measure the speed
@@ -270,7 +275,7 @@ not yet enforce this data cap.
 
 ## Routes
 
-A route is a way to the video sites: one of your proxies, a WireGuard VPN, or the direct connection. Set up routes when a site does
+A route is a way to the video sites: one of your proxies, a VPN (WireGuard or OpenVPN), or the direct connection. Set up routes when a site does
 not serve the address of your server, for example because YouTube asks it for a bot check. With `routes.order`,
 everything that goes to a video site takes the first route in the list that works: yt-dlp, ffmpeg, live recordings,
 comments and chats, the channel feeds, chat images and the safety check of links to unknown sites.
@@ -323,6 +328,52 @@ routes:
   often, up to every 5 minutes.
 - A key works in one place at a time. Commands beside the server use its tunnel. Do not use the same file on another computer or in
   another program at the same time; get a second one from your provider.
+
+### OpenVPN
+
+If your provider offers both, take WireGuard: it needs no rights and no other program. OpenVPN routes work on Linux only.
+
+```yaml
+routes:
+  order: [oslo]
+  named:
+    oslo: {type: openvpn, file: oslo.ovpn, login_file: oslo.login}
+```
+
+1. Install OpenVPN 2.5 or newer, for example with `sudo apt install openvpn`. Do not start its own service for this file.
+2. Put the `.ovpn` file of your provider next to `config.yaml` and run `chmod 600 oslo.ovpn`. Files that it names must be in the same folder
+   or below, and those with a key need `chmod 600`, too.
+3. If the VPN wants a user name and a password, write them on two lines into `oslo.login` and run `chmod 600 oslo.login`.
+4. Give the service the right to make a network device. With systemd:
+
+   ```bash
+   sudo mkdir -p /etc/systemd/system/yt2aorg.service.d
+   sudo tee /etc/systemd/system/yt2aorg.service.d/openvpn.conf <<'END'
+   [Service]
+   CapabilityBoundingSet=CAP_NET_ADMIN
+   AmbientCapabilities=CAP_NET_ADMIN
+   RestrictAddressFamilies=AF_NETLINK
+   BindPaths=/dev/net/tun
+   DeviceAllow=/dev/net/tun rw
+   END
+   sudo systemctl daemon-reload
+   sudo systemctl restart yt2aorg
+   ```
+
+5. Run `yt2aorg routes test oslo` as the user of the service, while the server runs: the command uses the server's tunnel. Without the
+   server it would need the right itself.
+
+- **The network of your computer stays as it is.** YT2Aorg lets openvpn set no address, route or DNS, whatever the VPN server sends. There is a
+  network device `yt2aorg-…` while the VPN is open; only downloads use it. Your SSH session and uploads go on as before.
+- **Only `openvpn` gets the right**, not yt-dlp, ffmpeg or Deno. If the drop-in is missing or not whole, `yt2aorg routes` says what is.
+- **Nothing in the profile runs.** A file with `up`, `down`, `plugin`, `script-security` or another setting that runs or loads something is refused with the
+  line, and so is every setting that YT2Aorg does not know. Delete `up`, `down` and `script-security` if your provider writes them: they
+  only change the DNS of the computer, which nobody wants here. Settings such as `redirect-gateway` have no effect and are named.
+- The names of the sites are looked up in the VPN, by the DNS servers in `dns`, in the profile, or that the VPN server names, in this order.
+- A refused password is tried again after an hour, so that your account is not locked. Restart the server after you have corrected it.
+- These cannot be used: codes that are valid only once, keys with a password, VPNs that give out public addresses, and IPv6 in the tunnel.
+- Other computers in the VPN can reach services of your server that listen on all addresses, such as SSH. With most providers these are
+  not other customers, but the provider itself. WireGuard does not have this weakness.
 
 `yt2aorg routes` shows the routes, what is wrong with them and where they rest. `yt2aorg routes test` finds out whether
 they work, how fast they are and which address sites see; it asks the two services under `check` and downloads at most
