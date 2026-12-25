@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -147,5 +148,45 @@ func TestAFileThatBreaksOffIsSentAgain(t *testing.T) {
 	}
 	if got := strings.Join(log.steps, ", "); got != "announce a.webm, whole, accepted" {
 		t.Errorf("steps = %s", got)
+	}
+}
+
+// The connection reads the file in a goroutine of its own. When an attempt ends while a
+// note is just being made, the note is finished first, and no other one follows. The race
+// detector watches the log, which has no lock.
+func TestAnEarlyEndWaitsForTheNote(t *testing.T) {
+	for name, tt := range map[string]struct {
+		answer func(http.ResponseWriter) // nil stops the upload instead
+		steps  string
+	}{
+		"accepted early": {status(http.StatusOK), "announce a.webm, whole, accepted"},
+		"refused early":  {status(http.StatusForbidden), "announce a.webm, whole, turned down"},
+		"stopped":        {nil, "announce a.webm, whole, turned down"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			fake := newFakeIA(t)
+			fake.putHook = func(w http.ResponseWriter, _ *http.Request, _ int) bool {
+				if tt.answer == nil {
+					stop()
+					return true
+				}
+				tt.answer(w)
+				return true
+			}
+			c, _ := newTestClient(t, fake)
+			log := &stepLog{}
+			steps := log.uploadSteps()
+			steps.HandOver = func(ctx context.Context) error {
+				// Long enough for the headers to be sent and answered.
+				time.Sleep(500 * time.Millisecond)
+				return log.step("whole")(ctx)
+			}
+			_ = c.UploadAnnounced(ctx, testItem(t, map[string]string{"a.webm": "video"}, "a.webm"), true, steps)
+			if got := strings.Join(log.steps, ", "); got != tt.steps {
+				t.Errorf("steps = %s, want %s", got, tt.steps)
+			}
+		})
 	}
 }

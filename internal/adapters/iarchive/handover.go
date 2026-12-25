@@ -15,16 +15,20 @@ import (
 // bytes, it tells the caller of the upload: from then on the archive may have the
 // whole file, even if this program is killed at the next moment.
 //
-// The transport reads the file in a goroutine of its own and may go on with that
-// after an early answer. Nothing is told any more once the attempt is over.
+// The transport reads the file in a goroutine of its own and may go on with that when the
+// attempt is over. Nothing is told any more then. After an early answer the rest may still
+// be sent, because the answer counts. Without an answer nothing may follow: nobody would
+// know that the archive got the last bytes.
 type handOver struct {
 	note func() error
 
 	mu   sync.Mutex
 	left int64
 	// whole is set when the caller knows, and err when it could not note it.
-	whole, over bool
-	err         error
+	whole bool
+	err   error
+	// answered and abandoned say how the attempt ended.
+	answered, abandoned bool
 }
 
 // read counts n bytes that the connection is about to get. After an error it must
@@ -33,19 +37,26 @@ func (h *handOver) read(n int) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.left -= int64(n)
-	if h.left > 0 || h.whole || h.over {
+	switch {
+	case h.left > 0 || h.whole || h.answered:
 		return nil
+	case h.abandoned:
+		return errAbandoned
 	}
 	h.err = h.note()
 	h.whole = h.err == nil
 	return h.err
 }
 
-// end finishes the attempt and reports whether the connection got the whole file.
-func (h *handOver) end() (whole bool, err error) {
+// errAbandoned ends the reading of a file whose attempt is over.
+var errAbandoned = errors.New("the attempt to send this file is over")
+
+// end finishes the attempt and reports whether the connection got the whole file. It
+// waits for a note that is just being made.
+func (h *handOver) end(answered bool) (whole bool, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.over = true
+	h.answered, h.abandoned = answered, !answered
 	return h.whole, h.err
 }
 
@@ -88,15 +99,17 @@ func (s *fileSend) noteHandOver(ctx context.Context) error {
 	return nil
 }
 
-// settle decides what an attempt without success means for a file that the archive
-// may have whole. An answer says that it does not have it. Without one nobody knows,
+// settle ends an attempt and decides what it means for a file that the archive may have
+// whole. Success is noted by the caller. Any other answer says that it does not have it. Without one nobody knows,
 // so the file must not be sent again: the error is domain.ErrUploadUnanswered.
 func (s *fileSend) settle(ctx context.Context, failed failure) error {
 	if s.handed == nil {
 		return nil
 	}
-	whole, err := s.handed.end()
+	whole, err := s.handed.end(failed.status != 0)
 	switch {
+	case failed.status/100 == 2:
+		return nil
 	case err != nil:
 		return err
 	case !whole:

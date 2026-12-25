@@ -522,8 +522,8 @@ type exchange struct {
 	// right now. A refusal is then waited out (RetryPolicy.BusyPatience).
 	// Lookups have none: they must never hang for hours.
 	overloaded func(context.Context) bool
-	// settle, set for uploads only, is told about every attempt without success. Its
-	// error ends the request.
+	// settle, set for uploads only, is told about the end of every attempt, also of a
+	// successful one. Its error ends the request.
 	settle func(context.Context, failure) error
 }
 
@@ -614,6 +614,7 @@ func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, er
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
+				_ = x.settled(ctx, failure{err: err}) // what is known by now is noted
 				return nil, ctx.Err()
 			}
 			state.refused = false
@@ -642,9 +643,6 @@ func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, er
 
 // finalAnswer hands an answer on that no other attempt follows.
 func (c *Client) finalAnswer(ctx context.Context, x exchange, resp *http.Response) (*http.Response, error) {
-	if resp.StatusCode/100 == 2 {
-		return resp, nil
-	}
 	failed := failure{status: resp.StatusCode, err: fmt.Errorf("HTTP %d", resp.StatusCode)}
 	if err := x.settled(ctx, failed); err != nil {
 		_ = resp.Body.Close()

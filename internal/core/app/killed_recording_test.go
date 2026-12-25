@@ -42,7 +42,7 @@ func recordOnce(t *testing.T, cfg recordingConfig) Result {
 		iarchive.WithHTTPClient(&http.Client{Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, ExpectContinueTimeout: time.Minute}}),
 		iarchive.WithRetry(iarchive.RetryPolicy{MaxAttempts: 1}),
-		iarchive.WithVerifyPolling(time.Millisecond, 20*time.Millisecond))
+		iarchive.WithVerifyPolling(20*time.Millisecond, time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
