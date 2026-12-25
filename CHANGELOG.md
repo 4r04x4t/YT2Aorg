@@ -134,6 +134,19 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 
 ### Added
 
+- **A server from start to end.** The installer sets up a server also without a published release, from a folder that
+  `make server-bundle` builds. A new server gets pauses of 3 to 6 minutes between two videos of a site, is asked for its
+  keys and Telegram token in hidden fields, and is left alone by `needrestart`. `--take-over` continues with the jobs and
+  channels of an old data folder or backup, and what archive.org refused there stays refused.
+- **Updates that lose nothing.** Before the installer replaces a server it looks for uploads and recordings that run, and
+  asks; without a terminal it stops, unless `--wait` or `--interrupt` is there. It saves a checked copy of the job list, the
+  old program and the settings. `yt2aorg-server --rollback` goes back.
+- **`yt2aorg-server --logs`** makes one file for developers. Keys, tokens, cookies, logins, links, names and chat IDs are
+  left out, and the finished file is searched for the real ones of the server. When one is found, there is no file.
+- **`yt2aorg-server --remove-everything`** deletes a server with all its data. It first shows what goes, what stays and what is
+  not on archive.org, and needs a typed `DELETE`. It deletes nothing that the installer did not create.
+- `yt2aorg server status`, `support`, `take-over`, `init`, `backup` and `restore` do this work, also for a server that was
+  started by hand. See [Looking after a server](docs/deploy/server-care.md).
 - `yt2aorg jobs list`, the web interface and the bot say in English and Hungarian that uploads are held after a spam
   verdict: which upload was refused, what archive.org answered, what waits on the disk, how much room is left and for
   how many hours, and how to decide. The bot tells the administrators when that begins and ends, and warns when the room

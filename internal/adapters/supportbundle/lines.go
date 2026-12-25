@@ -16,7 +16,7 @@ var logFields = map[string]bool{
 	"reason": true, "state": true, "status": true, "code": true, "try": true, "wait": true, "waited": true, "patience": true,
 	"retry_every": true, "until": true, "bytes": true, "jobs": true, "job_id": true, "streams": true, "segments": true,
 	"segment": true, "site": true, "version": true, "duration": true, "method": true, "route": true, "missing": true,
-	"refused": true, "room": true, "room_lasts": true, "repair": true, "decide_with": true, "detail": true,
+	"refused": true, "room": true, "room_lasts": true, "repair": true, "decide_with": true, "detail": true, "workers": true, "live_workers": true,
 }
 
 // numericFields hold sizes and counts, in which a long number is no chat.

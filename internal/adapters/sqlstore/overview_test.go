@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,13 +52,13 @@ func TestOverviewReadsEveryFormatWithoutChangingIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("format %d: %v", format, err)
 		}
-		if got.Format != format || got.Uploading != 1 || got.Verifying != 1 || got.Downloading != 1 || got.Recording != 1 || got.CutOff != 2 {
+		if now := [6]int64{int64(got.Format), got.Uploading, got.Verifying, got.Downloading, got.Recording, got.CutOff}; now != [6]int64{int64(format), 1, 1, 1, 1, 2} {
 			t.Errorf("format %d: %+v", format, got)
 		}
 		if want := (domain.UnsentTotal{Streams: 1, Segments: 2, Bytes: 1000, Length: 15 * time.Minute}); got.Unsent != want {
 			t.Errorf("format %d: unsent %+v, want %+v", format, got.Unsent, want)
 		}
-		if got.Waiting() != 2 || got.Problems["archive_refused"] != 1 || len(got.Problems) != 1 || !got.Busy() {
+		if got.Waiting() != 2 || !maps.Equal(got.Problems, map[string]int64{"archive_refused": 1}) || !got.Busy() {
 			t.Errorf("format %d: %+v", format, got)
 		}
 		if after, err := copyFormat(t.Context(), path); err != nil || after != format {

@@ -297,7 +297,7 @@ use_local_binary() {
 	service_files=$(dirname "$0")
 	[ "$install_service" -eq 0 ] || [ -f "$service_files/systemd/yt2aorg.service" ] ||
 		die "the service files are not next to this script; run deploy/install.sh in a source checkout"
-	say "installing the local build $local_binary into $bin_dir (no release checksum to verify)"
+	say "installing the program $local_binary into $bin_dir (this script has no checksum to compare it with)"
 	[ "$dry_run" -eq 1 ] || cp "$local_binary" "$tmp_dir/$NAME"
 }
 
@@ -862,6 +862,7 @@ save_state() {
 		return 0
 	fi
 	backup="$backup_root/$(date -u +%Y%m%d-%H%M%S)"
+	mkdir -p "${backup_root%/*}"
 	(umask 077 && mkdir -p "$backup_root" && mkdir "$backup") || die "cannot create the folder $backup; $1"
 	if ! save_queue "$backup"; then
 		rm -rf "$backup"

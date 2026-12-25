@@ -141,13 +141,15 @@ func TestServerSupportLeavesNoFileAfterAnError(t *testing.T) {
 	if code, _, _ := runWith(t, Deps{Care: &fakeCare{}}, "server", "support", "-o", "-", "--parts", filepath.Join(dir, "none")); code != ExitError {
 		t.Error("missing parts were accepted")
 	}
+}
 
-	// A mistake in the settings may be what developers look for.
-	broken := filepath.Join(dir, "config.yaml")
+// A mistake in the settings may be what developers look for.
+func TestServerSupportWorksWithBrokenSettings(t *testing.T) {
+	broken := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(broken, []byte("nonsense: 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	care = &fakeCare{}
+	care := &fakeCare{}
 	code, out, _ := runWith(t, Deps{Care: care}, "server", "support", "-o", "-", "--config", broken)
 	if code != ExitOK || out != "the bundle" || care.problem == nil || care.got != "nothing" {
 		t.Errorf("code=%d %q %v", code, out, care.problem)
@@ -206,9 +208,11 @@ func TestServerInitHidesWhatIsTyped(t *testing.T) {
 			t.Errorf("%q was printed:\n%s", secret, out)
 		}
 	}
+}
 
-	// Everything can wait, and what is there is not asked for again.
-	prompt, care = &fakePrompt{secrets: []string{"", ""}}, &fakeCare{}
+// Everything can wait.
+func TestServerInitLeavesAnswersForLater(t *testing.T) {
+	prompt, care := &fakePrompt{secrets: []string{"", ""}}, &fakeCare{}
 	if code, out, _ := runWith(t, Deps{Setup: &fakeSetup{}, Prompt: prompt, Care: care}, "server", "init"); code != ExitOK || care.token != "" ||
 		!strings.Contains(out, "No keys were stored") || !strings.Contains(out, "No bot was set up") {
 		t.Errorf("later: code=%d\n%s", code, out)

@@ -149,7 +149,7 @@ func (b *getSandbox) write(name, content string) {
 	if err := os.MkdirAll(filepath.Dir(b.path(name)), 0o700); err != nil {
 		b.t.Fatal(err)
 	}
-	if err := os.WriteFile(b.path(name), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(b.path(name), []byte(content), 0o600); err != nil { // #nosec G703 -- in the folder of this test
 		b.t.Fatal(err)
 	}
 }

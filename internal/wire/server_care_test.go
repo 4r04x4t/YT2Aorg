@@ -173,18 +173,17 @@ func TestSaveBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _, err := config.Load(s.paths.ConfigFile())
-	if err != nil || len(cfg.Telegram.Users) != 1 || cfg.Telegram.Users[0].ID != 7123456789 || cfg.RateLimit.SleepMin.Std().Minutes() != 3 {
+	if err != nil || !slices.Equal(cfg.Telegram.Users, []config.TelegramUser{{ID: 7123456789, Role: "admin"}}) || cfg.RateLimit.SleepMin.Std().Minutes() != 3 {
 		t.Errorf("%+v, %v", cfg.Telegram, err)
 	}
 	info, err := os.Stat(filepath.Join(s.paths.Config, "telegram-token"))
 	if err != nil || info.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows" || !s.care.HasBot(cfg, s.paths) {
 		t.Errorf("token file: %v %v", info, err)
 	}
-	if err := s.care.SaveBot(cfg, s.paths, token, 5); !errors.Is(err, cli.ErrBotSettings) {
-		t.Errorf("an existing section: %v", err)
-	}
-	if err := s.care.SaveBot(cfg, s.paths, token, 0); err != nil {
-		t.Errorf("only the token: %v", err)
+	for admin, want := range map[int64]error{5: cli.ErrBotSettings, 0: nil} {
+		if err := s.care.SaveBot(cfg, s.paths, token, admin); !errors.Is(err, want) {
+			t.Errorf("a second time, user %d: %v", admin, err)
+		}
 	}
 }
 
@@ -250,7 +249,7 @@ func archiveOf(t *testing.T, zip bool, files ...string) []byte {
 func TestTakeOverFromEveryKindOfSource(t *testing.T) {
 	old := oldServer(t)
 	database := filepath.Join(old, queueFile)
-	content, err := os.ReadFile(database)
+	content, err := os.ReadFile(database) // #nosec G304 -- a file of this test
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,28 +264,32 @@ func TestTakeOverFromEveryKindOfSource(t *testing.T) {
 		"folder": {old, nil}, "file": {database, nil}, "tar.gz": {backup, nil},
 		"piped tar": {"-", bytes.NewReader(archiveOf(t, false, database))}, "piped database": {"-", bytes.NewReader(content)},
 	} {
-		s := newCareServer(t)
-		taken, err := s.care.TakeOver(t.Context(), s.cfg, s.paths, source.path, source.in)
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		if !taken.Whole || taken.From.Channels != 1 || taken.From.Refused != 2 || !taken.From.Held || taken.From.Unsent.Segments != 1 {
-			t.Errorf("%s: %+v", name, taken)
-		}
-		// Neither the refused upload nor one that the spam check stopped starts again.
-		if refusals := s.refusals(); len(refusals) != 2 {
-			t.Errorf("%s: refusals %+v", name, refusals)
-		}
-		got, err := s.care.Overview(t.Context(), s.cfg, s.paths)
-		if err != nil || got.Jobs[domain.JobBlocked] != 2 || got.Jobs[domain.JobQueued] != 1 || got.Channels != 1 || !got.Held {
-			t.Errorf("%s: %+v, %v", name, got, err)
-		}
+		t.Run(name, func(t *testing.T) { takeOver(t, name, source.path, source.in) })
 	}
-	after, err := os.ReadFile(database)
+	after, err := os.ReadFile(database) // #nosec G304 -- a file of this test
 	entries, listErr := os.ReadDir(old)
 	if err != nil || listErr != nil || !bytes.Equal(content, after) || len(entries) != 1 {
 		t.Errorf("the old server changed: %v %v %v", entries, err, listErr)
+	}
+}
+
+func takeOver(t *testing.T, name, path string, in io.Reader) {
+	t.Helper()
+	s := newCareServer(t)
+	taken, err := s.care.TakeOver(t.Context(), s.cfg, s.paths, path, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !taken.Whole || taken.From.Channels != 1 || taken.From.Refused != 2 || !taken.From.Held || taken.From.Unsent.Segments != 1 {
+		t.Errorf("%s: %+v", name, taken)
+	}
+	// Neither the refused upload nor one that the spam check stopped starts again.
+	if refusals := s.refusals(); len(refusals) != 2 {
+		t.Errorf("%s: refusals %+v", name, refusals)
+	}
+	got, err := s.care.Overview(t.Context(), s.cfg, s.paths)
+	if err != nil || got.Jobs[domain.JobBlocked] != 2 || got.Jobs[domain.JobQueued] != 1 || got.Channels != 1 || !got.Held {
+		t.Errorf("%s: %+v, %v", name, got, err)
 	}
 }
 

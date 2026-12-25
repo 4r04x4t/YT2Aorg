@@ -17,7 +17,7 @@ import (
 // Everything here is invented.
 const (
 	accessKey = "AKfake1access"
-	secretKey = "s3cr+t/fake=2"
+	secretKey = "s3cr+t/fake=2" // #nosec G101 -- invented
 	botToken  = "7000000001:AAfakefakefakefakefakefakefakefake_-1"
 	cookie    = "SIDfakecookie99"
 	mail      = "somebody.private@mail.example.org"

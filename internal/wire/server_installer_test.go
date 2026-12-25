@@ -299,14 +299,21 @@ func TestUpdateWaitsForAnUpload(t *testing.T) {
 	if err != nil || len(backups) != 1 {
 		t.Fatalf("%v %v", backups, err)
 	}
-	relative, _ := filepath.Rel(box.root, backups[0])
+	box.assertBackup(backups[0], before)
+}
+
+// assertBackup checks a backup of version 1.0.0 whose only job is done.
+func (b *careSandbox) assertBackup(dir, program string) {
+	t, box := b.t, b
+	t.Helper()
+	relative, _ := filepath.Rel(box.root, dir)
 	if saved := box.overview(relative + "/jobs.sqlite"); saved.Jobs[domain.JobDone] != 1 {
 		t.Errorf("the backup holds %+v", saved)
 	}
-	if box.read(relative+"/yt2aorg") != before || !strings.Contains(box.read(relative+"/version"), "1.0.0") || !strings.Contains(box.read(relative+"/config.yaml"), "3m") {
+	if box.read(relative+"/yt2aorg") != program || !strings.Contains(box.read(relative+"/version"), "1.0.0") || !strings.Contains(box.read(relative+"/config.yaml"), "3m") {
 		t.Error("the backup is not complete")
 	}
-	if info, err := os.Stat(backups[0]); err != nil || info.Mode().Perm() != 0o700 {
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("others can open the backup: %v %v", info, err)
 	}
 }
@@ -470,12 +477,18 @@ func TestLogsHoldNoSecretOfTheService(t *testing.T) {
 	if info, err := os.Stat(box.path("home/logs.tar.gz")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("%v %v", info, err)
 	}
+}
+
+func TestLogsAreNotWrittenWhenInDoubt(t *testing.T) {
+	t.Parallel()
+
+	box := newCareSandbox(t)
+	box.mustInstall()
+	box.write("home/logs.tar.gz", "an older file")
 	if out, code := box.helper("--logs", "--output", "logs.tar.gz"); code != 1 || !strings.Contains(out, "exists already") {
 		t.Errorf("again: code=%d\n%s", code, out)
 	}
-
 	// Nobody can tell whether a key is in the log that nobody can read.
-	box.remove(careHome + "/telegram-token")
 	if err := os.Mkdir(box.path(careHome+"/telegram-token"), 0o700); err != nil {
 		t.Fatal(err)
 	}
