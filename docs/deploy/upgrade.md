@@ -249,22 +249,20 @@ If the old program says `job database version 15 is newer than this binary suppo
 
 ## When it is an installed service
 
-The installer does all of this, except for finding the right moment. Wait until no upload runs; the
-[install script page](install-script.md#commands-for-the-service) shows how to run `jobs list` as the service. Then stop
-the service, save its folder, and run the installer again:
+Run the installer again. It finds the right moment, makes the backup and restarts the service; what it does
+exactly, and how to go back, is on the page [Looking after a server](server-care.md#update):
 
 ```bash
-sudo systemctl stop yt2aorg
-sudo tar -C /var/lib/yt2aorg --exclude=./work -czf /root/yt2aorg-backup.tar.gz .
-curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service --wait
 ```
 
-The queue rests while the program is built, 5 to 15 minutes. The installer starts the service at the end.
+The server works on while the new program is built, 5 to 15 minutes, and rests only for the restart.
 
 ## From here to a service
 
-A service has an account and a folder of its own, so it begins with an empty queue. How to install it and take your keys,
-settings, jobs and channels along is described in the
-[guide of the web interface](../user/web-interface.md#from-a-server-started-by-hand-to-a-service). Its commands copy from
+A service has an account and a folder of its own, so it begins with an empty queue. How to install it and take your keys
+and settings along is described in the
+[guide of the web interface](../user/web-interface.md#from-a-server-started-by-hand-to-a-service). Jobs, channels and
+refused uploads [move with one option](server-care.md#move-from-an-old-server). Its commands copy from
 `$HOME/.local/share/yt2aorg`; if your server used `YT2AORG_HOME`, write that folder instead. Do it when no upload and no
 recording runs, and do not start the old server again afterwards.

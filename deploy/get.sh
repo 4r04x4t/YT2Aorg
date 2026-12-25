@@ -16,6 +16,10 @@ BUILD_MEMORY_MB=900
 
 version="${YT2AORG_VERSION:-}" bin_dir="${YT2AORG_BIN_DIR:-}" ref="" source_dir=""
 service=0 setup=1 assume_yes=0 dry_run=0 uninstall=0
+# bundle: the folder with a release and its checksum. care and passed: what install.sh
+# is asked to do for an installed service, and options that only it needs.
+bundle="" care="" passed="" take_over=""
+helper=/usr/local/sbin/yt2aorg-server
 os="" arch="" work="" roomy=0 http_status="" manager="" root="" needed="" wanted="" step=0 tries=0
 # options: the command line of the user, quoted. refusal, advice: why this account
 # cannot manage the service, and what to do. unchanged: 1 when the installed
@@ -51,7 +55,14 @@ Usage: curl -fsSL $SCRIPT_URL | sh -s -- [options]
   --version vX.Y.Z  install this published release
   --ref REF         build this branch, tag or commit from source
   --source DIR      build the source tree in DIR
+  --bundle DIR      install the release in DIR, without GitHub (its own get.sh needs no option)
+  --take-over PATH  continue with the jobs of an old server: its data folder or a backup
+  --wait            before a restart, wait for the end of an upload or a recording
+  --interrupt       cut it off instead; without both, the installer asks
   --uninstall       remove the program and its service; your data stays
+  --logs            service on Linux: make a file for developers, without keys and names
+  --rollback        service on Linux: go back to the version before the last update
+  --remove-everything  service on Linux: delete it with all its data; it asks first
 EOF
 }
 
@@ -81,14 +92,26 @@ parse_args() {
 		--yes | -y) assume_yes=1 ;;
 		--dry-run) dry_run=1 ;;
 		--uninstall) uninstall=1 ;;
+		--bundle) need_value "$@" && bundle=$2 && shift ;;
+		--take-over) need_value "$@" && take_over=$2 && shift ;;
+		--wait) passed="$passed $1" ;;
+		--interrupt) passed="$passed $1" ;;
+		--yes-delete-everything | --forget-newer-jobs) passed="$passed $1" ;;
+		--logs) care=$1 ;;
+		--rollback) care=$1 ;;
+		--remove-everything) care=$1 ;;
 		-h | --help) usage && exit 0 ;;
 		*) die "unknown option: $1" "see --help" ;;
 		esac
 		shift
 	done
-	case "${version:+v}${ref:+r}${source_dir:+s}" in
-	??*) die "--version, --ref and --source exclude each other" "choose one of them" ;;
+	[ -n "$bundle$version$ref$source_dir" ] || find_own_bundle
+	case "${version:+v}${ref:+r}${source_dir:+s}${bundle:+b}" in
+	??*) die "--version, --ref, --source and --bundle exclude each other" "choose one of them" ;;
 	esac
+	[ -z "$bundle" ] || bundle=$(cd "$bundle" && pwd) || die "--bundle is not a directory" "see --help"
+	[ -z "$take_over" ] || [ "$service" -eq 1 ] || die "--take-over is for the service" "add --service"
+	[ -z "$take_over" ] || [ -e "$take_over" ] || die "$take_over does not exist" "name the data folder of the old server, or a backup of it"
 	# Both become part of an address and of a file name.
 	case "$version$ref" in
 	-* | *..* | *[!A-Za-z0-9._/-]*) die "'$version$ref' is not a version, branch, tag or commit" "see --help" ;;
@@ -100,6 +123,16 @@ parse_args() {
 	[ -n "$bin_dir" ] || die "HOME is not set, so there is no place for the program" "set HOME or add --bin-dir DIR"
 	case "$bin_dir" in /*) ;; *) bin_dir="$PWD/$bin_dir" ;; esac
 	[ "$bin_dir" = "$default_dir" ] || dir_option=" --bin-dir $(quote "$bin_dir")"
+}
+
+# find_own_bundle looks for a release next to this script. A server bundle is for a
+# server, so root gets the service without asking for it.
+find_own_bundle() {
+	case "$0" in */get.sh | get.sh) ;; *) return 0 ;; esac
+	own=$(cd "$(dirname "$0")" && pwd) || return 0
+	[ -f "$own/checksums.txt" ] && ls "$own/${NAME}"_*.tar.gz >/dev/null 2>&1 || return 0
+	bundle=$own
+	[ "$(id -u)" -ne 0 ] || [ "$uninstall" -eq 1 ] || service=1
 }
 
 detect_system() {
@@ -301,7 +334,7 @@ install_packages() {
 
 # find_release sets version to the newest release, or ref to main without one.
 find_release() {
-	[ -z "$version$ref$source_dir" ] && [ "$uninstall" -eq 0 ] || return 0
+	[ -z "$version$ref$source_dir$bundle" ] && [ "$uninstall" -eq 0 ] && [ -z "$care" ] || return 0
 	latest="https://api.github.com/repos/$REPO/releases/latest"
 	if fetch "$latest" "$work/latest.json"; then
 		version=$(sed -n 's/.*"tag_name": *"\(v[0-9A-Za-z.-]*\)".*/\1/p' "$work/latest.json" | head -n 1)
@@ -312,9 +345,33 @@ find_release() {
 	ref=main no_release=", because no release has been published yet"
 }
 
+# open_bundle checks and unpacks the release in the bundle. It holds the program, the
+# service files and install.sh.
+open_bundle() {
+	archive=$(cd "$bundle" && ls "${NAME}"_*"_${os}_${arch}.tar.gz" 2>/dev/null) || archive=""
+	case "$archive" in
+	"") die "$bundle holds no program for $os/$arch" "make a bundle for this computer with: make server-bundle" ;;
+	*[!A-Za-z0-9._+-]*) die "$bundle holds more than one program for $os/$arch, or one with an unusual name" "keep only the wanted one" ;;
+	esac
+	expected=$(awk -v f="$archive" '$2 == f || $2 == "*" f { print $1 }' "$bundle/checksums.txt" 2>/dev/null) || expected=""
+	[ -n "$expected" ] || die "checksums.txt in $bundle does not name $archive" "copy the whole bundle again"
+	[ "$(sha256 "$bundle/$archive")" = "$expected" ] || die "$archive does not match its SHA-256 checksum, so it was not used" "copy the bundle again"
+	mkdir "$work/source"
+	tar -xzof "$bundle/$archive" -C "$work/source" || die "$archive cannot be unpacked" "copy the bundle again"
+	source_dir="$work/source"
+	{ [ -f "$source_dir/$NAME" ] && grep -qs -e --check "$source_dir/deploy/install.sh"; } ||
+		die "$archive holds no $NAME with its installer" "make the bundle with: make server-bundle"
+	build_version=${archive#"${NAME}_"} && build_version=${build_version%"_${os}_${arch}.tar.gz"}
+	[ ! -f "$bin_dir/$NAME" ] || ! cmp -s "$source_dir/$NAME" "$bin_dir/$NAME" || unchanged=1
+}
+
 # get_source puts the wanted tree into source_dir and names the version that a
 # build from it gets, for example main-1a2b3c4.
 get_source() {
+	if [ -n "$bundle" ]; then
+		open_bundle
+		return
+	fi
 	name=${ref:-${version:-main}}
 	if [ -n "$source_dir" ]; then
 		name="local"
@@ -349,7 +406,7 @@ get_source() {
 find_program() {
 	find_release
 	get_source
-	[ "$uninstall" -eq 1 ] || [ -n "$version" ] || [ "$unchanged" -eq 1 ] || check_build_resources
+	[ "$uninstall" -eq 1 ] || [ -n "$care$bundle$version" ] || [ "$unchanged" -eq 1 ] || check_build_resources
 }
 
 # version_at_least HAVE WANT compares Go versions; test versions never match.
@@ -419,6 +476,10 @@ build_program() {
 		cp "$bin_dir/$NAME" "$work/$NAME"
 		return
 	fi
+	if [ -n "$bundle" ]; then
+		cp "$source_dir/$NAME" "$work/$NAME"
+		return
+	fi
 	drop_go_settings
 	go_needed=$(awk '$1 == "go" { print $2; exit }' "$source_dir/go.mod")
 	find_go || download_go
@@ -437,7 +498,26 @@ build_program() {
 run_installer() {
 	set -- "$source_dir/deploy/install.sh" --bin-dir "$bin_dir" "$@"
 	[ "$service" -eq 0 ] || set -- "$@" --service
+	# shellcheck disable=SC2086 # options without spaces
+	case " $* " in *" --check "*) ;; *) set -- "$@" $passed ;; esac
 	if [ "$assume_yes" -eq 0 ] && has_terminal; then sh "$@" </dev/tty; else sh "$@" </dev/null; fi
+}
+
+# care_for_service hands over to install.sh, or to the copy of it that the service has.
+# That asks its own questions.
+care_for_service() {
+	set -- "$care"
+	[ -z "$dir_option" ] || set -- "$@" --bin-dir "$bin_dir"
+	[ "$dry_run" -eq 0 ] || set -- "$@" --dry-run
+	# shellcheck disable=SC2086 # options without spaces
+	set -- "$@" $passed
+	if [ -n "$bundle" ] || [ ! -f "$helper" ]; then
+		find_packages
+		[ -z "$needed" ] || die "these programs are missing:$needed" "as an administrator run: $(install_line "$needed")"
+		get_source
+		helper="$source_dir/deploy/install.sh"
+	fi
+	if has_terminal; then sh "$helper" "$@" </dev/tty; else sh "$helper" "$@" </dev/null; fi
 }
 
 plan_packages() {
@@ -453,7 +533,9 @@ plan_packages() {
 }
 
 plan_program() {
-	if [ -n "$version" ]; then
+	if [ -n "$bundle" ] && [ "$unchanged" -eq 0 ]; then
+		item "take version ${build_version:-(unknown)} from $bundle and verify its checksum"
+	elif [ -n "$version" ]; then
 		item "download release $version from GitHub and verify its checksum"
 	elif [ "$unchanged" -eq 1 ]; then
 		item "keep the program $bin_dir/$NAME: it is already version $build_version"
@@ -474,8 +556,17 @@ plan_service() {
 	0*) ;;
 	10*) item "install and start the background service" ;;
 	111) item "keep the background service; a running server restarts only if something else has changed, such as its keys" ;;
-	*) item "update and restart the background service; this interrupts its downloads and live recordings" ;;
+	*)
+		[ "$os" = darwin ] || item "save the job list, the old program and the settings in /var/backups/yt2aorg"
+		item "update and restart the background service; this interrupts its downloads and live recordings"
+		case "$passed" in
+		*--interrupt*) say "     without waiting for the end of an upload or a recording, as you wish" ;;
+		*--wait*) say "     but it first waits for the end of an upload or a recording" ;;
+		*) say "     but it stops and asks when an upload or a recording runs" ;;
+		esac
+		;;
 	esac
+	[ -z "$take_over" ] || item "take over the jobs and channels of $take_over, which stays as it is"
 }
 
 plan_removal() {
@@ -558,7 +649,14 @@ show_commands() {
 		say "Try it:   $run archive --dry-run \"https://www.youtube.com/watch?v=WhWc3b3KhnY\""
 		say "Server:   $run serve"
 		;;
-	1linux) say "Service:  systemctl status $NAME; its log: journalctl -u $NAME    (Alpine: rc-service $NAME status)" ;;
+	1linux)
+		say "Service:  systemctl status $NAME; its log: journalctl -u $NAME    (Alpine: rc-service $NAME status)"
+		if [ -f "$helper" ]; then
+			say "Trouble:  ${SUDO_USER:+sudo }${helper##*/} --logs makes a file for the developers, without your keys"
+			say "Go back:  ${SUDO_USER:+sudo }${helper##*/} --rollback returns to the version before an update"
+			say "Delete:   ${SUDO_USER:+sudo }${helper##*/} --remove-everything deletes the service with all its data"
+		fi
+		;;
 	1freebsd) say "Service:  service $NAME status; its log: /var/log/$NAME.log" ;;
 	1darwin) say "Service:  launchctl print gui/$(id -u)/org.yt2aorg.server; its log: ~/Library/Logs/$NAME.log" ;;
 	esac
@@ -580,8 +678,13 @@ show_summary() {
 	show_state
 	show_commands
 	other_service updated
-	say "Update:   run the same command again"
-	say "Remove:   $(command_line "${SUDO_USER:+sudo }" "$dir_option --uninstall")"
+	if [ -n "$bundle" ]; then
+		say "Update:   run the same command with a newer bundle"
+		say "Remove:   ${SUDO_USER:+sudo }sh $(quote "$bundle/get.sh")$dir_option --uninstall"
+	else
+		say "Update:   run the same command again"
+		say "Remove:   $(command_line "${SUDO_USER:+sudo }" "$dir_option --uninstall")"
+	fi
 	say "Help:     https://github.com/$REPO/blob/main/docs/user/getting-started.md"
 }
 
@@ -590,12 +693,17 @@ main() {
 	detect_system
 	check_service
 	[ "$uninstall" -eq 0 ] || check_removal
+	[ -z "$care" ] || service=1
 	# A second Ctrl-C must not stop the clean-up, which takes a while.
 	trap 'trap "" HUP INT TERM; cleanup' EXIT
 	trap 'die "stopped" "run the same command again to start over"' HUP INT TERM
 	# The reader of the output is gone, so a message here would fail again.
 	trap 'exit 1' PIPE
 	make_work_dir
+	if [ -n "$care" ]; then
+		care_for_service
+		return
+	fi
 	before=$(program_version)
 	[ "$uninstall" -eq 1 ] || find_packages
 	# Without a needed program, such as curl, the plan stays general.
@@ -619,6 +727,7 @@ main() {
 		set -- --binary "$work/$NAME"
 	fi
 	[ "$setup" -eq 1 ] || set -- "$@" --no-setup
+	[ -z "$take_over" ] || set -- "$@" --take-over "$take_over"
 	title "Installing YT2Aorg"
 	run_installer "$@" || die "the installation did not finish" "read the messages above, then run the same command again"
 	show_summary

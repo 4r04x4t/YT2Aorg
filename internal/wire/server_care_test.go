@@ -45,6 +45,14 @@ func newCareServer(t *testing.T) *careServer {
 	return &careServer{t: t, care: serverCare{w}, cfg: config.Default(), paths: paths, home: home}
 }
 
+// newCareServerAt looks after the data in an existing folder.
+func newCareServerAt(t *testing.T, dir string) *careServer {
+	t.Helper()
+	sys := OS()
+	sys.Getenv = func(name string) string { return map[string]string{"YT2AORG_HOME": dir}[name] }
+	return &careServer{t: t, care: serverCare{&wiring{sys: sys}}, cfg: config.Default(), paths: config.Paths{Data: dir, Work: filepath.Join(dir, "work")}}
+}
+
 func (s *careServer) write(path, content string) {
 	s.t.Helper()
 	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o600)); err != nil {

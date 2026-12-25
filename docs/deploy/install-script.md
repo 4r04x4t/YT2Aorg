@@ -55,7 +55,14 @@ minutes on a small server. It downloads about 130 MB. Supported: amd64 and arm64
 | `--version vX.Y.Z` | Install this published release |
 | `--ref REF` | Build this branch, tag or commit from source, even when there is a release. It must not be older than this script |
 | `--source DIR` | Build the source tree in `DIR`, for example your checkout |
+| `--bundle DIR` | Install the release in the folder `DIR`, without GitHub. The `get.sh` in a [server bundle](server-care.md#install-from-a-folder) does this by itself |
+| `--take-over PATH` | With `--service`: continue with the jobs and channels of an [old server](server-care.md#move-from-an-old-server) |
+| `--wait` | Before a restart, wait for the end of an upload or a recording |
+| `--interrupt` | Cut it off instead. Without `--wait` and `--interrupt` the installer asks; without a terminal it stops and changes nothing |
 | `--uninstall` | Remove the program and its service |
+| `--logs` | Service on Linux: make a [file for developers](server-care.md#logs-for-the-developers), without keys and names |
+| `--rollback` | Service on Linux: [go back](server-care.md#go-back-to-the-version-before) to the version before the last update |
+| `--remove-everything` | Service on Linux: [delete it with all its data](server-care.md#delete-everything) |
 
 Write options after `sh -s --`. The exit status is 0 when the program was installed, also when keys are
 still missing, and 1 after an error, also when a completely configured server stops right after its
@@ -70,7 +77,9 @@ computer never replaces the old one.
 
 With the rights that installed the service, the command also updates the service, even without
 `--service`. A new version restarts the server, which interrupts running downloads and live recordings;
-the plan says so before it asks. When only yt-dlp and Deno are updated, a running server goes on
+the plan says so before it asks. While an upload or a recording runs, the installer stops first and asks
+whether to wait for its end. Before anything is replaced it saves the job list, the old program and the settings, see
+[Update](server-care.md#update). When only yt-dlp and Deno are updated, a running server goes on
 without a restart and uses them from the next video. Without those rights it updates only your own
 program and tells you that the service was left alone.
 
@@ -112,6 +121,8 @@ have read, use a checkout: `sh deploy/get.sh --source .`. The build still downlo
 | `there is no yt2aorg in ...` | The program is in another directory: add `--bin-dir DIR`, or use `sudo` when an administrator installed it |
 | `is not a YT2Aorg source tree, or it is older than this script` | Choose a newer branch, tag or commit with `--ref` |
 | `the new yt2aorg does not start on this computer` | Nothing was replaced. The line above names the reason. Wait for a fix, or choose another version with `--ref` |
+| `stopped, so that nothing is cut off` | An upload or a recording runs. Nothing is lost and nothing goes on by itself: repeat the command later, or add `--wait` |
+| `the backup of the job list failed` | Nothing was replaced. The line above names the reason, often a full disk |
 | `but the server stops` | Read the last messages of the server above it, then see [Commands for the service](#commands-for-the-service) |
 | `refuses more requests ... (rate limit)` | GitHub counts requests per address. Wait an hour, or add `--ref main` |
 | `the download from ... failed` | Check the connection, DNS, the clock and the proxy (`https_proxy`), then repeat the command |
@@ -173,6 +184,7 @@ sh install.sh
 | `--bin-dir DIR` | Install directory (default: `/usr/local/bin` as root, otherwise `~/.local/bin`) |
 | `--no-setup` | Do not start `yt2aorg setup` afterwards (see [After installing](#after-installing)) |
 | `--service` | Install and start the native systemd, OpenRC, FreeBSD `rc.d` or launchd service |
+| `--take-over PATH`, `--wait`, `--interrupt`, `--logs`, `--rollback`, `--remove-everything` | As for `get.sh`, see [Looking after a server](server-care.md) |
 | `--dry-run` | Print what would happen |
 | `--uninstall` | Remove the binary (configuration and data stay) |
 | `--check` | Show what the installed program still lacks; with `--service`, as the service's account with its keys and tools. Exit status: 0 ready, 3 something is missing, 1 any other error, for example a configured server that does not run |
@@ -263,6 +275,9 @@ tools are then in its `tools\bin`.
 **FreeBSD.** The server log is `/var/log/yt2aorg.log`, readable only by root and rotated by newsyslog.
 `yt2aorg_home`, `yt2aorg_user`, `yt2aorg_group` and `yt2aorg_log` can be set in `/etc/rc.conf`. Keep
 the log outside the service home, because daemon(8) opens it as root.
+
+On Linux the installer leaves the command `yt2aorg-server` on the server, for logs, a way back and a complete
+removal: [Looking after a server](server-care.md).
 
 Use `--service` / `-Service` again with `--uninstall` / `-Uninstall` to remove the service definition.
 Service data is not deleted.
