@@ -127,7 +127,7 @@ func watchArguments(t *testing.T, secret string) (stop func()) {
 	return func() { close(done); <-ended }
 }
 
-// checkNoSecret looks for the password everywhere but in the file of its owner.
+// checkNoSecret looks for a password or key everywhere but in the files of its owner.
 func (w *world) checkNoSecret(secret string) {
 	w.t.Helper()
 	for _, program := range w.programs {
@@ -136,7 +136,7 @@ func (w *world) checkNoSecret(secret string) {
 		}
 	}
 	_ = filepath.WalkDir(w.home, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() || filepath.Base(path) == "home.login" {
+		if err != nil || !entry.Type().IsRegular() || filepath.Base(path) == "home.login" || filepath.Base(path) == vpnFile {
 			return nil
 		}
 		if data, err := os.ReadFile(path); err == nil && bytes.Contains(data, []byte(secret)) { // #nosec G304 G122 -- the home of the test
