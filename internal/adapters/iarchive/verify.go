@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -13,6 +14,17 @@ import (
 // ErrNotVerified reports that archive.org did not list every uploaded file
 // with the expected size and checksum before the verify timeout.
 var ErrNotVerified = errors.New("internet archive does not list every uploaded file")
+
+// Verify asks every 30 s at first and waits up to six hours in all: while
+// archive.org is overloaded it lists even a complete upload hours late.
+// After half an hour of waiting the answer is unlikely to come soon, and
+// Verify asks five times less often.
+const (
+	defaultPollInterval  = 30 * time.Second
+	defaultVerifyTimeout = 6 * time.Hour
+	verifySlowAfter      = 30 * time.Minute
+	verifySlowFactor     = 5
+)
 
 // expectedFile is what Verify looks for in the item's file list.
 type expectedFile struct {
@@ -29,6 +41,9 @@ type expectedFile struct {
 // naming the files still missing. A bad answer in between, such as an error
 // page, only means "ask again later"; the last one is part of the final
 // error. Failures that asking again cannot change end the polling at once.
+//
+// The waits between the polls add up to the verify timeout at most, so the
+// polling ends even when the clock does not move, as in tests.
 func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	want, err := expectedItem(ctx, item)
 	if err != nil {
@@ -38,6 +53,7 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 	defer cancel()
 	missing := []string{"item not listed yet"}
 	var lastErr error
+	var waited time.Duration
 	for {
 		md, _, err := c.metadata(ctx, item.Identifier)
 		switch {
@@ -54,10 +70,28 @@ func (c *Client) Verify(ctx context.Context, item domain.Item) error {
 		default:
 			lastErr = err
 		}
-		if err := c.sleep(ctx, c.pollInterval); err != nil {
+		wait := c.pollWait(waited)
+		if wait <= 0 {
+			return notVerified(item.Identifier, missing, context.DeadlineExceeded, lastErr)
+		}
+		if err := c.sleep(ctx, wait); err != nil {
 			return notVerified(item.Identifier, missing, err, lastErr)
 		}
+		waited += wait
 	}
+}
+
+// pollWait returns the wait before the next poll of Verify, after waited in
+// earlier waits: the poll interval, five times as long once verifySlowAfter
+// has passed, and never beyond the verify timeout. It is 0 when the timeout
+// is used up. The waits are summed instead of reading the clock, so that the
+// result does not depend on how long the polls take.
+func (c *Client) pollWait(waited time.Duration) time.Duration {
+	interval := c.pollInterval
+	if waited >= verifySlowAfter {
+		interval *= verifySlowFactor
+	}
+	return min(interval, c.verifyTimeout-waited)
 }
 
 // Present implements ports.Archive with one Metadata API request.

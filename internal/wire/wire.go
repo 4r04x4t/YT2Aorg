@@ -118,13 +118,17 @@ func (w *wiring) credentials() (iarchive.Credentials, error) {
 	return iarchive.LoadCredentials(w.sys.Getenv, iarchive.DefaultConfigPaths(w.sys.Getenv, home))
 }
 
-// archiveClient builds the Internet Archive client for creds.
-func (w *wiring) archiveClient(creds iarchive.Credentials, uploadLimit config.ByteSize) (*iarchive.Client, error) {
-	return iarchive.New(creds, append([]iarchive.Option{
+// archiveClient builds the Internet Archive client for creds. more are options of
+// one use of the client; those of the system still win.
+func (w *wiring) archiveClient(
+	creds iarchive.Credentials, uploadLimit config.ByteSize, more ...iarchive.Option,
+) (*iarchive.Client, error) {
+	opts := append([]iarchive.Option{
 		iarchive.WithIdentifier(items{}.Identifier),
 		iarchive.WithUserAgent("YT2Aorg/" + w.info.Version),
 		iarchive.WithUploadRateLimit(int64(min(uint64(uploadLimit), 1<<62))),
-	}, w.sys.ArchiveOptions...)...)
+	}, more...)
+	return iarchive.New(creds, append(opts, w.sys.ArchiveOptions...)...)
 }
 
 // archivedVideos finds what archive.org has already. That needs no access keys.
@@ -174,7 +178,11 @@ func (w *wiring) newArchiver(
 	case err != nil && !errors.Is(err, iarchive.ErrNoCredentials):
 		return nil, err
 	}
-	store, err := w.archiveClient(creds, cfg.RateLimit.Upload)
+	logger, err := w.serverLogger(cfg)
+	if err != nil {
+		return nil, err
+	}
+	store, err := w.archiveClient(creds, cfg.RateLimit.Upload, iarchive.WithBusyNotice(logArchiveWait(logger)))
 	if err != nil {
 		return nil, err
 	}

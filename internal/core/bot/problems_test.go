@@ -32,6 +32,10 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 		"members_only":              "--members-only",
 		"needs_space":               "max_work",
 		"data_cap":                  "data_cap",
+		"archive_busy":              "tries again by itself",
+		"archive_spam":              "info@archive.org",
+		"archive_refused":           "does not try again by itself",
+		"archive_busy_partial":      "only if it can prove that its own upload began it",
 		"dry_run_plan":              "/cancel job-1",
 		"item_ownership_unverified": "yt2aorg jobs retry --item-is-mine job-1",
 		"upload_pending":            "few hours",
@@ -107,6 +111,56 @@ func TestOtherStreamsNameTheFile(t *testing.T) {
 	}
 	job.ErrorMessage = "raw error with a secret"
 	rejectText(t, bot.completionText("en", job), "secret")
+}
+
+func TestJobThatWaitsForTheArchiveSaysSo(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+	bot, _, _ := newTestBot(t)
+	bot.Now = func() time.Time { return now }
+	job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "archive_busy", NotBefore: now.Add(time.Hour)}
+	for lang, want := range map[string][]string{
+		"en": {"Paused until 2026-12-24 13:00 UTC", "Archive.org is too busy to take uploads right now", "continues by itself"},
+		"hu": {"2026-12-24 13:00 UTC", "Az archive.org most túl leterhelt a feltöltésekhez", "Magától folytatódik"},
+	} {
+		for _, text := range []string{bot.progressText(lang, job), bot.formatTelegramJob(lang, 0, job)} {
+			wantText(t, text, want...)
+			checkRendered(t, text)
+		}
+	}
+}
+
+// The archive stopped an upload that had begun, so the item may be there. The
+// next run may stop in front of it, so the text must not say that there is
+// nothing to do.
+func TestJobThatMayHaveLeftAnItemBehindSaysWhatComesNext(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+	bot, _, _ := newTestBot(t)
+	bot.Now = func() time.Time { return now }
+	job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "archive_busy_partial",
+		Identifier: "youtube-x", NotBefore: now.Add(time.Hour)}
+	for lang, tt := range map[string]struct{ want, unwanted []string }{
+		"en": {
+			want: []string{"Paused until 2026-12-24 13:00 UTC", "its item may be unfinished",
+				"https://archive.org/details/youtube-x", "The job checks again by itself",
+				"only if it can prove that its own upload began it", "look at the item"},
+			unwanted: []string{"It continues by itself", "you do not have to do anything"},
+		},
+		"hu": {
+			want: []string{"2026-12-24 13:00 UTC", "az elem hiányos maradhatott",
+				"https://archive.org/details/youtube-x", "Már létező elembe csak akkor tölt fel"},
+			unwanted: []string{"Magától folytatódik", "nincs teendője"},
+		},
+	} {
+		for _, text := range []string{bot.progressText(lang, job), bot.formatTelegramJob(lang, 0, job)} {
+			wantText(t, text, tt.want...)
+			rejectText(t, text, tt.unwanted...)
+			checkRendered(t, text)
+		}
+	}
 }
 
 // A blocked job is unfinished: sending its link again only shows it again, so

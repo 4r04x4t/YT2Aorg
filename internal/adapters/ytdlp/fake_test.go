@@ -74,6 +74,7 @@ type fakeFFmpegConfig struct {
 	Exit     int    `json:"exit"`
 	Stderr   string `json:"stderr"`
 	Sleep    string `json:"sleep"`
+	Output   []byte `json:"output"` // what the last argument, a file, gets
 }
 
 func fakeFFmpegMain(cfgPath string, args []string) int {
@@ -101,6 +102,11 @@ func fakeFFmpegMain(cfgPath string, args []string) int {
 			if err := os.WriteFile(path, []byte(fmt.Sprintf("segment-%d", sequence)), 0o600); err != nil { //nolint:gosec // test path
 				return 99
 			}
+		}
+	}
+	if len(args) > 0 && cfg.Output != nil {
+		if err := os.WriteFile(args[len(args)-1], cfg.Output, 0o600); err != nil { //nolint:gosec // test path
+			return 99
 		}
 	}
 	fmt.Fprint(os.Stderr, cfg.Stderr)

@@ -354,16 +354,20 @@ func TestJobWithoutJournalNeedsTheUser(t *testing.T) {
 		uploads := r.site.uploads()
 		job := r.settle()
 		requireKind(t, job, domain.JobBlocked, "item_ownership_unverified")
+		if suffix == ".webm" {
+			r.claim(job)
+			r.requireArchived(r.settle())
+			continue
+		}
+		// A retry by hand only looks at the item again, and the job can still
+		// be told that it is the user's own.
 		r.retry(job)
-		requireKind(t, r.settle(), domain.JobBlocked, "item_ownership_unverified")
+		job = r.settle()
+		requireKind(t, job, domain.JobBlocked, "incomplete_item")
 		if !slices.Equal(uploads, r.site.uploads()) {
 			t.Fatalf("item was touched: %v", r.site.uploads())
 		}
 		r.claim(job)
-		if suffix == ".webm" {
-			r.requireArchived(r.settle())
-			continue
-		}
 		// The confirmation outlives further interruptions. The job records what
 		// it sends to the claimed item too, so that it knows what to wait for.
 		r.cutOff(".webm", false)

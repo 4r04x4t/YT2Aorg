@@ -292,6 +292,13 @@ func (s *channelScan) wanted(video domain.ChannelObservation, info domain.Info) 
 	return videos, true
 }
 
+// gaveUpBefore reports a live job that stopped before its stream began. One
+// whose upload the archive refused is left to its user.
+func gaveUpBefore(job domain.Job, start time.Time) bool {
+	return job.Kind == domain.JobLive && job.State == domain.JobBlocked && job.UpdatedAt.Before(start) &&
+		!refusedByArchive(job)
+}
+
 // recordStream makes sure that a running or scheduled stream has one live job.
 func (s *channelScan) recordStream(
 	ctx context.Context,
@@ -308,7 +315,7 @@ func (s *channelScan) recordStream(
 		state, notBefore = ports.ObservationUpcoming, maxTime(notBefore, start.Add(-observerStreamLead))
 	}
 	switch {
-	case job.Kind == domain.JobLive && job.State == domain.JobBlocked && job.UpdatedAt.Before(start):
+	case gaveUpBefore(job, start):
 		// It gave up before the stream began, for example because the stream was
 		// postponed by days. A job that is blocked during the stream stays so.
 		if err := s.observer.Jobs.Retry(ctx, job.ID, notBefore); err != nil {

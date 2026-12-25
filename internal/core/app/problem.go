@@ -44,7 +44,8 @@ func ProblemKeys() []string {
 		"access_unclear", ProblemKeptPrivate, ProblemSessionAge, ProblemSessionLogin, ProblemSessionMember,
 		"session_rests", "session_unreadable", "login_exposed", "unavailable", "upload_lost", "site_unreachable",
 		"space", ProblemDiskFull, "data_cap", ProblemArchiveKeys, "archive_access", "identifier_taken",
-		"item_uncertain", "remote_file_differs", ProblemUnprovenItem, ProblemIncompleteItem, "partial_item",
+		"item_uncertain", "remote_file_differs",
+		ArchiveBusyKind, ArchiveBusyPartialKind, ArchiveSpamKind, ArchiveRefusedKind, ProblemUnprovenItem, ProblemIncompleteItem, "partial_item",
 		"other_streams", itemBusyKind, "item_pending", "upload_pending", ProblemCookiesFile, "private_link", "unsupported_url",
 		"live_not_finished", "live_interrupted", "live_handed_over", "not_live", "stream_not_started",
 		ProblemExtras, ProblemNoEnd, "attempts_exhausted", "incomplete_download", "invalid_info",
@@ -97,6 +98,6 @@ func ItemPage(job domain.Job) string {
 func ItemInTheWay(key string) bool {
 	return slices.Contains([]string{
 		"identifier_taken", "item_uncertain", ProblemUnprovenItem, ProblemIncompleteItem, "partial_item",
-		"other_streams", "remote_file_differs",
+		"other_streams", "remote_file_differs", ArchiveBusyPartialKind,
 	}, key)
 }

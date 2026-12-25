@@ -224,12 +224,16 @@ func (u *ui) timeLeft(at time.Time) string {
 }
 
 // existingJob says in which state the earlier job of a link is and what the
-// user has to do. A blocked job does not run again by itself.
+// user has to do. A blocked job does not run again by itself, and a job that
+// waits for the Internet Archive says so.
 func (u *ui) existingJob(job domain.Job) string {
 	key := "cli.jobs.exists_running"
 	switch job.State {
 	case domain.JobQueued:
 		key = "cli.jobs.exists_queued"
+		if job.ErrorKind == app.ArchiveBusyKind || job.ErrorKind == app.ArchiveBusyPartialKind {
+			key = "cli.jobs.exists_waiting"
+		}
 	case domain.JobNeedsSession:
 		key = "cli.jobs.exists_needs_session"
 	case domain.JobBlocked:
@@ -307,6 +311,8 @@ func (u *ui) jobProblem(job domain.Job) string {
 		}
 	case "stream_not_started", "live_not_finished":
 		return u.t("cli.jobs.reason." + job.ErrorKind)
+	case app.ArchiveSpamKind, app.ArchiveRefusedKind:
+		return u.t("cli.jobs.reason."+job.ErrorKind, "id", job.ID, "error", job.ErrorMessage)
 	case "data_cap":
 		if need, dataCap, ok := app.DataCapNeed(job.ErrorMessage); ok {
 			return u.t("cli.jobs.reason.data_cap",
@@ -328,6 +334,10 @@ func (u *ui) waitingReason(job domain.Job) string {
 		return u.t("cli.jobs.reason.data_cap_wait", "time", formatJobTime(job.NotBefore))
 	case "bot_check":
 		return u.t("cli.jobs.reason.bot_check", "time", formatJobTime(job.NotBefore))
+	case app.ArchiveBusyKind:
+		return u.t("cli.jobs.reason." + job.ErrorKind)
+	case app.ArchiveBusyPartialKind:
+		return u.t("cli.jobs.reason."+job.ErrorKind, "id", job.ID, "url", itemPage(job))
 	}
 	return ""
 }

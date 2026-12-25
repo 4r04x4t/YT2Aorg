@@ -101,6 +101,8 @@ type liveArchive struct {
 	appends     []domain.Item
 	appendData  []string
 	appendFails int
+	// waitedInVain counts the checks that waited for a file nobody had sent.
+	waitedInVain int
 }
 
 func (a *liveArchive) Find(
@@ -157,6 +159,8 @@ func (a *liveArchive) Verify(_ context.Context, item domain.Item) error {
 	defer a.mu.Unlock()
 	for _, file := range item.Files {
 		if !a.files[file.Name] {
+			// The real check waits for hours until the file is listed.
+			a.waitedInVain++
 			return errors.New("file not present")
 		}
 	}
@@ -182,6 +186,34 @@ type liveFetchResolver struct {
 func (r *liveFetchResolver) Probe(ctx context.Context, url string, fetch domain.FetchOptions) (domain.Info, error) {
 	r.fetch = fetch
 	return r.fakeResolver.Probe(ctx, url, fetch)
+}
+
+// TestLiveArchiverDoesNotWaitForFilesItHasNotSent: the check after an upload
+// waits for hours until the archive lists a file. Before an upload it would
+// always wait that long, for every segment, while the recording goes on.
+func TestLiveArchiverDoesNotWaitForFilesItHasNotSent(t *testing.T) {
+	store := openDispatchStore(t, time.Now)
+	job, err := store.Enqueue(t.Context(), domain.Job{
+		ID: "live-prompt", Kind: domain.JobLive, URL: "https://youtube.com/watch?v=live1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := &liveArchive{files: make(map[string]bool)}
+	runner := LiveArchiver{
+		Job: job, Recorder: &fakeLiveRecorder{batches: [][]int{{1, 2}}, chatFile: true}, Archive: archive,
+		Resolver: &fakeResolver{infos: map[string]domain.Info{job.URL: livePublicInfo(job.URL)}},
+		Segments: store, Items: fakeItems{}, WorkDir: t.TempDir(), Chat: domain.ChatMessages,
+		ChatProcessor: &livechat.Processor{},
+	}
+	report, err := runner.ArchiveMany(t.Context(), []string{job.URL}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireLiveResult(t, report, StatusDone)
+	if len(archive.appends) < 2 || archive.waitedInVain != 0 {
+		t.Errorf("%d appends, waited %d times for a file that was not sent yet, want 0", len(archive.appends), archive.waitedInVain)
+	}
 }
 
 type changingLiveResolver struct {

@@ -113,6 +113,7 @@ func (r *liveRun) arrived(ctx context.Context, segment domain.LiveSegment) bool 
 // send puts the files of item into the archive. It asks before, so files that
 // arrived in an earlier try are not sent again, and files with other content
 // are never overwritten. present is true when the archive lists them already.
+// After a refused upload nothing is sent any more.
 func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put func() error) (present bool, err error) {
 	name := item.Files[0].Name
 	if r.accepted(name) {
@@ -121,7 +122,12 @@ func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put f
 	err = r.retry(ctx, step, func() (err error) {
 		present, err = r.Archive.Present(ctx, item)
 		if err == nil && !present {
-			err = put()
+			if r.refused != nil {
+				return r.refused
+			}
+			if err = put(); errors.Is(err, domain.ErrArchiveRefused) {
+				r.refused = err
+			}
 		}
 		if errors.Is(err, domain.ErrRemoteFileDiffers) {
 			return foreignContent(err)

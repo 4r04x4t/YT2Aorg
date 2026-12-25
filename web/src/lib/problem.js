@@ -7,6 +7,7 @@ const forAdmins = new Set([
   'disk_full',
   'archive_keys',
   'archive_access',
+  'archive_spam',
   'cookies_file',
   'data_cap',
   'unproven_item',
@@ -45,7 +46,8 @@ const byItem = new Set([
   'incomplete_item',
   'partial_item',
   'other_streams',
-  'remote_file_differs'
+  'remote_file_differs',
+  'archive_busy_partial'
 ]);
 
 /**

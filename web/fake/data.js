@@ -82,7 +82,8 @@ const withItem = [
   'incomplete_item',
   'partial_item',
   'other_streams',
-  'remote_file_differs'
+  'remote_file_differs',
+  'archive_busy_partial'
 ];
 const prefix = 'yt2aorg';
 

@@ -73,9 +73,9 @@ func listJobs(cmd *cobra.Command, deps Deps, service JobService, u *ui, flags jo
 		return err
 	}
 	for _, job := range jobs {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%d\t%s\t%s\n",
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%d\t%s\t%s\t%s\n",
 			sanitize(job.ID), u.state(job.State), job.Attempts,
-			u.jobStart(job), sanitize(job.URL))
+			u.jobStart(job), sanitize(job.URL), sanitize(jobReasonKind(job)))
 		if err != nil {
 			return err
 		}
@@ -87,6 +87,16 @@ func listJobs(cmd *cobra.Command, deps Deps, service JobService, u *ui, flags jo
 		}
 	}
 	return u.printPauses(cmd, service, func(string) bool { return true })
+}
+
+// jobReasonKind is the last column of the job list: the kind of the problem
+// that makes a job wait or that stopped it, so that such a job stands out
+// among the others. `jobs show` explains it in words.
+func jobReasonKind(job domain.Job) string {
+	if job.ErrorKind == "" || slices.Contains(app.ActiveStates(), job.State) {
+		return "-" // while a job runs, the kind is still that of the run before
+	}
+	return job.ErrorKind
 }
 
 // printQueueState prints what holds all videos up and the totals of the jobs that

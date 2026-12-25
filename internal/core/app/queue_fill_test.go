@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -283,6 +284,36 @@ func TestFillKeepsAJobWithItsDownload(t *testing.T) {
 		}
 		if got := mustGetJob(t, q.Store, job.ID); got.State != domain.JobQueued || got.Options.Collection != "right" || got.ErrorKind != "" {
 			t.Errorf("%s: %s in %q, %s", job.URL, got.State, got.Options.Collection, got.ErrorKind)
+		}
+	}
+}
+
+// A refused upload runs again only when its user says so: a list that names the
+// video neither retries its job nor puts a new one in its place.
+func TestFillLeavesARefusedUploadAlone(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{ArchiveSpamKind, ArchiveRefusedKind} {
+		for _, replace := range []bool{false, true} {
+			t.Run(fmt.Sprint(kind, replace), func(t *testing.T) {
+				t.Parallel()
+				h := newFillHarness(t)
+				job := h.add(domain.Job{URL: videoURL}, domain.JobQueued)
+				leased, _, err := h.store.Lease(t.Context(), "worker", time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				leased.State, leased.ErrorKind = domain.JobBlocked, kind
+				if err := h.store.Complete(t.Context(), leased); err != nil {
+					t.Fatal(err)
+				}
+				fill(t, QueueFiller{Store: h.store, Picker: picks(videoURL), Replace: replace}, Options{Collection: "mine"})
+				if stored := h.get(job.ID); stored.State != domain.JobBlocked {
+					t.Errorf("job = %+v", stored)
+				}
+				if got := h.waiting(); len(got) != 0 {
+					t.Errorf("queue = %v", got)
+				}
+			})
 		}
 	}
 }

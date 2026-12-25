@@ -43,9 +43,13 @@ func TestObserverArchivesARunningStreamOnce(t *testing.T) {
 		"failed":                         {finish(domain.JobFailed, false), "live/failed video/queued", "public"},
 		"refused":                        {finish(domain.JobSkipped, false), "live/skipped video/queued", "public"},
 		"blocked":                        {finish(domain.JobBlocked, false), "video/queued", "public"},
-		"never started":                  {finish(domain.JobQueued, false), "video/queued", "public"},
-		"still being recorded":           {finish(domain.JobDownloading, true), "live/downloading", ports.ObservationLive},
-		"cancelled by the user":          {finish(domain.JobCancelled, false), "live/cancelled", "public"},
+		// A refused upload is not sent again without the user.
+		"refused as spam": {func(h *observerHarness) {
+			h.jobs.jobs[0].State, h.jobs.jobs[0].ErrorKind = domain.JobBlocked, ArchiveSpamKind
+		}, "video/blocked", "public"},
+		"never started":         {finish(domain.JobQueued, false), "video/queued", "public"},
+		"still being recorded":  {finish(domain.JobDownloading, true), "live/downloading", ports.ObservationLive},
+		"cancelled by the user": {finish(domain.JobCancelled, false), "live/cancelled", "public"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -71,7 +75,7 @@ func TestObserverArchivesARunningStreamOnce(t *testing.T) {
 				}
 			}
 			h.wantJobs(tt.jobs)
-			if last := h.jobs.jobs[len(h.jobs.jobs)-1]; last.Kind == domain.JobVideo &&
+			if last := h.jobs.jobs[len(h.jobs.jobs)-1]; last.Kind == domain.JobVideo && last.State == domain.JobQueued &&
 				!last.NotBefore.Equal(h.site.videos[0].published.Add(6*time.Hour)) {
 				t.Errorf("video job starts at %s, want the publication delay", last.NotBefore)
 			}

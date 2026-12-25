@@ -158,7 +158,13 @@ type JobStore interface {
 	// persists job.StartedAt, which tells how long the job has been waiting.
 	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
 	// Retry makes a terminal or blocked job runnable at notBefore, or one that
-	// waits for the next period of the data cap.
+	// waits for the next period of the data cap or for a refused collection. A
+	// job that is blocked because its item may be a leftover of an earlier
+	// attempt (domain.ErrItemOwnershipUnverified) forgets its identifier and item
+	// URL: the retry says that its owner looked at the item. So does a video job
+	// that is done, that found its video archived already, or that is blocked for
+	// an item without a video (domain.ErrIncompleteItem) or for a refused upload
+	// (domain.ErrArchiveRefused). Every other job keeps both.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
 	// Cancel marks a job cancelled and invalidates its lease.
 	Cancel(ctx context.Context, id string) error

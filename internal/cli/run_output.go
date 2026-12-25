@@ -272,6 +272,8 @@ func (o runOutput) hint(r app.Result, job *domain.Job) string {
 	switch {
 	case key == "", job != nil && errors.Is(r.Err, app.ErrLiveNotFinished): // the job waits for the end of the stream
 		return ""
+	case job != nil && job.State == domain.JobQueued && errors.Is(r.Err, domain.ErrArchiveBusy):
+		return "" // the job tries again, so there is no command to run again
 	case job != nil && job.State == domain.JobNeedsSession:
 		return o.u.loginHint(key, *job)
 	}

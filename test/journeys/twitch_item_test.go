@@ -250,7 +250,7 @@ func (w *world) jobsByAddress() map[string]listed {
 	w.t.Helper()
 	jobs := map[string]listed{}
 	for line := range strings.Lines(w.must(0, "jobs", "list")) {
-		if columns := strings.Split(strings.TrimSpace(line), "\t"); len(columns) == 5 && strings.HasPrefix(columns[4], "https://") {
+		if columns := strings.Split(strings.TrimSpace(line), "\t"); len(columns) == 6 && strings.HasPrefix(columns[4], "https://") {
 			if address := columns[4]; jobs[address].id == "" {
 				jobs[address] = listed{id: columns[0], state: columns[1]}
 			}

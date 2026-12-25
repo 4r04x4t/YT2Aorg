@@ -254,6 +254,8 @@ func TestArchiveCommandExitCodes(t *testing.T) {
 		{name: "bad sections", args: []string{"archive", "--sections", "nope", vURL}, want: 1, wantOut: "--sections"},
 		{name: "bad link", args: []string{"archive", "javascript:alert(1)"}, want: 1},
 		{name: "incomplete item hint", status: app.StatusBlocked, err: domain.ErrIncompleteItem, want: 3, wantOut: "--fill-incomplete"},
+		{name: "busy archive hint", status: app.StatusFailed, err: fmt.Errorf("upload: %w", domain.ErrArchiveBusy), want: 3,
+			wantOut: "run the command again later"},
 		{name: "factory error", factErr: errors.New("yt-dlp not found"), want: 1},
 		{name: "no urls", args: []string{"archive"}, want: 1},
 		{name: "bad meta", args: []string{"archive", "--meta", "novalue", vURL}, want: 1},

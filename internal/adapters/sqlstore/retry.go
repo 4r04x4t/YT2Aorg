@@ -11,10 +11,27 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
+// forgetsItem is true, in SQL, for a job whose stored item says nothing that a
+// retry by hand has to respect. That is a job that is blocked for the ownership
+// of an item, and a video job that ended in one of the ways after which the
+// next run must take the item for what the archive says it is. A live job keeps
+// its item, because it goes on with the segments it saved. The kinds are the
+// ones that the dispatcher stores.
+const forgetsItem = `(state = 'blocked' AND error_kind = 'item_ownership_unverified')
+	OR (kind = 'video' AND (state = 'done'
+		OR (state = 'skipped' AND error_kind = 'already_archived')
+		OR (state = 'blocked' AND error_kind IN ('incomplete_item', 'archive_spam', 'archive_refused'))))`
+
 // Retry makes a non-active job runnable again with a fresh attempt budget. Files
 // that were removed from the job's item since are not waited for. A queued job
 // has a reason to wait and is refused, unless that is the data cap or a refused
 // collection: the user can do something about these, and the job checks them again.
+//
+// Where forgetsItem holds, the job forgets its identifier and item URL: the
+// retry is the owner's word that the item was looked at, or the job had only
+// looked at it itself. Keeping the identifier would stop the next run for
+// ownership once more. A run writes into an item that it finds only when the
+// job's record of its upload proves the item its own.
 func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
 	return s.retry(ctx, id, notBefore, nil)
 }
@@ -96,7 +113,8 @@ func mayRetry(state domain.JobState, kind string) bool {
 }
 
 // retry queues the job again. prepare, when set, runs first in the same
-// transaction, while the job still has its old state.
+// transaction, while the job still has its old state. It is how the user claims
+// the job's item, so then the job keeps it.
 func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepare func(*sql.Tx) error) error {
 	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -134,10 +152,12 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE jobs
 		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
+			identifier = CASE WHEN ? AND (`+forgetsItem+`) THEN '' ELSE identifier END,
+			item_url = CASE WHEN ? AND (`+forgetsItem+`) THEN '' ELSE item_url END,
 			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
 		WHERE id = ? AND (state IN ('done', 'failed', 'skipped', 'blocked', 'needs_session', 'cancelled')
 		   OR state = 'queued' AND error_kind IN ('data_cap', 'archive_access'))`,
-		timeValue(notBefore.UTC()), timeValue(now), id)
+		timeValue(notBefore.UTC()), prepare == nil, prepare == nil, timeValue(now), id)
 	if err != nil {
 		return fmt.Errorf("retry job: %w", err)
 	}

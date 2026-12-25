@@ -78,7 +78,10 @@ func (b *Bot) waitingText(lang string, viewer int64, job domain.Job) string {
 		return b.t(lang, "bot.waiting", args)
 	}
 	args["reason"] = b.reasonText(lang, job)
-	if job.ErrorKind == "needs_space" || job.ErrorKind == "archive_access" { // waiting alone changes nothing
+	switch job.ErrorKind {
+	// Waiting alone changes nothing, or the next run may end in front of an item
+	// that was left behind: both say what comes next.
+	case "needs_space", "archive_access", app.ArchiveBusyPartialKind:
 		args["step"] = b.stepText(lang, viewer, job)
 		return b.t(lang, "bot.waiting_step", args)
 	}

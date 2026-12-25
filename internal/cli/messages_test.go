@@ -39,6 +39,11 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 		"cli.run.wait.session", "cli.run.closed", "cli.run.plan_none", "cli.run.plan_unfinished", "cli.run.copy_in_use",
 		"cli.run.copy_taken_over", "cli.run.copy_damaged", "cli.run.plan_guessed",
 		"cli.run.copy_unreachable", "cli.run.logins_left", "cli.run.end.held_disk_full", "cli.run.end.waits_live_not_finished",
+		"cli.jobs.reason." + app.ArchiveBusyKind, "cli.jobs.reason.item_ownership_unverified",
+		"cli.jobs.reason." + app.ArchiveBusyPartialKind, "cli.jobs.exists_waiting",
+		"cli.jobs.reason." + app.ArchiveSpamKind, "cli.jobs.reason." + app.ArchiveRefusedKind,
+		"cli.reason." + app.ArchiveBusyKind, "cli.reason." + app.ArchiveBusyPartialKind,
+		"cli.reason." + app.ArchiveSpamKind, "cli.reason." + app.ArchiveRefusedKind,
 	}
 	for _, kind := range runReasons() {
 		keys = append(keys, "cli.run.reason."+kind)
@@ -64,7 +69,8 @@ func TestEveryCLIMessageIsTranslated(t *testing.T) {
 	for _, err := range []error{domain.ErrBotCheck, domain.ErrAgeRestricted, domain.ErrMembersOnly,
 		domain.ErrNeedsSpace, domain.ErrDataCap, domain.ErrIncompleteItem, domain.ErrArchiveKeys, domain.ErrArchiveAccess,
 		domain.ErrIdentifierTaken, domain.ErrItemUncertain, domain.ErrRemoteFileDiffers, app.ErrItemPending,
-		domain.ErrCookiesFile, domain.ErrPrivateLink, domain.ErrDiskFull, domain.ErrPartialItem, domain.ErrSiteUnreachable} {
+		domain.ErrCookiesFile, domain.ErrPrivateLink, domain.ErrDiskFull, domain.ErrPartialItem, domain.ErrSiteUnreachable,
+		domain.ErrArchiveBusy, domain.ErrArchiveSpam, domain.ErrArchiveRefused} {
 		keys = append(keys, hintKey(err))
 	}
 	if hintKey(errors.New("other")) != "" {

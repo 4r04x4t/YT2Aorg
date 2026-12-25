@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -31,14 +32,19 @@ type localFile struct {
 // PUT per file. The first request creates the bucket and carries the item
 // metadata and the total size; derivation is queued only after the last
 // file. Bodies are streamed from disk with a known Content-Length and
-// Content-MD5. Failed requests are retried per the RetryPolicy. When the
-// archive turned down the first file, the error is domain.ErrNothingUploaded.
+// Content-MD5. Failed requests are retried per the RetryPolicy, which waits
+// out an archive that answers that it is busy. When that patience is used
+// up, the error is domain.ErrArchiveBusy. When the archive turned down the
+// first file, the error is domain.ErrNothingUploaded, alone or together with
+// domain.ErrArchiveBusy.
 func (c *Client) Upload(ctx context.Context, item domain.Item) error {
 	return c.upload(ctx, item, uploadHooks{})
 }
 
 // UploadWithRetryCharge charges retries and any growth beyond the file sizes
-// already charged by the caller before sending those bytes.
+// already charged by the caller before sending those bytes. A retry costs the
+// whole file again, except after a busy answer: then it costs what the
+// refused attempt read of the file, because the rest is still paid for.
 func (c *Client) UploadWithRetryCharge(
 	ctx context.Context, item domain.Item, charge func(context.Context, int64) error,
 ) error {
@@ -162,6 +168,9 @@ func chargeGrowth(ctx context.Context, lf localFile, charge func(context.Context
 // file with the item's listing. A file that is already there with the same
 // content is not sent again; one with other content is
 // domain.ErrRemoteFileDiffers, and then nothing is uploaded.
+//
+// A busy archive is waited out as in Upload; when the patience is used up,
+// the error is domain.ErrArchiveBusy.
 func (c *Client) Append(ctx context.Context, item domain.Item) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -314,7 +323,85 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
-// putFile uploads one file. extra holds the per-request IA headers.
+// countingReader counts the bytes read through it. The count is read while
+// the transport may still be reading, hence atomic.
+type countingReader struct {
+	reader io.Reader
+	count  *atomic.Int64
+}
+
+func (r countingReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.count.Add(int64(n))
+	return n, err
+}
+
+// fileSend is the upload of one file across its attempts.
+type fileSend struct {
+	c      *Client
+	file   localFile
+	url    string
+	sum    string
+	extra  http.Header
+	charge func(context.Context, int64) error
+	// tries counts the requests built so far.
+	tries int
+	// read counts the bytes that the latest attempt read from the file.
+	// Every attempt has its own counter: the transport of an earlier one
+	// may still be finishing.
+	read *atomic.Int64
+}
+
+// chargeRetry charges the data that the next attempt adds to what is paid
+// for. Sending the file again costs its whole size, except after a busy
+// answer: the archive turned that attempt down, often before it read much,
+// and the part of the file it did not read is still paid for. Only the part
+// that the refused attempt read is charged again; a patient upload of a large
+// file would otherwise use up the data cap while it waits.
+//
+// The count is taken after the wait for the next attempt, when the refused
+// attempt has long stopped reading.
+func (s *fileSend) chargeRetry(ctx context.Context, afterBusy bool) error {
+	if s.charge == nil {
+		return nil
+	}
+	n := s.file.size
+	if afterBusy {
+		n = s.read.Load()
+	}
+	if err := s.charge(ctx, n); err != nil {
+		return fmt.Errorf("charge upload retry %s: %w", s.file.Name, err)
+	}
+	return nil
+}
+
+// request builds the PUT of one attempt.
+func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
+	s.tries++
+	s.read = new(atomic.Int64)
+	// A fresh reader per attempt: ReadAt is safe even if a previous
+	// attempt's transport goroutine is still finishing.
+	var body io.Reader = http.NoBody
+	if s.file.size > 0 {
+		file := countingReader{reader: io.NewSectionReader(s.file.f, 0, s.file.size), count: s.read}
+		ctx, body = s.c.watchBody(ctx, reportUpload(ctx, s.file, s.c.limitBody(ctx, file)))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.url, body)
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = s.file.size
+	for k, v := range s.extra {
+		req.Header[k] = v
+	}
+	s.c.authorize(req)
+	// IA-S3 expects the hex digest, as the internetarchive library sends it.
+	req.Header.Set("Content-MD5", s.sum)
+	return req, nil
+}
+
+// putFile uploads one file. extra holds the per-request IA headers. It waits
+// out a busy archive as the RetryPolicy says.
 func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, charge func(context.Context, int64) error) error {
 	sum := lf.md5
 	if sum == "" {
@@ -323,33 +410,13 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 			return fmt.Errorf("upload %s: %w", lf.Name, err)
 		}
 	}
-	u := c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/")
-	attempt := 0
-	resp, err := c.do(ctx, func(ctx context.Context) (*http.Request, error) {
-		if attempt > 0 && charge != nil {
-			if err := charge(ctx, lf.size); err != nil {
-				return nil, fmt.Errorf("charge upload retry %s: %w", lf.Name, err)
-			}
-		}
-		attempt++
-		// A fresh reader per attempt: ReadAt is safe even if a previous
-		// attempt's transport goroutine is still finishing.
-		var body io.Reader = http.NoBody
-		if lf.size > 0 {
-			ctx, body = c.watchBody(ctx, reportUpload(ctx, lf, c.limitBody(ctx, io.NewSectionReader(lf.f, 0, lf.size))))
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
-		if err != nil {
-			return nil, err
-		}
-		req.ContentLength = lf.size
-		for k, v := range extra {
-			req.Header[k] = v
-		}
-		c.authorize(req)
-		// IA-S3 expects the hex digest, as the internetarchive library sends it.
-		req.Header.Set("Content-MD5", sum)
-		return req, nil
+	send := &fileSend{
+		c: c, file: lf, sum: sum, extra: extra, charge: charge, read: new(atomic.Int64),
+		url: c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/"),
+	}
+	resp, err := c.doAttempts(ctx, exchange{
+		build: send.request, beforeRetry: send.chargeRetry,
+		overloaded: func(ctx context.Context) bool { return c.overloaded(ctx, identifier) },
 	})
 	if err != nil {
 		return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
@@ -367,7 +434,7 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 	} else {
 		err = refusal(c.readHTTPError(resp))
 	}
-	if attempt == 1 {
+	if send.tries == 1 {
 		// Nobody knows what earlier attempts did.
 		err = &refusedError{err}
 	}

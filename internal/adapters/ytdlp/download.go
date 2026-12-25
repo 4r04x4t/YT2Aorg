@@ -29,7 +29,9 @@ import (
 // joined, or lost a fragment after the download had started, and with
 // domain.ErrNeedsSpace as soon as the media outgrows opts.MaxFilesize. A
 // thumbnail or subtitle that cannot be fetched is left out and reported to
-// Options.OnWarning. Empty .description and .annotations.xml files are deleted.
+// Options.OnWarning. An MP4 file that the site delivered in fragments is
+// repackaged without a change of its media. Empty .description and
+// .annotations.xml files are deleted.
 func (r *Runner) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
 	dl, _, err := r.download(ctx, url, dir, opts)
 	return dl, err
@@ -49,13 +51,14 @@ func (r *Runner) download(
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return dl, false, fmt.Errorf("create download directory: %w", err)
 	}
-	ctx, stop := context.WithCancel(ctx)
+	// The run has a context of its own, which ends before the files are repackaged.
+	running, stop := context.WithCancel(ctx)
 	t := &transfer{
 		dir: dir, limit: opts.MaxFilesize, redactor: newRedactor(opts), opts: &r.opts, login: hasLogin(opts), stop: stop, started: hasParts(dir),
 	}
-	t.report = func(p Progress) { t.passOn(ctx, p) }
-	wait := t.watchLimit(ctx)
-	_, err = r.runSession(ctx, runCall{
+	t.report = func(p Progress) { t.passOn(running, p) }
+	wait := t.watchLimit(running)
+	_, err = r.runSession(running, runCall{
 		dir: dir, args: append(downloadArgs(dir, opts), more...), onLine: t.outputLine, onErrLine: t.errorLine,
 	}, url, opts)
 	stop()
@@ -68,7 +71,13 @@ func (r *Runner) download(
 		return dl, started, err
 	}
 	dl, err = t.collect()
-	return dl, started, err
+	if err != nil {
+		return dl, started, err
+	}
+	if err := r.repackage(ctx, dl, opts.Mode(), t.warn); err != nil {
+		return ports.Download{}, started, err
+	}
+	return dl, started, nil
 }
 
 func hasLogin(opts domain.FetchOptions) bool { return !opts.Session.IsZero() || opts.CookiesFile != "" }

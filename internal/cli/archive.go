@@ -329,6 +329,9 @@ func hintKey(err error) string {
 		{domain.ErrSiteUnreachable, "cli.hint.site_unreachable"},
 		{domain.ErrArchiveKeys, "cli.hint.archive_keys"}, // comes before the error it wraps
 		{domain.ErrArchiveAccess, "cli.hint.archive_access"},
+		{domain.ErrArchiveBusy, "cli.hint.archive_busy"},
+		{domain.ErrArchiveSpam, "cli.hint.archive_spam"}, // comes before the error it wraps
+		{domain.ErrArchiveRefused, "cli.hint.archive_refused"},
 		{domain.ErrIdentifierTaken, "cli.hint.identifier_taken"},
 		{domain.ErrItemUncertain, "cli.hint.item_uncertain"},
 		{domain.ErrRemoteFileDiffers, "cli.hint.remote_file_differs"},

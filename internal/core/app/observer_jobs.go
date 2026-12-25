@@ -84,7 +84,7 @@ func (s *channelScan) adapt(ctx context.Context, previous, job domain.Job, want 
 	if job.Kind != want.kind || observedJobRunning(job) {
 		return nil
 	}
-	if converted && job.State == domain.JobBlocked {
+	if converted && job.State == domain.JobBlocked && !refusedByArchive(job) {
 		return s.observer.Jobs.Retry(ctx, job.ID, want.notBefore)
 	}
 	now := s.observer.now()

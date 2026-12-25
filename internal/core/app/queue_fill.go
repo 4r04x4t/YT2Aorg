@@ -92,6 +92,9 @@ func (f QueueFiller) enqueue(
 	if again, err := f.applyCollection(ctx, job, options.Collection); err != nil || again {
 		return err
 	}
+	if refusedByArchive(job) {
+		return nil // only its user may send it again
+	}
 	switch job.State {
 	case domain.JobBlocked, domain.JobNeedsSession, domain.JobFailed, domain.JobCancelled:
 		// With its old time it runs before the new jobs.
@@ -140,13 +143,15 @@ func (f QueueFiller) clear(ctx context.Context, urls []string, closed ClosedLink
 }
 
 // goesOn returns a function that reports the jobs which no new one may replace: archive.org
-// may hold a part of the video already, or the video is on the disk.
+// may hold a part of the video already or has refused it, or the video is on the disk.
 func (f QueueFiller) goesOn() func(domain.Job) bool {
 	var downloaded []string
 	if f.Downloaded != nil {
 		downloaded = f.Downloaded()
 	}
-	return func(job domain.Job) bool { return beganUpload(job) || slices.Contains(downloaded, job.ID) }
+	return func(job domain.Job) bool {
+		return beganUpload(job) || refusedByArchive(job) || slices.Contains(downloaded, job.ID)
+	}
 }
 
 // replaceable reports a video of the local user that waits.

@@ -12,29 +12,30 @@ import (
 )
 
 // TestForeignItemsAreNeverTouched covers items that are not proven to be this
-// job's own: whatever they hold, no byte is sent to them.
+// job's own: whatever they hold, no byte is sent to them. A retry by hand makes
+// the job take such an item for what the archive says it is.
 func TestForeignItemsAreNeverTouched(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		cut    string
 		change func(*recovery)
-		state  domain.JobState
+		state  domain.JobState // after the retry
 		kind   string
 	}{
 		"somebody added a file to our item": {
 			cut:    ".webm",
 			change: func(r *recovery) { r.site.add("extra.txt", "not ours") },
-			state:  domain.JobBlocked, kind: "item_ownership_unverified",
+			state:  domain.JobBlocked, kind: "incomplete_item",
 		},
 		"somebody replaced our thumbnail": {
 			cut:    ".webm",
 			change: func(r *recovery) { r.site.add(recoveryVideo+".webp", "not ours") },
-			state:  domain.JobBlocked, kind: "item_ownership_unverified",
+			state:  domain.JobBlocked, kind: "incomplete_item",
 		},
 		"somebody else's item with the same description": {
 			cut:    ".info.json",
 			change: func(r *recovery) { r.site.add(recoveryVideo+".description", "the same for everybody") },
-			state:  domain.JobBlocked, kind: "item_ownership_unverified",
+			state:  domain.JobBlocked, kind: "incomplete_item",
 		},
 		"somebody else's complete item": {
 			cut: ".info.json",
@@ -42,7 +43,7 @@ func TestForeignItemsAreNeverTouched(t *testing.T) {
 				r.site.add(recoveryVideo+".info.json", `{"attempt":"theirs"}`)
 				r.site.add(recoveryVideo+".webm", "video theirs")
 			},
-			state: domain.JobBlocked, kind: "item_ownership_unverified",
+			state: domain.JobSkipped, kind: "already_archived",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -51,14 +52,13 @@ func TestForeignItemsAreNeverTouched(t *testing.T) {
 			r.cutOff(tt.cut, false)
 			tt.change(r)
 			files, uploads := r.site.files(), r.site.uploads()
-			for range 2 {
-				job := r.settle()
-				requireKind(t, job, tt.state, tt.kind)
-				if !strings.Contains(job.ErrorMessage, "https://archive.org/details/"+recoveryItem) {
-					t.Errorf("message without the item: %q", job.ErrorMessage)
-				}
-				r.retry(job)
+			job := r.settle()
+			requireKind(t, job, domain.JobBlocked, "item_ownership_unverified")
+			if !strings.Contains(job.ErrorMessage, "https://archive.org/details/"+recoveryItem) {
+				t.Errorf("message without the item: %q", job.ErrorMessage)
 			}
+			r.retry(job)
+			requireKind(t, r.settle(), tt.state, tt.kind)
 			if !maps.Equal(files, r.site.files()) || !slices.Equal(uploads, r.site.uploads()) {
 				t.Fatalf("item was touched: %v", r.site.uploads())
 			}

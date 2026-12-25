@@ -64,7 +64,12 @@ var (
 	// ErrIncompleteItem reports an existing item that holds no video or audio
 	// file, for example after an interrupted upload.
 	ErrIncompleteItem = errors.New("item exists but has no media file")
-	// ErrItemOwnershipUnverified prevents a retry from modifying an item it may not own.
+	// ErrItemOwnershipUnverified stops a run in front of an item that exists
+	// already, when nothing proves that this job created it: the identifier alone
+	// does not. The job is blocked until its owner has looked at the item. They
+	// declare the item their own, or retry the job by hand; that retry forgets
+	// the identifier, so the next run takes the item for what the archive says
+	// it is.
 	ErrItemOwnershipUnverified = errors.New("the item exists already and there is no proof that this job created it")
 	// ErrRemoteFileDiffers reports an archived file whose name matches a local
 	// file but whose content does not, so writing it would destroy data.
@@ -86,6 +91,17 @@ var (
 	// before it stored anything, so the upload created no item. Without it, a
 	// failed upload may have left files behind.
 	ErrNothingUploaded = errors.New("nothing was uploaded")
+	// ErrArchiveBusy reports that the Internet Archive was overloaded for as
+	// long as the upload was prepared to wait. Nothing is wrong with the video or the
+	// account: the same upload works once the archive has room again.
+	ErrArchiveBusy = errors.New("the internet archive is too busy to accept uploads")
+	// ErrArchiveRefused reports an upload that the Internet Archive kept turning
+	// down although it has room for others. Sending the video again, and
+	// downloading it again for that, has not helped, so a person has to look.
+	ErrArchiveRefused = errors.New("the internet archive refuses this upload")
+	// ErrArchiveSpam is the ErrArchiveRefused of the archive's spam check. Only
+	// the archive's staff can lift it; every further try may make it worse.
+	ErrArchiveSpam = fmt.Errorf("%w: it takes the upload for spam", ErrArchiveRefused)
 	// ErrArchiveAccess reports that the Internet Archive refused the account or
 	// the target collection. It is permanent: retrying, and downloading again,
 	// cannot help until the user changes something.

@@ -123,6 +123,9 @@ type liveRun struct {
 	until time.Time
 	// once switches repetitions off.
 	once bool
+	// refused is the refusal of an upload, after which this run sends no file any
+	// more. The recording goes on, and the files wait on the disk.
+	refused error
 	// page is the last info.json of the public stream that is not saved yet, and
 	// over tells that the stream had ended at the last look. See live_details.go.
 	page []byte
@@ -382,8 +385,9 @@ func (e *liveStop) Unwrap() error { return e.err }
 
 // retry repeats op with growing pauses until it succeeds, fails for good, runs
 // out of tries or time, or ctx ends. Refused access keys or a refused collection
-// last until the user changes something, but they are no reason to end a
-// recording, as a liveStop would.
+// last until the user changes something. A refused upload must not be sent again,
+// and an archive that is too busy was already waited for. None of these is a
+// reason to end a recording, as a liveStop would be.
 func (r *liveRun) retry(ctx context.Context, step string, op func() error) error {
 	tries := r.MaxTries
 	switch {
@@ -397,7 +401,7 @@ func (r *liveRun) retry(ctx context.Context, step string, op func() error) error
 		began := r.now()
 		err := op()
 		var final *liveStop
-		if err == nil || errors.As(err, &final) || errors.Is(err, domain.ErrArchiveAccess) || ctx.Err() != nil || try >= tries ||
+		if err == nil || errors.As(err, &final) || lasting(err) || ctx.Err() != nil || try >= tries ||
 			r.late(delay+r.now().Sub(began)) {
 			return err
 		}
@@ -407,6 +411,13 @@ func (r *liveRun) retry(ctx context.Context, step string, op func() error) error
 		}
 		delay = min(2*delay, liveBackoffMax)
 	}
+}
+
+// lasting reports an answer of the archive that another try soon would not change,
+// or must not be asked for.
+func lasting(err error) bool {
+	return errors.Is(err, domain.ErrArchiveAccess) || errors.Is(err, domain.ErrArchiveRefused) ||
+		errors.Is(err, domain.ErrArchiveBusy)
 }
 
 // late reports that something that takes next would hold up the recording.
