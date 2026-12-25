@@ -36,7 +36,7 @@ var errLimitCheck = errors.New("internet archive did not say whether it is overl
 
 var (
 	mailAddress = regexp.MustCompile(`[^\s<>"'(),;:]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*`)
-	accountName = regexp.MustCompile(`(?i)\b(from username )\S+`)
+	accountName = regexp.MustCompile(`(?i)\b(from username )(?:.+?( appears to be spam)|\S+)`)
 )
 
 // looksLikeSpam reports whether the body of an answer holds a spam verdict.
@@ -46,26 +46,31 @@ func looksLikeSpam(body []byte) bool {
 
 // reason returns the Resource text of an IA-S3 error in a form that may be
 // shown and stored. The archive names the uploader's account there, which is an
-// e-mail address, so accounts and addresses are hidden; those of the archive
-// itself stay, because the user may have to write there. A text that repeats
+// e-mail address, so it is hidden; the archive's own address stays, because the
+// user may have to write there. A text that repeats
 // the signed request explains nothing and is left out, as the internetarchive
 // library does.
 func (c *Client) reason(resource string) string {
 	if strings.Contains(resource, "'PUT") {
 		return ""
 	}
-	text := strings.Join(strings.Fields(c.redact(resource)), " ")
-	text = accountName.ReplaceAllString(text, "${1}[hidden]")
-	text = mailAddress.ReplaceAllStringFunc(text, func(address string) string {
+	text := c.withoutAccounts(strings.Join(strings.Fields(resource), " "))
+	if runes := []rune(text); len(runes) > maxReason {
+		text = string(runes[:maxReason]) + "…"
+	}
+	return text
+}
+
+// withoutAccounts removes the keys, account names and e-mail addresses from a
+// text of the archive, except for the addresses of the archive itself.
+func (c *Client) withoutAccounts(text string) string {
+	text = accountName.ReplaceAllString(c.redact(text), "${1}[hidden]${2}")
+	return mailAddress.ReplaceAllStringFunc(text, func(address string) string {
 		if strings.HasSuffix(strings.ToLower(address), "@archive.org") {
 			return address
 		}
 		return "[hidden]"
 	})
-	if runes := []rune(text); len(runes) > maxReason {
-		text = string(runes[:maxReason]) + "…"
-	}
-	return text
 }
 
 // overloaded reports whether archive.org has no room for an upload to the item

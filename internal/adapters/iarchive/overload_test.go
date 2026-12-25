@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -209,10 +210,81 @@ func TestCancelledLoadCheckEndsTheUpload(t *testing.T) {
 	refuseFile(fake, ".webm", forever, slowDown)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	server := &limitServer{fakeIA: fake, answer: func(http.ResponseWriter, int) { cancel() }}
+	release := make(chan struct{})
+	server := &limitServer{fakeIA: fake, answer: func(http.ResponseWriter, int) {
+		cancel()
+		<-release // the check itself never answers in time
+	}}
 	c, _ := newTestClient(t, server, WithRetry(patient(time.Hour)))
-	if err := c.Upload(ctx, item); !errors.Is(err, context.Canceled) || errors.Is(err, domain.ErrArchiveBusy) {
-		t.Errorf("err = %v, want context.Canceled", err)
+	ended := make(chan error, 1)
+	go func() { ended <- c.Upload(ctx, item) }()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) || errors.Is(err, domain.ErrArchiveBusy) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the upload still waits for the load check after it was cancelled")
+	}
+	close(release)
+}
+
+// TestTooManyRequestsIsAlwaysWaitedOut: a 429 says by itself what it means.
+func TestTooManyRequestsIsAlwaysWaitedOut(t *testing.T) {
+	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+	fake := newFakeIA(t)
+	refuseFile(fake, ".webm", 10, status(http.StatusTooManyRequests))
+	server := &limitServer{fakeIA: fake, answer: overLimit("0")}
+	c, _ := newTestClient(t, server, WithRetry(patient(time.Hour)))
+	if err := c.Upload(t.Context(), item); err != nil || len(server.queries) != 0 {
+		t.Errorf("err = %v after %d load checks, want the file stored without one", err, len(server.queries))
+	}
+}
+
+// TestLoadCheckIsNotRedirected: a followed redirect would hand the access key
+// in the address to another host, as the referrer.
+func TestLoadCheckIsNotRedirected(t *testing.T) {
+	asked := 0
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		overLimit("0")(w, 1)
+	}))
+	defer other.Close()
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/moved", http.StatusFound)
+	}))
+	if _, err := c.overLimit(t.Context(), "item"); err == nil || asked != 0 {
+		t.Errorf("err = %v after %d requests to the other host, want no answer and none", err, asked)
+	}
+}
+
+// TestRefusalDoesNotSleepForDays: only an overload is waited out for long.
+func TestRefusalDoesNotSleepForDays(t *testing.T) {
+	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+	fake := newFakeIA(t)
+	refuseFile(fake, ".webm", forever, retryAfter(http.StatusServiceUnavailable, "2592000"))
+	policy := patient(time.Hour)
+	c, rec := newTestClient(t, &limitServer{fakeIA: fake, answer: overLimit("0")}, WithRetry(policy))
+	if err := c.Upload(t.Context(), item); !errors.Is(err, domain.ErrArchiveRefused) {
+		t.Fatalf("err = %v, want domain.ErrArchiveRefused", err)
+	}
+	for _, wait := range rec.all() {
+		if wait > policy.BusyMaxDelay {
+			t.Errorf("waited %v, want at most %v", wait, policy.BusyMaxDelay)
+		}
+	}
+}
+
+// TestMessageHidesTheAccountToo: the archive may name the uploader anywhere.
+func TestMessageHidesTheAccountToo(t *testing.T) {
+	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+	fake := newFakeIA(t)
+	refuseFile(fake, ".webm", forever, s3Error(http.StatusServiceUnavailable, "SlowDown",
+		"Your upload of x from username John Doe appears to be spam, me@example.com"))
+	c, _ := newTestClient(t, fake, WithRetry(patient(time.Hour)))
+	err := c.Upload(t.Context(), item)
+	if !errors.Is(err, domain.ErrArchiveSpam) || !strings.Contains(err.Error(), "from username [hidden] appears to be spam, [hidden]") {
+		t.Errorf("err = %v, want the spam verdict without the account", err)
 	}
 }
 
@@ -223,6 +295,7 @@ func TestReasonHidesAccountsAndIsShort(t *testing.T) {
 		{"request to sign", "PUT 'PUT\n\nx-amz' did not match", ""},
 		{"mail address", "from username a.b+c@mail.example.org appears", "from username [hidden] appears"},
 		{"account name", "from username Some_One appears", "from username [hidden] appears"},
+		{"name of two words", "from username Some One appears to be spam", "from username [hidden] appears to be spam"},
 		{"other address", "write to me@example.org or info@archive.org.", "write to [hidden] or info@archive.org."},
 		{"look-alike address", "write to x@archive.org.example.com", "write to [hidden]"},
 		{"keys and lines", "a\n  " + testAccess + "\tb", "a " + redacted + " b"},
@@ -249,7 +322,9 @@ func TestAnOutageIsNotARefusal(t *testing.T) {
 		{"every answer refuses", answers{slowDown}, true},
 		{"a refusal after errors", answers{broken, broken, slowDown}, false},
 		{"errors after a refusal", answers{slowDown, broken, broken}, false},
-		{"a refusal between errors", answers{broken, slowDown, slowDown}, false},
+		// A connection that breaks while the archive refuses is no outage.
+		{"refusals after an error", answers{broken, slowDown, slowDown}, true},
+		{"an error after refusals", answers{slowDown, slowDown, broken}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
@@ -272,12 +347,13 @@ func TestAnOutageIsNotARefusal(t *testing.T) {
 func TestAnOverloadEndsAnOutage(t *testing.T) {
 	item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
 	fake := newFakeIA(t)
-	answerPuts(fake, []func(http.ResponseWriter){status(http.StatusBadGateway), slowDown})
+	broken := status(http.StatusBadGateway)
+	answerPuts(fake, []func(http.ResponseWriter){broken, broken, slowDown})
 	server := &limitServer{fakeIA: fake, answer: func(w http.ResponseWriter, check int) {
 		overLimit(map[bool]string{true: "1", false: "0"}[check == 1])(w, check)
 	}}
 	c, _ := newTestClient(t, server, WithRetry(patient(time.Hour)))
 	if err := c.Upload(t.Context(), item); !errors.Is(err, domain.ErrArchiveRefused) {
-		t.Errorf("err = %v, want domain.ErrArchiveRefused: an error, an overload, three refusals", err)
+		t.Errorf("err = %v, want domain.ErrArchiveRefused: two errors, an overload, three refusals", err)
 	}
 }

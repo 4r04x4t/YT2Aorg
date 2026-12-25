@@ -50,8 +50,8 @@ type RetryPolicy struct {
 	MaxAttempts int
 	BaseDelay   time.Duration
 	MaxDelay    time.Duration
-	// BusyPatience is how long an upload keeps trying while the archive is
-	// overloaded. That is an HTTP 429, or a 503 while the archive's own load
+	// BusyPatience is how long the upload of one file keeps trying while the
+	// archive is overloaded. That is an HTTP 429, or a 503 while the archive's own load
 	// check does not say that there is room; a 503 with room is a refusal of
 	// this upload and one of MaxAttempts (see overload.go). The patience is
 	// the sum of the waits between those tries, not time on the clock, so
@@ -89,11 +89,15 @@ func (p RetryPolicy) backoff(attempt int) time.Duration {
 
 // busyBackoff returns the jittered delay after the n-th busy answer (1-based).
 func (p RetryPolicy) busyBackoff(n int) time.Duration {
-	limit := p.BusyMaxDelay
-	if limit <= 0 {
-		limit = p.MaxDelay
+	return jittered(p.BaseDelay, p.longestWait(), n)
+}
+
+// longestWait is the cap of one wait after a busy answer.
+func (p RetryPolicy) longestWait() time.Duration {
+	if p.BusyMaxDelay > 0 {
+		return p.BusyMaxDelay
 	}
-	return jittered(p.BaseDelay, limit, n)
+	return p.MaxDelay
 }
 
 // busyWait returns the wait after the n-th busy answer: the longer of the
@@ -315,9 +319,11 @@ func withRedirectPolicy(h *http.Client) *http.Client {
 	next := h.CheckRedirect
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		m := via[0].Method
-		if m != http.MethodGet && m != http.MethodHead || via[0].Header.Get("Authorization") != "" {
+		withKeys := via[0].Header.Get("Authorization") != "" || via[0].URL.Query().Has("accesskey")
+		if m != http.MethodGet && m != http.MethodHead || withKeys {
 			// Hand the 3xx back to the caller: following it could resend
-			// the Authorization header, and turns a PUT into a GET.
+			// the Authorization header or name an address with a key as the
+			// referrer, and turns a PUT into a GET.
 			return http.ErrUseLastResponse
 		}
 		if err := httpsOnlyRedirect(req, via); err != nil {
@@ -406,7 +412,7 @@ func (c *Client) readHTTPError(resp *http.Response) *httpError {
 			e.Reason = strings.TrimSpace(e.Reason + " Request " + id)
 		}
 	}
-	e.Code, e.Message = c.redact(strings.TrimSpace(e.Code)), c.redact(strings.TrimSpace(e.Message))
+	e.Code, e.Message = c.withoutAccounts(strings.TrimSpace(e.Code)), c.withoutAccounts(strings.TrimSpace(e.Message))
 	return e
 }
 
@@ -535,9 +541,9 @@ type attempts struct {
 	tries, failures, busyWaits int
 	// waited is the sum of the waits for a busy archive.
 	waited time.Duration
-	// broken says that one of failures was not a refusal, such as an internal
-	// server error, so together they do not mean that the archive refuses this.
-	broken bool
+	// refusals counts those of failures in which the archive refused the
+	// upload although it had room.
+	refusals int
 	// refused stays true while every attempt was turned down.
 	refused bool
 	// afterBusy says that the latest attempt got a busy answer.
@@ -646,15 +652,24 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 		return c.waitForRoom(req, state, failed)
 	}
 	state.failures++
-	state.broken = state.broken || !patient
+	if patient {
+		state.refusals++
+	}
 	if state.failures >= c.retry.MaxAttempts {
-		if !state.broken {
+		// Most, not all: a connection can break while the archive refuses a
+		// large file. One refusal in an outage does not mean anything.
+		if 2*state.refusals > state.failures {
 			failed.err = fmt.Errorf("%w: %w", domain.ErrArchiveRefused, failed.err)
 		}
 		return 0, state.mark(fmt.Errorf("%s %s: giving up after %d attempts: %w",
 			req.Method, req.URL.Redacted(), state.tries, failed.err))
 	}
-	return max(failed.retryAfter, c.retry.backoff(state.failures)), nil
+	wait := failed.retryAfter
+	if patient {
+		// Only an overload is worth a long wait, and that has a limit.
+		wait = min(wait, c.retry.longestWait())
+	}
+	return max(wait, c.retry.backoff(state.failures)), nil
 }
 
 // waitForRoom handles a busy answer to a patient request. It returns the
@@ -670,7 +685,7 @@ func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure)
 		return 0, state.mark(fmt.Errorf("%s %s: %w: waited %s in %d tries: %w",
 			req.Method, req.URL.Redacted(), domain.ErrArchiveBusy, state.waited, state.tries, failed.err))
 	}
-	state.failures, state.broken = 0, false
+	state.failures, state.refusals = 0, 0
 	state.busyWaits++
 	wait := c.retry.busyWait(state.busyWaits, failed.retryAfter, left)
 	if c.busyNotice != nil {
