@@ -207,6 +207,7 @@ func (w *wiring) newArchiver(
 	a := &app.Archiver{
 		Resolver:     sites,
 		Downloader:   sites,
+		Holds:        refusalMemory{path: jobList},
 		Store:        twitchArchive{store},
 		Disk:         disk.Space{},
 		Items:        w.items(),

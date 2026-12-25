@@ -55,11 +55,12 @@ func serverProblemOf(err error) (serverProblem, bool) {
 	return serverProblem{}, false
 }
 
-// OnHold reports a queued job that waits until the server is repaired. It has no
+// OnHold reports a queued job that waits until the server is repaired, or until the owner
+// decides about a refused upload. It has no
 // time to name: it goes on when the problem is solved, and so does the whole queue.
 func OnHold(job domain.Job) bool {
 	switch job.ErrorKind {
-	case archiveKeysKind, cookiesFileKind, diskFullKind:
+	case archiveKeysKind, cookiesFileKind, diskFullKind, UploadsHeldKind:
 		return job.State == domain.JobQueued
 	}
 	return false
@@ -185,13 +186,17 @@ func (d *Dispatcher) queueHold() *QueueHold {
 // admit returns the jobs this dispatcher may take now, those that come first at the
 // front; there are none when filters is empty. Streams run also during a hold: what is
 // not recorded now is lost, and a recording can be uploaded later. So do videos that
-// are on the disk already when the disk is full.
+// are on the disk already when the disk is full. The job store applies the hold of a spam
+// verdict.
 func (d *Dispatcher) admit() (filters []ports.LeaseFilter, try int) {
 	if len(d.Kinds) > 0 && !slices.Contains(d.Kinds, domain.JobVideo) {
-		return []ports.LeaseFilter{{Kinds: d.Kinds}}, 0
+		return []ports.LeaseFilter{{Kinds: d.Kinds, Unrecorded: d.LeavesRecorded}}, 0
+	}
+	if d.TakesRecorded {
+		filters = append(filters, ports.LeaseFilter{Recorded: true})
 	}
 	if try, ok := d.queueHold().enter(d.now()); ok {
-		return []ports.LeaseFilter{{Kinds: d.Kinds}}, try
+		return append(filters, ports.LeaseFilter{Kinds: d.Kinds}), try
 	}
 	if d.Downloaded != nil && d.queueHold().waitsFor(diskFullKind) {
 		if ready := d.Downloaded(); len(ready) > 0 {

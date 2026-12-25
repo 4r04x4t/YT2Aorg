@@ -25,10 +25,11 @@
       : t(`web.notice.${notice.code}.title`, notice.params)
   );
   const step = $derived.by(() => {
-    const { time, bytes } = notice.params;
+    const { time, bytes, waiting, name, files } = notice.params;
     return t(`web.notice.${notice.code}.step`, {
       ...(time ? { time: dateTime(String(time)) } : {}),
-      ...(bytes ? { free: size(Number(bytes)) } : {})
+      ...(bytes ? { free: size(Number(bytes)) } : {}),
+      ...(name ? { name, files, waiting: size(Number(waiting)) } : {})
     });
   });
 </script>

@@ -57,6 +57,8 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 			Store:          parts.store,
 			Owner:          owner,
 			Kinds:          []domain.JobKind{kind},
+			TakesRecorded:  kind == domain.JobVideo,
+			LeavesRecorded: kind == domain.JobLive,
 			RunnerFactory:  parts.runner,
 			Notifier:       parts.notifier,
 			Cooldown:       parts.cooldown,

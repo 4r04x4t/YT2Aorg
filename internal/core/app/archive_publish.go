@@ -53,6 +53,10 @@ func (a *Archiver) publish(
 		res.Status, res.Err = StatusBlocked, notAttempted(res.URL, cause).Err
 		return *res
 	}
+	if err := a.held(ctx); err != nil {
+		release()
+		return res.fail(err)
+	}
 	plan, done := a.planUpload(ctx, res, opts, item.Files, existing, info)
 	if done {
 		release()

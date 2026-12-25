@@ -63,7 +63,13 @@ func (r *liveRun) accept(ctx context.Context, segment domain.LiveSegment) error 
 	// The recording is healthy, so it goes on. The segment is tried again with
 	// the next one and after the stream; the disk limits end this.
 	r.warn(fmt.Errorf("live segment %d waits on disk: %w", segment.Sequence, errors.Join(refused, failed)))
-	return r.hold(ctx, segment)
+	if err := r.hold(ctx, segment); err != nil {
+		return err
+	}
+	if holdsBack(failed) {
+		r.progressed(ctx)
+	}
+	return nil
 }
 
 // checkpoint enters a closed segment in the ledger before anything else

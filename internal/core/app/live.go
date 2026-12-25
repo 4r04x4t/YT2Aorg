@@ -64,6 +64,9 @@ type LiveArchiver struct {
 	// Disk keeps the recording within the free-space reserve and the storage
 	// cap. nil means no limits.
 	Disk *LiveDisk
+	// Holds tells whether anything may be sent to archive.org; nil means always. See
+	// live_hold.go.
+	Holds ports.UploadHolds
 	// HandOver creates a job for a video that the site keeps of the stream after
 	// all, or finds the one that exists. accepted is false when that job is
 	// blocked, because then nobody would archive the stream. nil means that every
@@ -126,6 +129,8 @@ type liveRun struct {
 	// refused is the refusal of an upload, after which this run sends no file any
 	// more. The recording goes on, and the files wait on the disk.
 	refused error
+	// held tells that uploads were held at the last look.
+	held bool
 	// page is the last info.json of the public stream that is not saved yet, and
 	// over tells that the stream had ended at the last look. See live_details.go.
 	page []byte
@@ -190,13 +195,13 @@ func (r *liveRun) archive(ctx context.Context) Result {
 		}
 	}
 	if err := r.publishAllowed(ctx); err != nil {
-		return r.fail(fmt.Errorf("publish live segment: %w", err))
+		return r.fail(fmt.Errorf("publish live segment: %w", r.keepForLater(ctx, err)))
 	}
 	if err := r.publishSideFiles(ctx); err != nil {
-		return r.fail(fmt.Errorf("publish live chat: %w", err))
+		return r.fail(fmt.Errorf("publish live chat: %w", r.keepForLater(ctx, err)))
 	}
 	if err := r.publishDetails(ctx); err != nil {
-		return r.fail(fmt.Errorf("publish the description of the stream: %w", err))
+		return r.fail(fmt.Errorf("publish the description of the stream: %w", r.keepForLater(ctx, err)))
 	}
 	return r.finish(ctx)
 }
@@ -218,6 +223,9 @@ func (r *liveRun) readLedger(ctx context.Context) ([]domain.LiveSegment, error) 
 // decides whether there is anything to record. decided is true when the result
 // is final.
 func (r *liveRun) prepare(ctx context.Context, segments []domain.LiveSegment) (result Result, decided bool) {
+	if err := r.noRoomDuringHold(ctx); err != nil {
+		return r.fail(err), true
+	}
 	stateless := r.state.VideoID == "" && (r.last > 0 || len(leftoverSegments(r.dir)) > 0)
 	over, err := r.identify(ctx)
 	if errors.Is(err, domain.ErrNotLive) && !r.options.DryRun && r.handOverNow(ctx) {
@@ -249,7 +257,8 @@ func (r *liveRun) prepare(ctx context.Context, segments []domain.LiveSegment) (r
 // nothingToRecord ends the job of a stream that is archived already, only planned, or
 // archived by another job from now on.
 func (r *liveRun) nothingToRecord(ctx context.Context, over bool, segments []domain.LiveSegment) (result Result, decided bool) {
-	if r.last == 0 {
+	open := r.sendable(ctx) == nil
+	if r.last == 0 && open {
 		if result, found := r.existing(ctx); found {
 			return result, true
 		}
@@ -263,7 +272,7 @@ func (r *liveRun) nothingToRecord(ctx context.Context, over bool, segments []dom
 		// An earlier run archived everything and removed its directory, but
 		// its outcome was not saved.
 		return r.finish(ctx), true
-	case r.handOverNow(ctx):
+	case (open || over && r.last == 0) && r.handOverNow(ctx):
 		return r.fail(ErrLiveHandedOver), true
 	}
 	return Result{}, false
@@ -358,6 +367,10 @@ func (r *liveRun) giveUp(ctx context.Context, err error) Result {
 			return r.fail(publishErr)
 		} else if publishErr != nil {
 			r.warn(publishErr)
+			if errors.Is(err, domain.ErrNeedsSpace) && holdsBack(publishErr) {
+				// Not the stream is at fault, and no upload makes room.
+				err = fmt.Errorf("%w: %w", errHeldNoRoom, err)
+			}
 		}
 	}
 	return r.fail(err)
@@ -416,7 +429,7 @@ func (r *liveRun) retry(ctx context.Context, step string, op func() error) error
 // lasting reports an answer of the archive that another try soon would not change,
 // or must not be asked for.
 func lasting(err error) bool {
-	return errors.Is(err, domain.ErrArchiveAccess) || errors.Is(err, domain.ErrArchiveRefused) ||
+	return errors.Is(err, domain.ErrArchiveAccess) || holdsBack(err) ||
 		errors.Is(err, domain.ErrArchiveBusy) && !errors.Is(err, domain.ErrLookupBusy)
 }
 

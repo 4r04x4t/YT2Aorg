@@ -158,7 +158,7 @@ func TestLiveUploadOfOldFootageDoesNotTripTheGuard(t *testing.T) {
 
 func TestLiveClaimGrowsWithTheRecording(t *testing.T) {
 	archiver, _ := liveDisk(1<<40, 0, 10<<20)
-	claim, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{}, time.Minute)
+	claim, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{}, time.Minute, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestLiveClaimGrowsWithTheRecording(t *testing.T) {
 
 func TestLiveClaimIsSharedWithDownloads(t *testing.T) {
 	archiver, _ := liveDisk(10_000, 0, 300)
-	live, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{}, time.Minute)
+	live, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{}, time.Minute, nil)
 	if err != nil || live.size != 200 {
 		t.Fatalf("claim = %+v, %v; want two segments of the assumed size", live, err)
 	}
@@ -189,12 +189,12 @@ func TestLiveClaimIsSharedWithDownloads(t *testing.T) {
 	// its job is cancelled.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := archiver.LiveDisk().claim(ctx, t.TempDir(), domain.Info{}, time.Minute); !errors.Is(err, context.Canceled) {
+	if _, err := archiver.LiveDisk().claim(ctx, t.TempDir(), domain.Info{}, time.Minute, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled wait = %v", err)
 	}
 	started := make(chan error, 1)
 	go func() {
-		second, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{}, time.Minute)
+		second, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{}, time.Minute, nil)
 		if err == nil {
 			second.release()
 		}
@@ -214,7 +214,7 @@ func TestLiveClaimIsSharedWithDownloads(t *testing.T) {
 func TestLiveRecordingDoesNotBlockDownloadsOfUnknownSize(t *testing.T) {
 	archiver, _ := liveDisk(1<<40, 1<<30, 0)
 	archiver.Workers = 1
-	live, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{Tbr: 5000}, 45*time.Minute)
+	live, err := archiver.LiveDisk().claim(t.Context(), t.TempDir(), domain.Info{Tbr: 5000}, 45*time.Minute, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

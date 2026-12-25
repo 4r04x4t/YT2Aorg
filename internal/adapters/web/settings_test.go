@@ -153,6 +153,14 @@ func TestOverviewNotices(t *testing.T) {
 	if at, ok := notice.Params["time"].(*time.Time); !ok || !at.Equal(until) || notice.Count != nil {
 		t.Errorf("notice = %+v", notice)
 	}
+	hold := app.UploadHoldState{UploadHold: domain.UploadHold{Item: "youtube-x"}, Segments: 3, Bytes: 9}
+	notice = newNoticeView(app.Notice{Code: app.NoticeUploadsHeld, Uploads: hold})
+	if notice.Params["name"] != "youtube-x" || notice.Params["files"] != 3 || notice.Params["waiting"] != int64(9) {
+		t.Errorf("notice = %+v", notice)
+	}
+	if notice := newNoticeView(app.Notice{Code: app.NoticeHoldLow, Bytes: 5}); notice.Params["bytes"] != int64(5) {
+		t.Errorf("notice = %+v", notice)
+	}
 	if notice := newNoticeView(app.Notice{Code: app.NoticeDisk, Bytes: 5}); notice.Params["bytes"] != int64(5) {
 		t.Errorf("notice = %+v", notice)
 	}

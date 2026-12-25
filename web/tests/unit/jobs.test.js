@@ -190,6 +190,17 @@ describe('waiting', () => {
     const held = { ...job(1), problem: { key: 'archive_keys', on_hold: true } };
     expect(waiting(held, null, now)?.key).toBe('web.job.on_hold');
   });
+
+  it('records streams while uploads are held', () => {
+    const server = { ready: true, queue: 'held', hold: 'uploads_held' };
+    expect(waiting(job(1), server, now)?.key).toBe('web.job.uploads_held');
+    const stream = job(1, { kind: 'live' });
+    expect(waiting(stream, server, now)?.key).toBe('web.job.waiting');
+    const recorded = { ...stream, problem: { key: 'uploads_held', on_hold: true } };
+    expect(waiting(recorded, server, now)?.key).toBe('web.job.uploads_held');
+    const noRoom = { ...stream, next_run_at: later, problem: { key: 'held_no_room' } };
+    expect(waiting(noRoom, server, now)).toEqual({ key: 'web.job.retries_at', time: later });
+  });
 });
 
 describe('steps', () => {

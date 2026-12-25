@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -146,4 +148,30 @@ func TestRecentlyArchivedCountsFromTheEnd(t *testing.T) {
 	added, _, err := desk.List(t.Context(), LocalAdmin(), JobQuery{States: []domain.JobState{domain.JobDone}, Limit: 20})
 	wantErr(t, "list", err, nil)
 	wantEqual(t, "the last added job", added[0].URL, link(6))
+}
+
+// A hold of the uploads comes first, with the room that is left for recordings. A problem of
+// the server that also holds the videos is still shown.
+func TestAHoldOfTheUploadsIsANotice(t *testing.T) {
+	t.Parallel()
+
+	view, held, _, disk := serverView(t)
+	view.Readiness.Release()
+	state := UploadHoldState{UploadHold: domain.UploadHold{Item: otherItem}, Segments: 3, Bytes: 5}
+	var err error
+	view.Uploads = func(context.Context) (UploadHoldState, error) { return state, err }
+	overview := overviewOf(t, view, LocalAdmin())
+	wantEqual(t, "held", noticeCodes(overview), NoticeUploadsHeld)
+	wantEqual(t, "queue", overview.Server.Queue+" "+overview.Server.Hold, ServerHeld+" "+UploadsHeldKind)
+	wantEqual(t, "what waits", overview.Notices[0].Uploads, state)
+
+	state.Low, state.Room, disk.Free = true, 7, 1
+	wantEqual(t, "little room", noticeCodes(overviewOf(t, view, LocalAdmin())), NoticeUploadsHeld+" "+NoticeHoldLow)
+	state.Full, held.state = true, ProblemDiskFull
+	wantEqual(t, "no room", noticeCodes(overviewOf(t, view, LocalAdmin())), NoticeUploadsHeld+" "+NoticeHoldFull+" "+ProblemDiskFull)
+
+	err = errors.New("locked")
+	if _, got := view.Server(t.Context(), LocalAdmin()); !errors.Is(got, err) {
+		t.Errorf("err = %v", got)
+	}
 }

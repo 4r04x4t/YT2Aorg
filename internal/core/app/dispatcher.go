@@ -77,6 +77,10 @@ type Dispatcher struct {
 	Downloaded func() []string
 	// Kinds are the job kinds this dispatcher takes; empty takes every kind.
 	Kinds []domain.JobKind
+	// TakesRecorded makes this dispatcher also upload the streams that were recorded
+	// during a hold, whatever Kinds says, and LeavesRecorded leaves them to such a one.
+	// Uploading them can take days, and a worker that is busy with that records nothing.
+	TakesRecorded, LeavesRecorded bool
 	// DataCap is the whole transfer budget of one period in bytes; 0 means
 	// none. A video that needs more can never run and is not deferred again.
 	DataCap int64

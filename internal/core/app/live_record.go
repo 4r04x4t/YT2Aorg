@@ -102,7 +102,8 @@ func (r *liveRun) record(ctx context.Context) error {
 		r.leftovers = leftoverSegments(r.dir)
 	} else {
 		var err error
-		if claim, err = r.Disk.claim(ctx, r.dir, r.info, r.segmentDuration()); err != nil {
+		if claim, err = r.Disk.claim(ctx, r.dir, r.info, r.segmentDuration(),
+			func() bool { return holdsBack(r.sendable(ctx)) }); err != nil {
 			return err
 		}
 	}

@@ -271,6 +271,11 @@ func newNoticeView(notice app.Notice) noticeView {
 		view.Params["bytes"] = notice.Bytes
 	case app.NoticeCapFull, app.NoticeCapNear:
 		view.Params["time"] = optionalTime(notice.Until)
+	case app.NoticeUploadsHeld:
+		view.Params["name"] = clean(notice.Uploads.Name())
+		view.Params["files"], view.Params["waiting"] = notice.Uploads.Segments, notice.Uploads.Bytes
+	case app.NoticeHoldLow, app.NoticeHoldFull:
+		view.Params["bytes"] = notice.Bytes
 	case app.NoticeSite:
 		view.Params["site"], view.Params["time"] = clean(notice.Site), optionalTime(notice.Until)
 	}

@@ -305,6 +305,8 @@ func (r *run) end(res Result, begun bool) error {
 		return domain.ErrArchiveKeys
 	case errors.Is(res.Err, domain.ErrDiskFull):
 		return domain.ErrDiskFull
+	case errors.Is(res.Err, domain.ErrUploadsHeld):
+		return res.Err
 	case refusalOf(res.Err) != nil:
 		// Sending more after a refusal can make it worse.
 		return refusalOf(res.Err)

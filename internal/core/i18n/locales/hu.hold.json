@@ -1,0 +1,22 @@
+{
+  "hold.begin": "A program most semmit sem küld az archive.org-ra, mert annak spamszűrője elutasított egy feltöltést: {name}. További feltöltések ronthatnának a helyzeten, ezért ez az Ön döntésére vár.",
+  "hold.waiting": "Az élő adások felvétele közben folytatódik. A lemezen várakozó felvett fájlok száma: {segments}, összesen {size} (adások: {streams}). Ezekből semmi sem törlődik.",
+  "hold.room": "Még ennyi fér el: {room}.",
+  "hold.room_time": "A most felvett adásokkal a szabad hely ({room}) nagyjából {hours} óráig elég.",
+  "hold.low": "Figyelem: fogy a hely a felvételeknek, már csak ennyi maradt: {room}. Ha elfogy, egyetlen adás felvétele sem folytatódik, és ami akkor megy adásba, az elvész. Szabadítson fel helyet a lemezen, vagy döntsön az elutasított feltöltésről.",
+  "hold.full": "Elfogyott a hely a felvételeknek. Most egyetlen adás felvétele sem folyik, és ami közben adásba megy, az elvész. Szabadítson fel helyet a lemezen, vagy döntsön az elutasított feltöltésről; a felvétel ezután magától folytatódik.",
+  "hold.decide": "Így dönthet: küldje el az archive.org válaszát az info@archive.org címre, és kérje a feltöltés engedélyezését. Ha engedélyezték, futtassa a kiszolgálón: yt2aorg jobs retry {name}. Ha a feltöltés nélkül folytatná: yt2aorg jobs cancel {name}. Bármelyik után minden, ami várakozik, magától, sorrendben feltöltődik.",
+  "hold.ended": "A feltöltés az archive.org-ra folytatódik. Most töltődnek fel a várakozó felvett fájlok: {segments} fájl, összesen {size}.",
+  "hold.room_back": "Újra van elég hely a felvételeknek: {room}. A feltöltések továbbra is várakoznak emiatt: {name}.",
+  "cli.hint.uploads_held": "az archive.org spamszűrője elutasított egy korábbi feltöltést, és további küldés ronthat a helyzeten. A program semmit sem töltött le és semmit sem küldött el. A `yt2aorg jobs list` parancs megmutatja, melyik volt az, és hogyan dönthet róla; utána futtassa ezt újra",
+  "cli.reason.uploads_held": "semmi sem megy az archive.org-ra, amíg Ön nem dönt egy elutasított feltöltésről",
+  "cli.reason.held_no_room": "nincs hely a felvételhez, mert semmi sem tölthető fel, amíg Ön nem dönt egy feltöltésről, amelyet az archive.org elutasított; szabadítson fel helyet a lemezen, vagy döntsön róla",
+  "cli.run.reason.uploads_held": "semmi sem megy az archive.org-ra, amíg Ön nem dönt egy elutasított feltöltésről",
+  "cli.run.reason.held_no_room": "nincs hely a felvételhez, amíg Ön nem dönt egy feltöltésről, amelyet az archive.org elutasított",
+  "bot.reason_uploads_held": "Az archive.org spamszűrője elutasított egy másik feltöltést, ezért semmi sem megy oda, amíg egy rendszergazda nem dönt róla.",
+  "bot.repair_uploads_held": "Egy rendszergazdának döntenie kell az elutasított feltöltésről: a /queue megnevezi, és kiírja a parancsokat. Ami már fel van véve vagy le van töltve, a lemezen marad.",
+  "bot.step_uploads_held": "Egy rendszergazdának döntenie kell az elutasított feltöltésről: a /queue megnevezi, és kiírja a parancsokat. Ami már fel van véve vagy le van töltve, a lemezen marad, és a feladat utána magától folytatódik.",
+  "bot.reason_held_no_room": "Nincs hely a felvételhez: semmi sem tölthető fel, amíg egy rendszergazda nem dönt egy feltöltésről, amelyet az archive.org elutasított.",
+  "bot.step_held_no_room": "Ami már fel van véve, a lemezen marad. A rendszergazdának helyet kell felszabadítania a kiszolgáló lemezén, vagy döntenie kell az elutasított feltöltésről: a /queue megnevezi. A felvétel ezután magától folytatódik, de ami addig adásba megy, az elvész.",
+  "hold.answer": "Az archive.org válasza: {answer}"
+}

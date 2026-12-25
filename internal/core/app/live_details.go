@@ -51,10 +51,8 @@ func (r *liveRun) publishDetails(ctx context.Context) error {
 	if r.Details == nil || !r.owned {
 		return nil
 	}
-	if !r.state.Described {
-		if err := r.chooseDetails(ctx); err != nil {
-			return err
-		}
+	if err := r.readyDetails(ctx); err != nil {
+		return err
 	}
 	files := r.detailFiles()
 	present, err := r.sendDetails(ctx, files)
@@ -68,6 +66,14 @@ func (r *liveRun) publishDetails(ctx context.Context) error {
 		return err
 	}
 	return r.verify(ctx, "verify the description of the stream", r.detailsItem(files))
+}
+
+// readyDetails chooses the files, once per job.
+func (r *liveRun) readyDetails(ctx context.Context) error {
+	if r.Details == nil || r.state.Described {
+		return nil
+	}
+	return r.chooseDetails(ctx)
 }
 
 func (r *liveRun) detailsItem(files []domain.File) domain.Item {

@@ -1,0 +1,22 @@
+{
+  "hold.begin": "Nothing is sent to archive.org now, because its spam check refused an upload: {name}. Sending more could make it worse, so this waits for your decision.",
+  "hold.waiting": "Live streams are still recorded. Recorded files that wait on the disk: {segments}, together {size} (streams: {streams}). Nothing of that is deleted.",
+  "hold.room": "There is room for {room} more.",
+  "hold.room_time": "With the streams that are recorded now, the room of {room} lasts for about {hours} hours.",
+  "hold.low": "Warning: the room for recordings runs out, only {room} are left. When it is used up, no stream is recorded any more, and what is shown then is lost. Free disk space, or decide about the refused upload.",
+  "hold.full": "The room for recordings is used up. No stream is recorded now, and what is shown meanwhile is lost. Free disk space, or decide about the refused upload; recording then goes on by itself.",
+  "hold.decide": "How to decide: send archive.org's answer to info@archive.org and ask them to allow the upload. When they have, run on the server: yt2aorg jobs retry {name}. To go on without that upload: yt2aorg jobs cancel {name}. After either one, everything that waits is uploaded by itself, in order.",
+  "hold.ended": "Uploads to archive.org go on. The recorded files that waited are uploaded now: {segments}, together {size}.",
+  "hold.room_back": "There is enough room for recordings again: {room}. Uploads are still held because of {name}.",
+  "cli.hint.uploads_held": "archive.org's spam check has refused an earlier upload, and sending more can make it worse. Nothing was downloaded or sent. `yt2aorg jobs list` shows which one it was and how to decide about it; then run this again",
+  "cli.reason.uploads_held": "nothing is sent to archive.org until you decide about an upload that it refused",
+  "cli.reason.held_no_room": "there is no room to record on, because nothing may be uploaded until you decide about an upload that archive.org refused; free disk space, or decide about it",
+  "cli.run.reason.uploads_held": "nothing is sent to archive.org until you decide about an upload that it refused",
+  "cli.run.reason.held_no_room": "there is no room to record on until you decide about an upload that archive.org refused",
+  "bot.reason_uploads_held": "Archive.org's spam check refused another upload, so nothing is sent there until an administrator decides about it.",
+  "bot.repair_uploads_held": "An administrator must decide about the refused upload: /queue names it and the commands. What is recorded or downloaded stays on the disk.",
+  "bot.step_uploads_held": "An administrator must decide about the refused upload: /queue names it and the commands. What is recorded or downloaded stays on the disk, and the job then goes on by itself.",
+  "bot.reason_held_no_room": "There is no room to record on: nothing may be uploaded until an administrator decides about an upload that archive.org refused.",
+  "bot.step_held_no_room": "What is recorded stays on the disk. The administrator must free disk space on the server, or decide about the refused upload: /queue names it. The recording then goes on by itself, but what is shown until then is lost.",
+  "hold.answer": "archive.org's answer: {answer}"
+}

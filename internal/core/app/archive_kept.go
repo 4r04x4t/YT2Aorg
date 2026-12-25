@@ -305,7 +305,7 @@ func (o Options) comesBack(res Result) bool {
 	var pending *UploadPendingError
 	_, held := serverProblemOf(res.Err)
 	switch {
-	case held, errors.Is(res.Err, domain.ErrDataCap), errors.As(res.Err, &pending):
+	case held, errors.Is(res.Err, domain.ErrDataCap), errors.Is(res.Err, domain.ErrUploadsHeld), errors.As(res.Err, &pending):
 		return true // the job waits, and that is no failed attempt
 	default:
 		return res.Status == StatusFailed && (o.LastAttempt == nil || !o.LastAttempt())

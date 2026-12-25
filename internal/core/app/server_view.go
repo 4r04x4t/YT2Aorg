@@ -48,6 +48,12 @@ const (
 	// NoticeLogin counts the jobs that start by themselves as soon as a login is added.
 	NoticeLogin = "needs_session"
 	NoticeDeno  = "deno"
+	// NoticeUploadsHeld means that nothing is sent to archive.org until the owner decides
+	// about a refused upload. NoticeHoldLow and NoticeHoldFull tell that the room for what
+	// is recorded meanwhile runs out or is used up.
+	NoticeUploadsHeld = UploadsHeldKind
+	NoticeHoldLow     = "hold_room_low"
+	NoticeHoldFull    = "hold_room_full"
 )
 
 // Notice is something that needs attention.
@@ -61,6 +67,8 @@ type Notice struct {
 	Until time.Time
 	// Site is the host for NoticeSite.
 	Site string
+	// Uploads is the hold for the three notices about it.
+	Uploads UploadHoldState
 }
 
 // WorkerState counts the workers of one kind.
@@ -76,8 +84,8 @@ type ServerState struct {
 	// LookUp reports that links can be looked up now.
 	LookUp bool
 	Queue  string
-	// Hold is ProblemArchiveKeys, ProblemCookiesFile or ProblemDiskFull while the queue
-	// is held.
+	// Hold is UploadsHeldKind, ProblemArchiveKeys, ProblemCookiesFile or ProblemDiskFull
+	// while the queue is held. Streams are recorded all the same.
 	Hold     string
 	Telegram bool
 	Video    WorkerState
@@ -85,6 +93,10 @@ type ServerState struct {
 
 	// left counts the jobs that a dead run left behind, see JobDesk.shown.
 	left int64
+	// uploads is the hold of the uploads, and repair the problem of the server that
+	// holds the videos as well, or "".
+	uploads UploadHoldState
+	repair  string
 }
 
 // DiskState is the space of the work directory.
@@ -120,6 +132,8 @@ type ServerView struct {
 	Readiness                 *Readiness
 	// Hold is nil when the queue is never on hold.
 	Hold QueueHoldControl
+	// Uploads describes a hold of the uploads; nil means that there is none.
+	Uploads func(context.Context) (UploadHoldState, error)
 	// Disk and DataCap return nil for unknown or not configured.
 	Disk    func(context.Context) *DiskState
 	DataCap func(context.Context) *DataCapState
@@ -138,11 +152,21 @@ func (v *ServerView) Server(ctx context.Context, actor Actor) (ServerState, erro
 		Ready: v.Readiness.Open(), LookUp: v.Readiness.CanLookUp(), Queue: ServerRunning,
 		Video: WorkerState{Total: v.VideoWorkers}, Live: WorkerState{Total: v.LiveWorkers},
 	}
-	switch hold := v.hold(); {
+	if v.Uploads != nil {
+		uploads, err := v.Uploads(ctx)
+		if err != nil {
+			return ServerState{}, fmt.Errorf("look whether uploads are held: %w", err)
+		}
+		state.uploads = uploads
+	}
+	state.repair = v.hold()
+	switch {
 	case !state.Ready:
 		state.Queue = ServerPaused
-	case hold != "":
-		state.Queue, state.Hold = ServerHeld, hold
+	case !state.uploads.Open():
+		state.Queue, state.Hold = ServerHeld, UploadsHeldKind
+	case state.repair != "":
+		state.Queue, state.Hold = ServerHeld, state.repair
 	}
 	// The workers are busy with the jobs of everybody.
 	active, _, err := v.Jobs.List(ctx, LocalAdmin(), JobQuery{States: ActiveStates(), Limit: countPage})
@@ -153,7 +177,7 @@ func (v *ServerView) Server(ctx context.Context, actor Actor) (ServerState, erro
 		switch {
 		case job.State == domain.JobQueued:
 			state.left++
-		case job.Kind == domain.JobLive:
+		case job.Kind == domain.JobLive && job.ErrorKind != UploadsHeldKind:
 			state.Live.Busy++
 		default:
 			state.Video.Busy++
@@ -247,17 +271,18 @@ func waitingAgain(stats domain.JobStats, left int64) *domain.JobStats {
 // notices lists what needs the administrator, the most urgent first.
 func (v *ServerView) notices(ctx context.Context, overview Overview) ([]Notice, error) {
 	var notices []Notice
-	switch overview.Server.Queue {
-	case ServerPaused:
+	if overview.Server.Queue == ServerPaused {
 		notices = append(notices, Notice{Code: NoticeSetup, Severity: SeverityError})
-	case ServerHeld:
-		notices = append(notices, Notice{Code: overview.Server.Hold, Severity: SeverityError})
+	}
+	notices = append(notices, holdNotices(overview.Server.uploads)...)
+	if overview.Server.Queue == ServerHeld && overview.Server.repair != "" {
+		notices = append(notices, Notice{Code: overview.Server.repair, Severity: SeverityError})
 	}
 	if overview.Server.Ready && v.lacksPart(overview.Disk) {
 		notices = append(notices, Notice{Code: NoticePart, Severity: SeverityError})
 	}
 	disk := overview.Disk
-	if overview.Server.Hold == ProblemDiskFull {
+	if overview.Server.repair == ProblemDiskFull || overview.Server.uploads.Low {
 		disk = nil // the first notice says so already
 	}
 	notices = append(notices, roomNotices(overview.DataCap, disk)...)
@@ -280,6 +305,21 @@ func (v *ServerView) notices(ctx context.Context, overview Overview) ([]Notice, 
 		}
 	}
 	return notices, nil
+}
+
+// holdNotices tells about a hold of the uploads and the room that is left meanwhile.
+func holdNotices(hold UploadHoldState) []Notice {
+	if hold.Open() {
+		return nil
+	}
+	notices := []Notice{{Code: NoticeUploadsHeld, Severity: SeverityError, Uploads: hold}}
+	switch {
+	case hold.Full:
+		notices = append(notices, Notice{Code: NoticeHoldFull, Severity: SeverityError, Bytes: hold.Room, Uploads: hold})
+	case hold.Low:
+		notices = append(notices, Notice{Code: NoticeHoldLow, Severity: SeverityWarning, Bytes: hold.Room, Uploads: hold})
+	}
+	return notices
 }
 
 // roomNotices tells what is running out: the data cap or the disk.

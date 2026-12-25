@@ -30,6 +30,8 @@ type claims struct {
 	budgetErr error             // an unrecorded transfer makes later estimates unsafe
 	owed      int64             // transferred bytes that the next charge has to record, see chargeExtra
 	exclusive int               // videos that wait for, or take, all the room
+	// recordings are the directories of the streams that are being recorded.
+	recordings map[string]bool
 }
 
 // claim is what one video holds while it is transferred.
@@ -192,6 +194,7 @@ func (c *claims) init() {
 	if c.disk == nil {
 		c.disk = map[string]uint64{}
 		c.changed = make(chan struct{})
+		c.recordings = map[string]bool{}
 	}
 }
 

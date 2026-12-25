@@ -28,18 +28,8 @@ const (
 // its offline pages, and the report about the recording. A chat that cannot be
 // rendered is published as it was recorded, because the footage is already safe.
 func (r *liveRun) publishSideFiles(ctx context.Context) error {
-	if !r.state.Rendered {
-		if err := r.fetchChat(ctx); err != nil {
-			return err
-		}
-	}
-	if len(r.state.Files) == 0 {
-		return nil
-	}
-	if !r.state.Rendered {
-		if err := r.renderChat(ctx); err != nil {
-			return err
-		}
+	if err := r.readySideFiles(ctx); err != nil || len(r.state.Files) == 0 {
+		return err
 	}
 	item := domain.Item{Identifier: r.result.Identifier}
 	for _, file := range r.state.Files {
@@ -61,6 +51,18 @@ func (r *liveRun) publishSideFiles(ctx context.Context) error {
 		return err
 	}
 	return r.verify(ctx, "verify the files of the recording", item)
+}
+
+// readySideFiles fetches the chat, if the recorder could not, and makes its pages, once
+// per job.
+func (r *liveRun) readySideFiles(ctx context.Context) error {
+	if r.state.Rendered {
+		return nil
+	}
+	if err := r.fetchChat(ctx); err != nil || len(r.state.Files) == 0 {
+		return err
+	}
+	return r.renderChat(ctx)
 }
 
 // endMissed reads in the report of a direct recording whether the stream went on

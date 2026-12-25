@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -60,6 +61,9 @@ func listJobs(cmd *cobra.Command, deps Deps, service JobService, u *ui, flags jo
 	if err != nil {
 		return err
 	}
+	if err := u.printUploadHold(cmd, service); err != nil {
+		return err
+	}
 	if len(jobs) == 0 {
 		u.noteOwnQueue(cmd, deps, "jobs", "list")
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.jobs.empty"))
@@ -106,7 +110,9 @@ func (u *ui) printQueueState(
 ) (left int, err error) {
 	// The job that met the problem of the server keeps its place, so it is among the
 	// first ones that wait.
-	if held := slices.IndexFunc(shown, app.OnHold); held >= 0 {
+	if held := slices.IndexFunc(shown, func(job domain.Job) bool {
+		return app.OnHold(job) && job.ErrorKind != app.UploadsHeldKind // see printUploadHold
+	}); held >= 0 {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.jobs.hold", "hint", u.jobHint(shown[held]))+"\n"); err != nil {
 			return 0, err
 		}
@@ -145,6 +151,28 @@ func (u *ui) printQueueState(
 	}
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), totals+"\n")
 	return int(stats.Total) - offset - len(shown), err
+}
+
+// printUploadHold says that nothing is sent to archive.org until the owner decides about a
+// refused upload, what waits for that, and how much room is left for recordings.
+func (u *ui) printUploadHold(cmd *cobra.Command, service JobService) error {
+	desk, ok := service.(interface {
+		HoldState(ctx context.Context) (app.UploadHoldState, error)
+	})
+	if !ok {
+		return nil
+	}
+	state, err := desk.HoldState(cmd.Context())
+	if err != nil || state.Open() {
+		return err
+	}
+	lines := app.HoldLines(func(key string, args map[string]string) string {
+		for name, value := range args {
+			args[name] = sanitize(value)
+		}
+		return u.bundle.T(u.lang, key, args)
+	}, func(size int64) string { return config.ByteSize(max(size, 0)).String() }, state) // #nosec G115 -- not negative
+	return printLines(cmd.OutOrStdout(), append(lines, ""))
 }
 
 // printRefusedCollections says which videos wait because archive.org refuses their

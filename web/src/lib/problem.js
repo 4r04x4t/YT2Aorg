@@ -8,6 +8,8 @@ const forAdmins = new Set([
   'archive_keys',
   'archive_access',
   'archive_spam',
+  'uploads_held',
+  'held_no_room',
   'cookies_file',
   'data_cap',
   'unproven_item',
@@ -137,14 +139,27 @@ export const botTakesLogin = (job, session, server) =>
  */
 export function waiting(job, server, now, withAdvice = false) {
   if (job.state !== 'queued') return null;
-  if (job.problem?.on_hold) return { key: 'web.job.on_hold', time: null };
-  if (server && !server.ready) return { key: 'web.job.waiting_setup', time: null };
-  if (server?.queue === 'held') return { key: 'web.job.on_hold', time: null };
+  const obstacle = obstacleText(job, server);
+  if (obstacle) return { key: obstacle, time: null };
   if (job.next_run_at && Date.parse(job.next_run_at) > now) {
     if (losesStream(job)) return { key: 'web.job.stream_lost', time: job.next_run_at };
     return { key: laterText(job.problem?.key, withAdvice), time: job.next_run_at };
   }
   return { key: 'web.job.waiting', time: null };
+}
+
+/**
+ * What a job waits for that has no time.
+ * @param {Job} job
+ * @param {ServerState | null} server
+ */
+function obstacleText(job, server) {
+  // While uploads are held, a stream is recorded all the same.
+  const held = server?.hold === 'uploads_held';
+  if (job.problem?.key === 'uploads_held' || (held && job.kind !== 'live')) return 'web.job.uploads_held';
+  if (job.problem?.on_hold) return 'web.job.on_hold';
+  if (server && !server.ready) return 'web.job.waiting_setup';
+  return server?.queue === 'held' && !held ? 'web.job.on_hold' : null;
 }
 
 /**

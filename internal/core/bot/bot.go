@@ -92,6 +92,8 @@ type Options struct {
 	WebLink func(ctx context.Context, userID int64) (WebLink, error)
 	// Pauses is optional; without it, replies do not mention paused sites.
 	Pauses PauseLister
+	// Uploads is optional; without it, replies do not mention a hold of the uploads.
+	Uploads UploadHoldView
 	// ServerCommand returns the command that solves the problem of a job on the server,
 	// or "". The names of the problems are those of app.ProblemKeys. nil knows none.
 	ServerCommand func(job domain.Job, problem string) string
@@ -112,6 +114,7 @@ type Bot struct {
 	logins   *access.Sessions
 	webLink  func(context.Context, int64) (WebLink, error)
 	pauses   PauseLister
+	uploads  UploadHoldView
 	// listingNotice is how long a channel may be read before the chat is told.
 	listingNotice time.Duration
 
@@ -165,6 +168,7 @@ func New(options Options) (*Bot, error) {
 		logins:       options.Logins,
 		webLink:      options.WebLink,
 		pauses:       options.Pauses,
+		uploads:      options.Uploads,
 		Now:          now,
 		EditInterval: interval,
 		languages:    make(map[int64]string),

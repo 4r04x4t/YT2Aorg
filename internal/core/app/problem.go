@@ -47,6 +47,7 @@ func ProblemKeys() []string {
 		"space", ProblemDiskFull, "data_cap", ProblemArchiveKeys, "archive_access", "identifier_taken",
 		"item_uncertain", "remote_file_differs",
 		ArchiveBusyKind, ArchiveBusyPartialKind, ArchiveDownKind, ArchiveSpamKind, ArchiveRefusedKind, UploadUnlistedKind,
+		UploadsHeldKind, HeldNoRoomKind,
 		ProblemUnprovenItem, ProblemIncompleteItem, ProblemSideFiles, "partial_item",
 		"other_streams", itemBusyKind, "item_pending", "upload_pending", ProblemCookiesFile, "private_link", "unsupported_url",
 		"live_not_finished", "live_interrupted", "live_handed_over", "not_live", "stream_not_started",

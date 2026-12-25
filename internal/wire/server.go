@@ -50,7 +50,7 @@ func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths con
 		return nil, errors.Join(err, store.Close())
 	}
 	return &queueService{
-		Store: store, access: parts.guard, kept: kept,
+		Store: store, access: parts.guard, kept: kept, holds: w.holdDesk(cfg, paths, store),
 		newResolver: func(ctx context.Context) (ports.Resolver, error) { return w.newLookup(ctx, cfg, paths, parts.files) },
 		archived:    archived,
 		logger:      logger,
@@ -81,6 +81,7 @@ func (w *wiring) newLookup(
 type queueService struct {
 	*sqlstore.Store
 	kept        app.KeptDownloads
+	holds       *app.HoldDesk
 	archived    app.ArchivedVideos
 	logger      *slog.Logger
 	access      *access.Guard
@@ -107,6 +108,11 @@ func (s *queueService) Add(
 
 // Downloaded returns the video of a job that is on the disk of this computer.
 func (s *queueService) Downloaded(jobID string) (app.KeptDownload, bool) { return s.kept.Of(jobID) }
+
+// HoldState describes a hold of the uploads.
+func (s *queueService) HoldState(ctx context.Context) (app.UploadHoldState, error) {
+	return s.holds.State(ctx)
+}
 
 func (w *wiring) openJobs(ctx context.Context, cfg config.Config, paths config.Paths) (*sqlstore.Store, error) {
 	path, err := jobDatabasePath(cfg.Server.Database, paths.Data)
@@ -277,7 +283,7 @@ func (w *wiring) assembleServer(
 	for _, dispatcher := range dispatchers {
 		components = append(components, whenReady(web.gate, dispatcher.Run))
 	}
-	components = append(components, kept.Run)
+	components = append(components, kept.Run, web.holdWatch(telegramBot, logger).Run)
 	observer := &app.Observer{
 		Channels: store,
 		Jobs:     web.store,

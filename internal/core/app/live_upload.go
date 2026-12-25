@@ -24,6 +24,9 @@ var (
 // published, in stream order. A local file is deleted only after the archive
 // lists it with the same content and the ledger says so.
 func (r *liveRun) publishAllowed(ctx context.Context) error {
+	if err := r.sendable(ctx); err != nil {
+		return err
+	}
 	waiting, failed := r.publishable(ctx)
 	if err := r.handOverFirst(ctx, len(waiting)); err != nil {
 		return errors.Join(failed, err)
@@ -128,6 +131,9 @@ func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put f
 		return false, nil
 	}
 	err = r.retry(ctx, step, func() (err error) {
+		if err := r.sendable(ctx); err != nil {
+			return err
+		}
 		present, err = r.Archive.Present(ctx, item)
 		if err == nil && !present {
 			if r.refused != nil {
@@ -135,6 +141,7 @@ func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put f
 			}
 			if err = r.sendEach(item, put); errors.Is(err, domain.ErrArchiveRefused) {
 				r.refused = err
+				_ = r.sendable(ctx) // so that the end of this hold is noticed
 			}
 		}
 		if errors.Is(err, domain.ErrRemoteFileDiffers) {

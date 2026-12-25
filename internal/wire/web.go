@@ -151,7 +151,7 @@ func (i *interfaces) holdChanged() {
 // extendBot gives the bot the shared parts and, with a web interface, login
 // links for it.
 func (i *interfaces) extendBot(options *corebot.Options) {
-	options.Intake, options.Channels = i.intake, i.manager
+	options.Intake, options.Channels, options.Uploads = i.intake, i.manager, i.holdDesk().State
 	if i.access != nil {
 		options.WebLink = i.webLink
 	}
@@ -230,12 +230,13 @@ func (i *interfaces) deps(keys *app.KeysDesk, running *app.RunningJobs, telegram
 		Manager: i.manager, Intake: i.intake, OnChange: func() { i.hub.Refresh(app.TopicChannels) },
 	}
 	proxies, _ := cfg.Web.Proxies() // checked when the configuration was loaded
+	uploads := i.holdDesk()
 	return web.Deps{
 		Access: i.access,
 		View: &app.ServerView{
 			Version: i.w.info.Version, StartedAt: time.Now(), Telegram: telegramBot != nil,
 			VideoWorkers: max(cfg.Threads.Downloads, 1), LiveWorkers: max(cfg.Threads.Live, 1),
-			Jobs: jobs, Readiness: i.gate, Hold: i.hold, Disk: i.diskState, DataCap: i.dataCapState, Sites: i.sites,
+			Jobs: jobs, Readiness: i.gate, Hold: i.hold, Uploads: uploads.State, Disk: i.diskState, DataCap: i.dataCapState, Sites: i.sites,
 		},
 		Setup:           &app.SetupDesk{Readiness: i.gate, Hold: i.hold},
 		Keys:            keys,

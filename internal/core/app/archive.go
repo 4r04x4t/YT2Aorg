@@ -105,6 +105,8 @@ type Archiver struct {
 	// there is only this one.
 	Claims ports.ItemClaims
 
+	// Holds tells whether anything may be sent to the archive; nil means always.
+	Holds ports.UploadHolds
 	// Sent remembers what commands send, and tells what others have sent to the same
 	// item; nil remembers nothing.
 	Sent ports.SentMemory
@@ -372,10 +374,25 @@ func (a *Archiver) checkServer(ctx context.Context, opts Options) error {
 	if opts.DryRun {
 		return nil
 	}
+	if err := a.held(ctx); err != nil {
+		return err
+	}
 	if err := a.checkKeys(ctx); err != nil || opts.kept != nil {
 		return err
 	}
 	return a.checkDisk()
+}
+
+// held returns domain.ErrUploadsHeld while nothing may be sent to the archive.
+func (a *Archiver) held(ctx context.Context) error {
+	if a.Holds == nil {
+		return nil
+	}
+	hold, err := a.Holds.UploadHold(ctx)
+	if err != nil {
+		return fmt.Errorf("look whether uploads are held: %w", err)
+	}
+	return hold.Err()
 }
 
 // transfer downloads, scrubs, uploads, verifies and deletes one video with what

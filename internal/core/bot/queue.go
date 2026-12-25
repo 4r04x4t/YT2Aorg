@@ -37,7 +37,7 @@ func (b *Bot) showQueue(ctx context.Context, user User, chatID int64, lang strin
 		return err
 	}
 	if len(jobs) == 0 {
-		return b.sendText(ctx, chatID, b.t(lang, "bot.jobs_empty"))
+		return b.sendText(ctx, chatID, strings.Join(append(b.uploadHoldNotes(ctx, lang, user), b.t(lang, "bot.jobs_empty")), "\n\n"))
 	}
 	return b.sendText(ctx, chatID, b.queueText(ctx, lang, user, jobs))
 }
@@ -48,7 +48,8 @@ func (b *Bot) queueText(ctx context.Context, lang string, user User, jobs []doma
 	pauses := b.pausesFor(ctx, func() ([]string, error) {
 		return b.jobs.UnfinishedLinks(ctx, user.actor())
 	})
-	parts := append(b.holdNotes(ctx, lang), b.pauseNotes(lang, pauses)...)
+	parts := append(b.uploadHoldNotes(ctx, lang, user), b.holdNotes(ctx, lang)...)
+	parts = append(parts, b.pauseNotes(lang, pauses)...)
 	total := len(jobs)
 	if stats, ok := b.countJobs(ctx, ownerFilter(user)); ok {
 		totals := b.t(lang, "bot.queue_totals", map[string]string{
@@ -90,7 +91,9 @@ func (b *Bot) holdNotes(ctx context.Context, lang string) []string {
 	if err != nil {
 		return nil
 	}
-	if held := slices.IndexFunc(next, app.OnHold); held >= 0 {
+	if held := slices.IndexFunc(next, func(job domain.Job) bool {
+		return app.OnHold(job) && job.ErrorKind != app.UploadsHeldKind // uploadHoldNotes tells about that
+	}); held >= 0 {
 		return []string{b.t(lang, "bot.queue_hold", b.holdArgs(lang, next[held]))}
 	}
 	return nil

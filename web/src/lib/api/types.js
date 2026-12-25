@@ -29,7 +29,7 @@
  * @property {boolean} ready the setup was completed, so the queue runs
  * @property {boolean} look_up links can be looked up now
  * @property {'running' | 'paused' | 'held'} queue
- * @property {'archive_keys' | 'cookies_file' | 'disk_full' | null} hold
+ * @property {'uploads_held' | 'archive_keys' | 'cookies_file' | 'disk_full' | null} hold
  * @property {boolean} telegram
  * @property {{video: Workers, live: Workers}} workers
  *

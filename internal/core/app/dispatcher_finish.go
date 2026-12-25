@@ -138,6 +138,13 @@ func (d *Dispatcher) failOrRetry(ctx context.Context, job domain.Job, requeueKin
 // waitForServer puts a job back that met a problem of the server and not of its video.
 // That uses up no attempt.
 func (d *Dispatcher) waitForServer(ctx context.Context, job domain.Job, cause error) (waits bool, err error) {
+	switch {
+	case errors.Is(cause, errHeldNoRoom):
+		return true, d.deferJob(ctx, job, d.now().Add(heldNoRoomPause))
+	case errors.Is(cause, domain.ErrUploadsHeld):
+		// The job store hands it out again when the hold is over.
+		return true, d.deferJob(ctx, job, job.NotBefore)
+	}
 	if problem, ok := serverProblemOf(cause); ok {
 		return true, d.hold(ctx, job, problem)
 	}

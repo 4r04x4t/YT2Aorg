@@ -71,6 +71,7 @@ func (s *sharedArchiver) runner(
 		WorkDir: archiver.WorkDir, Chat: job.Options.Chat,
 		Access: archiver.Access, Private: archiver.Private,
 		Disk:          archiver.LiveDisk(),
+		Holds:         archiver.Holds,
 		OnEvent:       onEvent,
 		ChatProcessor: archiver.Extras.Chat,
 		Extras:        archiver.Extras.Fetcher,

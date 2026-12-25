@@ -29,6 +29,13 @@ const (
 	// archive's spam check refused its upload. Only a person can go on: the
 	// stored error text is what the archive wants to be sent.
 	ArchiveSpamKind = "archive_spam"
+	// UploadsHeldKind is the kind of a job that has everything it needs on the disk and
+	// waits until the owner has decided about another upload that the spam check refused.
+	// The job store knows the name: it starts such a stream only after the hold.
+	UploadsHeldKind = "uploads_held"
+	// HeldNoRoomKind is the kind of a stream that cannot be recorded, because the
+	// recordings that wait for the end of a hold have used up the room.
+	HeldNoRoomKind = "held_no_room"
 	// ArchiveRefusedKind is the kind of a job that is blocked because the
 	// archive kept refusing its upload although it had room for others. The
 	// job does not try again by itself, because every try downloads the video
@@ -198,6 +205,8 @@ func jobErrorKinds() []jobErrorName {
 		{domain.ErrMembersOnly, "members_only"},
 		{domain.ErrUploadLost, "upload_lost"},
 		{domain.ErrUnavailable, "unavailable"},
+		{errHeldNoRoom, HeldNoRoomKind}, // it wraps ErrUploadsHeld
+		{domain.ErrUploadsHeld, UploadsHeldKind},
 		{domain.ErrDiskFull, diskFullKind},
 		{domain.ErrNeedsSpace, "needs_space"},
 		{domain.ErrDataCap, dataCapKind},
