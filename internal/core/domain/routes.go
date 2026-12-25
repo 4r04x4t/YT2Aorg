@@ -40,6 +40,21 @@ const (
 	RouteDNSMissing       RouteProblem = "dns_missing"       // no DNS server is known that the VPN reaches
 	RouteDNSSilent        RouteProblem = "dns_silent"        // the DNS server in the VPN does not answer
 	RouteNotShared        RouteProblem = "not_shared"        // another program of the user has the VPN and does not share it
+	RouteProfileForbidden RouteProblem = "profile_forbidden" // its VPN file would run a program or load code
+	RouteProfileRefused   RouteProblem = "profile_refused"   // the installed openvpn does not take its VPN file
+	RouteLoginMissing     RouteProblem = "login_missing"     // the VPN wants a user name and password that nobody gave
+	RouteKeyLocked        RouteProblem = "key_locked"        // the key in its VPN file has a password
+	RouteVPNCertificate   RouteProblem = "vpn_certificate"   // the VPN server answers, but certificates or keys do not fit
+	RouteVPNAddress       RouteProblem = "vpn_address"       // the VPN server chose an address that would cut off others
+	RouteVPNStopped       RouteProblem = "vpn_stopped"       // openvpn ended by itself
+	RouteLinuxOnly        RouteProblem = "linux_only"        // OpenVPN routes need Linux
+	RouteOpenVPNMissing   RouteProblem = "openvpn_missing"   // openvpn is not installed
+	RouteOpenVPNOld       RouteProblem = "openvpn_old"       // it is older than 2.5
+	RouteTunMissing       RouteProblem = "tun_missing"       // /dev/net/tun cannot be opened
+	RouteRightMissing     RouteProblem = "right_missing"     // the program has no CAP_NET_ADMIN
+	RouteRightShared      RouteProblem = "right_shared"      // everything that the program starts would have it, too
+	RouteKernelOld        RouteProblem = "kernel_old"        // Linux is older than 5.7
+	RouteDeviceFailed     RouteProblem = "device_failed"     // the device of the VPN cannot be set up
 	RouteFrontUnavailable RouteProblem = "front_unavailable" // the loopback proxy cannot be opened
 )
 
@@ -50,13 +65,18 @@ func RouteProblems() []RouteProblem {
 		RouteFileMissing, RouteFileOpen, RouteFileInvalid, RouteFrontUnavailable,
 		RouteProfileInvalid, RouteProfileNarrow, RouteNoHandshake, RouteDNSMissing, RouteDNSSilent,
 		RouteNotShared,
+		RouteProfileForbidden, RouteProfileRefused, RouteLoginMissing, RouteKeyLocked, RouteVPNCertificate, RouteVPNAddress,
+		RouteVPNStopped, RouteLinuxOnly, RouteOpenVPNMissing, RouteOpenVPNOld, RouteTunMissing, RouteRightMissing, RouteRightShared,
+		RouteKernelOld, RouteDeviceFailed,
 	}
 }
 
 // Lasting reports a problem that time alone does not solve.
 func (p RouteProblem) Lasting() bool {
 	switch p {
-	case RouteOff, RouteFileMissing, RouteFileOpen, RouteFileInvalid, RouteProfileInvalid, RouteProfileNarrow, RouteDNSMissing:
+	case RouteOff, RouteFileMissing, RouteFileOpen, RouteFileInvalid, RouteProfileInvalid, RouteProfileNarrow, RouteDNSMissing,
+		RouteProfileForbidden, RouteProfileRefused, RouteLoginMissing, RouteKeyLocked, RouteVPNAddress, RouteLinuxOnly,
+		RouteOpenVPNMissing, RouteOpenVPNOld, RouteTunMissing, RouteRightMissing, RouteRightShared, RouteKernelOld, RouteDeviceFailed:
 		return true
 	}
 	return false
