@@ -356,6 +356,8 @@ func TestADNSServerThatIsSilent(t *testing.T) {
 	}
 }
 
+// TestTheVPNServerIsLookedUp by the computer, again for every start, and with another of its
+// addresses after a start that failed.
 func TestTheVPNServerIsLookedUp(t *testing.T) {
 	t.Parallel()
 	peer := newPeer(t, nil)
@@ -364,12 +366,11 @@ func TestTheVPNServerIsLookedUp(t *testing.T) {
 	var asked []string
 	now := time.Now()
 	tunnel := newTunnel(t, file, func(o *Options) {
-		o.Greet, o.Now = 500*time.Millisecond, func() time.Time { return now }
+		o.Now = func() time.Time { return now }
 		o.Lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
 			if asked = append(asked, host); len(asked) == 1 {
 				return nil, errors.New("no such host")
 			}
-			// Nobody answers at the first one.
 			return []netip.Addr{netip.MustParseAddr("127.0.0.9"), netip.MustParseAddr("127.0.0.1")}, nil
 		}
 	})
@@ -379,14 +380,12 @@ func TestTheVPNServerIsLookedUp(t *testing.T) {
 	if err := tunnel.Ready(t.Context()); problem(err) != domain.RouteUnreachable {
 		t.Errorf("without an address: %v", err)
 	}
-	var err error
-	for range 2 {
-		now = now.Add(time.Hour)
-		if err = tunnel.Ready(t.Context()); err == nil {
-			break
-		}
+	now = now.Add(time.Hour)
+	servers, err := tunnel.servers(t.Context()) // after one failure
+	if err != nil || len(servers) != 1 || servers[0].String() != "127.0.0.1:"+port {
+		t.Errorf("servers: %v, %v", servers, err)
 	}
-	if err != nil || slices.Contains(asked, site) {
+	if err := tunnel.Ready(t.Context()); err != nil || !slices.Equal(asked, []string{"vpn.example", "vpn.example", "vpn.example"}) {
 		t.Errorf("after %v: %v", asked, err)
 	}
 }
