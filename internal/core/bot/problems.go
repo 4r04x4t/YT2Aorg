@@ -85,13 +85,20 @@ func (b *Bot) waitingText(lang string, viewer int64, job domain.Job) string {
 	}
 	args["reason"] = b.reasonText(lang, job)
 	switch job.ErrorKind {
+	// It goes on by itself, but somebody can make that sooner.
+	case "data_cap", "session_rests":
+		args["step"] = b.t(lang, "bot.wait_"+job.ErrorKind)
+		return b.t(lang, "bot.wait_step", args)
+	case "needs_space", "tool_missing":
+		args["step"] = b.t(lang, "bot.wait_"+job.ErrorKind)
+		return b.t(lang, "bot.waiting_step", args)
 	// Waiting alone changes nothing, or the next run may end in front of an item
 	// that was left behind: both say what comes next.
-	case "needs_space", "archive_access", app.ArchiveBusyPartialKind:
+	case "archive_access", app.ArchiveBusyPartialKind:
 		args["step"] = b.stepText(lang, viewer, job)
 		return b.t(lang, "bot.waiting_step", args)
 	}
-	if directStream(job) && (job.ErrorKind == "bot_check" || job.ErrorKind == "live_interrupted") {
+	if directStream(job) && (app.SitePaused(job) || job.ErrorKind == "live_interrupted") {
 		return b.t(lang, "bot.waiting_stream", args)
 	}
 	return b.t(lang, "bot.waiting_reason", args)
@@ -116,17 +123,35 @@ func (b *Bot) statusNote(lang string, viewer int64, job domain.Job) string {
 	switch {
 	case b.waiting(job):
 		return b.waitingText(lang, viewer, job)
-	case job.State == domain.JobBlocked, job.State == domain.JobNeedsSession:
+	case job.State == domain.JobQueued && (job.ErrorKind == "needs_space" || job.ErrorKind == "tool_missing"):
+		return b.t(lang, "bot.wait_turn_step", map[string]string{"reason": b.reasonText(lang, job), "step": b.t(lang, "bot.wait_"+job.ErrorKind)})
+	case job.State == domain.JobQueued && job.ErrorKind != "":
+		return b.t(lang, "bot.wait_turn", map[string]string{"reason": b.reasonText(lang, job)})
+	case job.State == domain.JobNeedsSession:
 		return b.blockedText(lang, viewer, job)
+	case job.State == domain.JobBlocked:
+		return b.blockedText(lang, viewer, job) + "\n" + b.t(lang, "bot.never")
 	case job.State == domain.JobFailed:
-		return b.failedText(lang, viewer, job)
+		return b.failedText(lang, viewer, job) + "\n" + b.t(lang, "bot.never")
 	case job.State == domain.JobSkipped:
 		return b.skippedText(lang, viewer, job)
 	case job.State == domain.JobCancelled && job.Kind == domain.JobLive:
 		return b.t(lang, "bot.cancelled_live")
 	default:
+		return b.archiveWait(lang, job)
+	}
+}
+
+// archiveWait explains a running job whose upload waits for the overloaded archive. It is
+// empty for every other job.
+func (b *Bot) archiveWait(lang string, job domain.Job) string {
+	until, waits := app.ArchiveWait(job, b.now())
+	if !waits {
 		return ""
 	}
+	return b.t(lang, "bot.wait_archive", map[string]string{
+		"name": botText(firstNonempty(job.Identifier, job.ID)), "time": telegramTime(until),
+	})
 }
 
 func (b *Bot) blockedText(lang string, viewer int64, job domain.Job) string {

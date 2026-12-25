@@ -19,7 +19,7 @@ import (
 func TestClassifyRefusals(t *testing.T) {
 	kinds := map[string]error{
 		"login": domain.ErrLoginRequired, "age": domain.ErrAgeRestricted, "members": domain.ErrMembersOnly,
-		"accounts": domain.ErrAccountsOnly, "private": domain.ErrPrivateContent, "bot": domain.ErrBotCheck,
+		"accounts": domain.ErrAccountsOnly, "private": domain.ErrPrivateContent, "bot": domain.ErrBotCheck, "rate": domain.ErrRateLimited,
 		"unavailable": domain.ErrUnavailable, "none": nil,
 	}
 	file, err := os.Open(filepath.Join("testdata", "refusals.jsonl"))
@@ -77,6 +77,21 @@ func TestClassifyRefusalsAmongOtherErrors(t *testing.T) {
 	} {
 		if got := Classify(tt.text); got != tt.want {
 			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// Too many requests are no bot check, although the site is left alone in the same way.
+func TestARateLimitIsNoBotCheck(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]error{
+		"ERROR: [youtube] a: Unable to download webpage: HTTP Error 429: Too Many Requests":         domain.ErrRateLimited,
+		"ERROR: unable to download video data: HTTP Error 403: Forbidden":                           domain.ErrRateLimited,
+		"ERROR: [youtube] a: Sign in to confirm you're not a bot. HTTP Error 429":                   domain.ErrBotCheck,
+		"ERROR: [youtube] a: Video unavailable. YouTube is requiring a captcha challenge before it": domain.ErrBotCheck,
+	} {
+		if got := Classify(text); got != want || !errors.Is(got, domain.ErrBotCheck) {
+			t.Errorf("%q is %v, want %v", text, got, want)
 		}
 	}
 }

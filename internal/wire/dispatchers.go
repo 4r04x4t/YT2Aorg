@@ -14,7 +14,9 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+	"github.com/4r04x4t/YT2Aorg/internal/core/stops"
 )
 
 // dispatcherParts exist once per process and are shared by every worker.
@@ -36,6 +38,15 @@ type dispatcherParts struct {
 	onPause func(time.Duration)
 }
 
+// stopExplainer puts reasons into words for the log, which is in English.
+func stopExplainer() (func(domain.Job, time.Time) app.StopText, error) {
+	bundle, err := i18n.Load()
+	if err != nil {
+		return nil, err
+	}
+	return stops.Texts{Bundle: bundle, Lang: i18n.Fallback}.Job, nil
+}
+
 // newDispatchers returns one dispatcher per video worker, then one per live
 // worker. Streams have workers of their own because a stream can run for days:
 // it must neither wait behind videos nor hold them up.
@@ -46,6 +57,10 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 	)
 	if parts.pacer != nil {
 		parts.pacer.Pauses = sitePauses(cfg.RateLimit, parts.onPause)
+	}
+	explain, err := stopExplainer()
+	if err != nil {
+		return nil, err
 	}
 	hold, sweep := &app.QueueHold{}, &app.PauseSweep{Archived: parts.archived}
 	dispatchers := make([]*app.Dispatcher, len(kinds))
@@ -79,6 +94,7 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 			BackoffMax:     cfg.Server.BackoffMax.Std(),
 			MaxAttempts:    cfg.Server.MaxAttempts,
 			Logger:         parts.logger,
+			Explain:        explain,
 			Pause:          app.TellingPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std(), parts.onPause),
 			RuntimeFetch:   siteFetch(cfg),
 		}

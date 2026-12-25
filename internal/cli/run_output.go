@@ -14,6 +14,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/stops"
 )
 
 // Types of an outputLine.
@@ -49,6 +50,11 @@ type outputLine struct {
 	Status string `json:"status,omitempty"`
 	// Reason is the error kind.
 	Reason string `json:"reason,omitempty"`
+	// Cause, Action and Next say in whole sentences why something stands still, what the
+	// user can do, and when it goes on by itself or that it does not.
+	Cause  string `json:"cause,omitempty"`
+	Action string `json:"action,omitempty"`
+	Next   string `json:"goes_on,omitempty"`
 	// Detail is the technical message behind the reason, in English.
 	Detail     string `json:"detail,omitempty"`
 	Job        string `json:"job,omitempty"`
@@ -165,6 +171,13 @@ func (o runOutput) print(line outputLine) {
 	if line.Hint != "" {
 		_, _ = fmt.Fprintln(o.out, "  "+o.u.t("cli.hint", "text", line.Hint))
 	}
+	if line.Type != lineResult || line.Next == "" {
+		return
+	}
+	if line.Hint == "" && line.Status != string(app.StatusSkipped) {
+		_, _ = fmt.Fprintln(o.out, "  "+o.u.t("stop.line.do", "text", line.Action))
+	}
+	_, _ = fmt.Fprintln(o.out, "  "+o.u.t("stop.line.when", "text", line.Next))
 }
 
 // step prints a progress event; number and total are 0 when they are unknown.
@@ -172,6 +185,9 @@ func (o runOutput) step(ev app.Event, number, total int) {
 	text := o.u.t("cli.run.step."+string(ev.Kind),
 		"name", sanitize(cmp.Or(ev.Detail, ev.Title, ev.Identifier, ev.URL)),
 		"count", strconv.Itoa(ev.Count), "total", strconv.Itoa(ev.Total), "time", o.lengthText(ev.Wait))
+	if ev.Kind == app.EventArchiveBusy {
+		text = o.u.t("stop.archive_waits", "name", sanitize(cmp.Or(ev.Title, ev.Identifier, ev.URL)), "time", o.lengthText(ev.Wait))
+	}
 	switch ev.Kind {
 	case app.EventWarning, app.EventRemoved, app.EventLeftover:
 		o.print(outputLine{Type: lineNote, Text: text})
@@ -211,6 +227,9 @@ func (o runOutput) result(r app.Result, job *domain.Job) {
 	if r.Err != nil {
 		line.Reason, line.Hint = app.ErrorKind(r.Err), o.hint(r, job)
 		line.Detail = sanitize(r.Err.Error())
+		if !errors.Is(r.Err, domain.ErrAlreadyArchived) {
+			line.explain(o.resultText(r, job, time.Now()))
+		}
 	}
 	if job != nil {
 		line.Job, line.Identifier = job.ID, cmp.Or(line.Identifier, job.Identifier)
@@ -275,8 +294,8 @@ func (o runOutput) hint(r app.Result, job *domain.Job) string {
 	switch {
 	case key == "", job != nil && errors.Is(r.Err, app.ErrLiveNotFinished): // the job waits for the end of the stream
 		return ""
-	case job != nil && job.State == domain.JobQueued && errors.Is(r.Err, domain.ErrArchiveBusy):
-		return "" // the job tries again, so there is no command to run again
+	case job != nil && job.State == domain.JobQueued && !siteAsksForPause(r.Err) && !repairable(app.ErrorKind(r.Err)):
+		return "" // the job tries again, so there is nothing to retry
 	case job != nil && job.State == domain.JobNeedsSession:
 		return o.u.loginHint(key, *job)
 	}
@@ -294,10 +313,14 @@ func (o runOutput) waiting(next domain.Job, pause time.Duration) {
 	case next.ErrorKind == "bot_check":
 		key = "cli.run.wait.bot_check"
 	}
+	cause := ""
+	if next.State == domain.JobQueued && next.ErrorKind != "upload_pending" { // that text says it itself
+		cause = o.waitCause(next)
+	}
 	o.print(outputLine{
 		Type: lineWait, Reason: next.ErrorKind, Job: next.ID, Identifier: next.Identifier, URL: next.URL,
 		WaitSeconds: int64(pause / time.Second),
-		Text:        o.u.t(key, "time", o.lengthText(pause)),
+		Text:        cause + o.u.t(key, "time", o.lengthText(pause)),
 	})
 }
 
@@ -370,7 +393,7 @@ func (o runOutput) archived(rep app.Report, dryRun bool, err error, notes []outp
 	case dryRun && (o.json || rep.Count(app.StatusPlanned) > 0):
 		o.planned(rep, app.ClosedLinks{})
 	case o.json:
-		o.ended(app.QueueReport{Report: rep, End: app.QueueFinished}, time.Now())
+		o.print(o.archiveEnd(rep))
 	}
 }
 
@@ -393,7 +416,9 @@ func (o runOutput) ended(rep app.QueueReport, now time.Time) {
 		"failed", strconv.Itoa(rep.Count(app.StatusFailed)))}
 	key := "cli.run.end." + string(rep.End)
 	pause := rep.Left.NextAt.Sub(now)
+	cause := ""
 	if rep.End == app.QueueWaits {
+		cause = o.waitCause(rep.Left.Next)
 		line.Reason, line.WaitSeconds = rep.Left.Next.ErrorKind, int64(pause/time.Second)
 		switch line.Reason {
 		case "bot_check":
@@ -405,7 +430,14 @@ func (o runOutput) ended(rep app.QueueReport, now time.Time) {
 	if rep.Problem != "" {
 		key += "_" + rep.Problem
 	}
-	parts = append(parts, o.u.t(key, "time", o.lengthText(pause), "left", strconv.Itoa(rep.Left.Videos), "id", sanitize(rep.Held)))
+	parts = append(parts, cause+o.u.t(key, "time", o.lengthText(pause), "left", strconv.Itoa(rep.Left.Videos), "id", sanitize(rep.Held)))
+	if rep.End == app.QueueRefused {
+		line.Reason = "archive_access"
+	}
+	line.explain(o.endText(rep, line.Reason, now))
+	if rep.End == app.QueueWaits && line.Reason != "" && rep.Left.Next.URL != "" {
+		parts = append(parts, stops.Sentence(line.Action))
+	}
 	if rep.Left.Streams > 0 {
 		parts = append(parts, o.u.t("cli.run.streams_left", "count", strconv.Itoa(rep.Left.Streams)))
 	}

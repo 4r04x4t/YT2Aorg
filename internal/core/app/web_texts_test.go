@@ -358,11 +358,12 @@ func TestEveryCodeHasATextOnThePage(t *testing.T) {
 	add(2, "web.channels.trouble.", "", texts(troubles()))
 	add(20, "web.refused.", "", texts(RefusalCodes()))
 	notices := slices.DeleteFunc(append(code.named("Notice"), code.named("hold")...), func(code string) bool {
-		return code == NoticeBlocked || code == NoticeLogin // they count jobs
+		return code == NoticeBlocked || code == NoticeLogin || code == NoticeWaiting // they count jobs
 	})
 	add(8, "web.notice.", ".title", append(notices, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull, ProblemRouteDown))
 	add(8, "web.notice.", ".step", append(notices, NoticeBlocked, NoticeLogin, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull, ProblemRouteDown))
-	add(2, "web.notice.", ".title.other", []string{NoticeBlocked, NoticeLogin})
+	add(3, "web.notice.", ".title.other", []string{NoticeBlocked, NoticeLogin, NoticeWaiting})
+	add(2, "web.notice.", ".next", []string{NoticeBlocked, NoticeWaiting})
 	parts := slices.DeleteFunc(code.named("Part"), func(code string) bool {
 		return code == PartReady || code == PartMissing || code == PartRejected
 	})

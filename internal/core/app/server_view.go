@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 const (
@@ -45,6 +46,8 @@ const (
 	NoticeDisk    = "disk_low"
 	NoticeCapNear = "cap_near"
 	NoticeBlocked = "blocked"
+	// NoticeWaiting counts the jobs that wait for one reason and go on by themselves.
+	NoticeWaiting = "waiting"
 	// NoticeLogin counts the jobs that start by themselves as soon as a login is added.
 	NoticeLogin = "needs_session"
 	NoticeDeno  = "deno"
@@ -59,10 +62,17 @@ const (
 // Notice is something that needs attention.
 type Notice struct {
 	Code, Severity string
-	// Count is the number of jobs for NoticeBlocked and NoticeLogin, else 0.
+	// Count is the number of jobs for NoticeBlocked, NoticeLogin and NoticeWaiting,
+	// else 0.
 	Count int
+	// Reasons are the problem keys of the jobs of NoticeBlocked, the most frequent
+	// first, and the one of NoticeWaiting.
+	Reasons []string
+	// Name is the job or item that holds the queue for ArchiveSpamKind.
+	Name string
 	// Bytes is the free space for NoticeDisk, Until the next period for the two
-	// notices about the data cap, or when NoticeSite ends.
+	// notices about the data cap, when NoticeSite ends, or when the first job of
+	// NoticeWaiting runs.
 	Bytes int64
 	Until time.Time
 	// Site is the host for NoticeSite.
@@ -84,8 +94,8 @@ type ServerState struct {
 	// LookUp reports that links can be looked up now.
 	LookUp bool
 	Queue  string
-	// Hold is UploadsHeldKind, ProblemArchiveKeys, ProblemCookiesFile or ProblemDiskFull
-	// while the queue is held. Streams are recorded all the same.
+	// Hold is UploadsHeldKind, ProblemArchiveKeys, ProblemCookiesFile, ProblemDiskFull,
+	// routeDownKind or ArchiveSpamKind while the queue is held. Streams are recorded all the same.
 	Hold     string
 	Telegram bool
 	Video    WorkerState
@@ -97,6 +107,8 @@ type ServerState struct {
 	// holds the videos as well, or "".
 	uploads UploadHoldState
 	repair  string
+	// refused names the job or item that holds the queue for ArchiveSpamKind.
+	refused string
 }
 
 // DiskState is the space of the work directory.
@@ -159,12 +171,18 @@ func (v *ServerView) Server(ctx context.Context, actor Actor) (ServerState, erro
 		}
 		state.uploads = uploads
 	}
+	refused, err := SpamHoldOf(ctx, v.Jobs.Store)
+	if err != nil {
+		return ServerState{}, fmt.Errorf("look for a hold of the queue: %w", err)
+	}
 	state.repair = v.hold()
 	switch {
 	case !state.Ready:
 		state.Queue = ServerPaused
 	case !state.uploads.Open():
 		state.Queue, state.Hold = ServerHeld, UploadsHeldKind
+	case refused != "": // no other repair lets a job start
+		state.Queue, state.Hold, state.refused = ServerHeld, ArchiveSpamKind, refused
 	case state.repair != "":
 		state.Queue, state.Hold = ServerHeld, state.repair
 	}
@@ -243,6 +261,35 @@ func (v *ServerView) ownNotices(ctx context.Context, actor Actor) ([]Notice, err
 		}
 		notices = countNotice(notices, counted.code, len(jobs))
 	}
+	return v.withReasons(ctx, notices, domain.JobFilter{UserID: actor.UserID()})
+}
+
+// withReasons names why the stopped jobs of filter stopped, and adds a notice for every
+// reason for which others wait.
+func (v *ServerView) withReasons(ctx context.Context, notices []Notice, filter domain.JobFilter) ([]Notice, error) {
+	counter, ok := v.Jobs.Store.(ports.StopCounter)
+	if !ok {
+		return notices, nil
+	}
+	stops, err := counter.CountStops(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	stopped := slices.IndexFunc(notices, func(notice Notice) bool { return notice.Code == NoticeBlocked })
+	for _, stop := range stops {
+		key := ProblemKey(stop.Kind)
+		switch {
+		case stop.State == domain.JobQueued:
+			// A paused site and a problem of the server have notices of their own.
+			if !pausesSite(stop.Kind) && !holdsQueue(stop.Kind) {
+				notices = append(notices, Notice{
+					Code: NoticeWaiting, Severity: SeverityInfo, Count: stop.Count, Reasons: []string{key}, Until: stop.NextAt,
+				})
+			}
+		case stopped >= 0 && !slices.Contains(notices[stopped].Reasons, key):
+			notices[stopped].Reasons = append(notices[stopped].Reasons, key)
+		}
+	}
 	return notices, nil
 }
 
@@ -275,8 +322,13 @@ func (v *ServerView) notices(ctx context.Context, overview Overview) ([]Notice, 
 		notices = append(notices, Notice{Code: NoticeSetup, Severity: SeverityError})
 	}
 	notices = append(notices, holdNotices(overview.Server.uploads)...)
-	if overview.Server.Queue == ServerHeld && overview.Server.repair != "" {
-		notices = append(notices, Notice{Code: overview.Server.repair, Severity: SeverityError})
+	if overview.Server.Queue == ServerHeld {
+		switch {
+		case overview.Server.repair != "":
+			notices = append(notices, Notice{Code: overview.Server.repair, Severity: SeverityError})
+		case overview.Server.refused != "" && overview.Server.Hold == ArchiveSpamKind:
+			notices = append(notices, Notice{Code: overview.Server.Hold, Severity: SeverityError, Name: overview.Server.refused})
+		}
 	}
 	if overview.Server.Ready && v.lacksPart(overview.Disk) {
 		notices = append(notices, Notice{Code: NoticePart, Severity: SeverityError})
@@ -304,7 +356,7 @@ func (v *ServerView) notices(ctx context.Context, overview Overview) ([]Notice, 
 			notices = append(notices, Notice{Code: NoticeDeno, Severity: SeverityInfo})
 		}
 	}
-	return notices, nil
+	return v.withReasons(ctx, notices, domain.JobFilter{})
 }
 
 // holdNotices tells about a hold of the uploads and the room that is left meanwhile.

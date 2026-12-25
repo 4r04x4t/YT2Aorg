@@ -89,7 +89,7 @@ func (r *liveRun) sendDetails(ctx context.Context, files []domain.File) (present
 	item := r.detailsItem(files)
 	return r.send(ctx, "publish the description of the stream", item, func(part domain.Item) error {
 		r.emit(EventUploading, r.result)
-		return r.put(ctx, part, false)
+		return r.put(r.tellWaits(ctx), part, false)
 	})
 }
 

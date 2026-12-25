@@ -62,11 +62,12 @@ func serverProblemOf(err error) (serverProblem, bool) {
 // decides about a refused upload. It has no
 // time to name: it goes on when the problem is solved, and so does the whole queue.
 func OnHold(job domain.Job) bool {
-	switch job.ErrorKind {
-	case archiveKeysKind, cookiesFileKind, diskFullKind, UploadsHeldKind, routeDownKind:
-		return job.State == domain.JobQueued
-	}
-	return false
+	return job.State == domain.JobQueued && holdsQueue(job.ErrorKind)
+}
+
+func holdsQueue(kind string) bool {
+	return kind == archiveKeysKind || kind == cookiesFileKind || kind == diskFullKind ||
+		kind == UploadsHeldKind || kind == routeDownKind
 }
 
 // QueueHold keeps the video jobs of one process in the queue while the server
@@ -91,6 +92,8 @@ type QueueHold struct {
 	reviewed bool
 	// worked are the collections whose last answer was that they took a video.
 	worked map[string]bool
+
+	spam spamWatch
 }
 
 // place holds the queue. It returns true when it was not held for this problem
@@ -218,8 +221,10 @@ func (d *Dispatcher) admit() (filters []ports.LeaseFilter, try int) {
 func (d *Dispatcher) hold(ctx context.Context, job domain.Job, problem serverProblem) error {
 	first := d.queueHold().place(problem, d.now())
 	if first && d.Logger != nil {
-		d.Logger.Error("the video queue is on hold", "job_id", job.ID, "problem", problem.kind,
-			"repair", problem.repair, "retry_every", problem.pause.String())
+		args := []any{"job_id", job.ID, "problem", problem.kind, "repair", problem.repair, "retry_every", problem.pause.String()}
+		held := job
+		held.State = domain.JobQueued
+		d.Logger.Error("the video queue is on hold", append(args, d.inWords(held)...)...)
 	}
 	notBefore := job.NotBefore
 	if job.Kind == domain.JobLive {

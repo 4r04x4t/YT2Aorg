@@ -104,3 +104,21 @@ func (s cancellingJobStore) Cancel(ctx context.Context, id string) error {
 	s.running.cancel(id)
 	return nil
 }
+
+// Outlook passes on what the wrapped store can tell.
+func (s cancellingJobStore) Outlook(ctx context.Context) (domain.QueueOutlook, error) {
+	if store, ok := s.JobStore.(interface {
+		Outlook(ctx context.Context) (domain.QueueOutlook, error)
+	}); ok {
+		return store.Outlook(ctx)
+	}
+	return domain.QueueOutlook{}, nil
+}
+
+// CountStops implements ports.StopCounter when the wrapped store does.
+func (s cancellingJobStore) CountStops(ctx context.Context, filter domain.JobFilter) ([]domain.StopCount, error) {
+	if store, ok := s.JobStore.(ports.StopCounter); ok {
+		return store.CountStops(ctx, filter)
+	}
+	return nil, nil
+}

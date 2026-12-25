@@ -197,9 +197,7 @@ func (o runOutput) queueOptions(f jobsRunFlags) QueueRunOptions {
 		OnStep:    func(step app.QueueStep) { o.step(step.Event, step.Number, step.Total) },
 		OnOutcome: func(outcome app.QueueOutcome) { o.result(outcome.Result, &outcome.Job) },
 		OnWait:    o.waiting,
-		OnProblem: func(err error) {
-			o.print(outputLine{Type: lineNote, Text: o.u.t("cli.run.backup_failed", "error", sanitize(err.Error()))})
-		},
+		OnProblem: o.backupFailed,
 	}
 }
 
@@ -305,8 +303,12 @@ func (o runOutput) refused(err error) error {
 		err = &runRefusal{status: "no_collection", text: o.u.errorText(err)}
 	}
 	var refusal *runRefusal
-	if o.json && errors.As(err, &refusal) {
-		o.print(outputLine{Type: lineEnd, Status: refusal.status, Reason: refusal.reason, Text: refusal.text})
+	switch {
+	case err == nil:
+	case !errors.As(err, &refusal):
+		return o.failed(err)
+	case o.json:
+		o.print(outputLine{Type: lineEnd, Status: refusal.status, Reason: refusal.reason, Text: refusal.text, Next: o.u.t("stop.when.command")})
 	}
 	return err
 }

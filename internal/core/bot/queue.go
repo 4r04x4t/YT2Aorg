@@ -48,7 +48,7 @@ func (b *Bot) queueText(ctx context.Context, lang string, user User, jobs []doma
 	pauses := b.pausesFor(ctx, func() ([]string, error) {
 		return b.jobs.UnfinishedLinks(ctx, user.actor())
 	})
-	parts := append(b.uploadHoldNotes(ctx, lang, user), b.holdNotes(ctx, lang)...)
+	parts := append(b.uploadHoldNotes(ctx, lang, user), b.holdNotes(ctx, lang, user)...)
 	parts = append(parts, b.pauseNotes(lang, pauses)...)
 	total := len(jobs)
 	if stats, ok := b.countJobs(ctx, ownerFilter(user)); ok {
@@ -69,7 +69,7 @@ func (b *Bot) queueText(ctx context.Context, lang string, user User, jobs []doma
 	}
 	shown := slices.Clone(jobs)
 	for i, job := range shown {
-		paused := job.State == domain.JobQueued && job.ErrorKind == "bot_check" && slices.ContainsFunc(pauses, func(pause domain.SitePause) bool {
+		paused := job.State == domain.JobQueued && app.SitePaused(job) && slices.ContainsFunc(pauses, func(pause domain.SitePause) bool {
 			return app.SiteOf(job.URL) == pause.Site && !job.NotBefore.After(pause.Until)
 		})
 		if paused || app.OnHold(job) {
@@ -85,7 +85,13 @@ func (b *Bot) queueText(ctx context.Context, lang string, user User, jobs []doma
 
 // holdNotes says that the server has a problem that all videos wait for. Only the
 // first of them knows it, and it may be the job of another user.
-func (b *Bot) holdNotes(ctx context.Context, lang string) []string {
+func (b *Bot) holdNotes(ctx context.Context, lang string, user User) []string {
+	if refused, err := app.SpamHoldOf(ctx, b.store); err == nil && refused != "" {
+		if user.Role != RoleAdmin {
+			return []string{b.t(lang, "bot.spam_hold_user")}
+		}
+		return []string{b.t(lang, "bot.spam_hold", map[string]string{"name": botURL(refused)})}
+	}
 	next, err := b.store.List(ctx, domain.JobFilter{States: []domain.JobState{domain.JobQueued}},
 		domain.JobPage{Limit: queueShown, NextFirst: true})
 	if err != nil {

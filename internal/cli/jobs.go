@@ -346,8 +346,8 @@ func (u *ui) waitingReason(job domain.Job) string {
 		return u.t("cli.jobs.reason.upload_pending")
 	case "data_cap":
 		return u.t("cli.jobs.reason.data_cap_wait", "time", formatJobTime(job.NotBefore))
-	case "bot_check":
-		return u.t("cli.jobs.reason.bot_check", "time", formatJobTime(job.NotBefore))
+	case "bot_check", "rate_limited":
+		return u.t("cli.jobs.reason."+job.ErrorKind, "time", formatJobTime(job.NotBefore))
 	case app.ArchiveBusyKind, app.ArchiveDownKind:
 		return u.t("cli.jobs.reason." + job.ErrorKind)
 	case app.ArchiveBusyPartialKind:
@@ -364,6 +364,9 @@ func (u *ui) jobHint(job domain.Job) string {
 	case domain.JobQueued, domain.JobBlocked, domain.JobFailed, domain.JobNeedsSession:
 	default:
 		return ""
+	}
+	if job.State == domain.JobQueued && !repairable(job.ErrorKind) {
+		return "" // the hint would ask for a retry, which a waiting job does not need
 	}
 	switch job.ErrorKind {
 	case "archive_access":
@@ -390,11 +393,14 @@ func (u *ui) jobHint(job domain.Job) string {
 	case "age_restricted":
 		return u.loginHint("cli.hint.server_login", job)
 	case "live_interrupted":
-		if job.State != domain.JobQueued { // a queued one continues by itself
-			return u.t("cli.hint." + job.ErrorKind)
-		}
+		return u.t("cli.hint." + job.ErrorKind)
 	}
 	return ""
+}
+
+// repairable reports a problem that somebody can solve while a job waits.
+func repairable(kind string) bool {
+	return slices.Contains([]string{"archive_access", "archive_keys", "cookies_file", "disk_full", "needs_space"}, kind)
 }
 
 // refusedJob names the state of a job that cannot be retried or cancelled now;
@@ -421,7 +427,7 @@ func newJobsShowCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), u.formatJobDetail(service, job))
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), u.formatJobDetail(cmd.Context(), service, job))
 				return err
 			})
 		},
@@ -506,7 +512,7 @@ func runJobs(cmd *cobra.Command, deps Deps, configPath string, run func(JobServi
 	return run(service)
 }
 
-func (u *ui) formatJobDetail(service JobService, job domain.Job) string {
+func (u *ui) formatJobDetail(ctx context.Context, service JobService, job domain.Job) string {
 	detail := formatJobState(u, job)
 	if extras := u.savedExtras(job); extras != "" {
 		detail += "\n" + sanitize(extras)
@@ -514,9 +520,11 @@ func (u *ui) formatJobDetail(service JobService, job domain.Job) string {
 	if u.shortened(job) {
 		detail += "\n" + u.t("cli.jobs.detail_original", "error", sanitize(job.ErrorMessage))
 	}
-	if hint := u.jobHint(job); hint != "" {
+	hint := u.jobHint(job)
+	if hint != "" {
 		detail += "\n" + u.t("cli.hint", "text", hint)
 	}
+	detail += u.stopDetail(job, hint, u.holdOf(ctx, service, job), time.Now())
 	if job.State == domain.JobCancelled && job.Kind == domain.JobLive {
 		detail += "\n" + u.t("cli.jobs.cancelled_live", "id", sanitize(job.ID))
 	}

@@ -29,11 +29,11 @@
  * @property {boolean} ready the setup was completed, so the queue runs
  * @property {boolean} look_up links can be looked up now
  * @property {'running' | 'paused' | 'held'} queue
- * @property {'uploads_held' | 'archive_keys' | 'cookies_file' | 'disk_full' | 'route_down' | null} hold
+ * @property {'uploads_held' | 'archive_keys' | 'cookies_file' | 'disk_full' | 'route_down' | 'archive_spam' | null} hold
  * @property {boolean} telegram
  * @property {{video: Workers, live: Workers}} workers
  *
- * @typedef {{code: string, severity: 'error' | 'warning' | 'info', count: number | null, params: Record<string, string | number>}} NoticeData
+ * @typedef {{code: string, severity: 'error' | 'warning' | 'info', count: number | null, params: Record<string, string | number | string[]>}} NoticeData
  *
  * @typedef {object} Overview
  * @property {ServerState} server

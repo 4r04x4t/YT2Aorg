@@ -177,6 +177,8 @@ oldalakhoz** oldal megmutatja a beállított útvonalakat, kipróbálja és ki-b
 | A kiszolgáló újraindult, és az oldal eltűnt | A `yt2aorg serve` véget ér, ha bezárják az ablakát | Telepítse szolgáltatásként (1. lépés); ekkor magától elindul |
 | „Az archive.org elutasított egy feltöltést: semmi sem megy oda, amíg Ön nem dönt” | A spamszűrő döntése mindent visszatart. Az élő adások felvétele folytatódik, és a felvételek a lemezen várakoznak | Kövesse [ezeket a lépéseket](../deploy/server.md#archiveorg-takes-an-upload-for-spam) (angolul). Az oldal megnevezi a feltöltést, a várakozó fájlokat és a parancsokat, és figyelmeztet, mielőtt betelne a lemez |
 | „Megtelt a kiszolgáló lemeze” | A várólista vár, de a már letöltött videók feltöltése folytatódik | Szabadítson fel helyet, vagy [használjon másik lemezt a letöltésekhez](../deploy/server.md#downloads-on-another-disk) (angolul) |
+| „Egy videó sem indul el: az archive.org spamszűrője elutasított egy feltöltést” | Minden további feltöltés ronthat a helyzeten, ezért a várólista Önre vár | Küldje el az archive.org válaszát az info@archive.org címre, majd próbálja újra vagy szakítsa meg azt a feladatot |
+| Bármely más ok, amiért egy feladat vár vagy megállt | A feladat oldala megmondja az okot, a teendőt és azt, hogy mikor folytatódik | Lásd: [Miért áll le, és mikor folytatódik](why-it-stops.hu.md) |
 | Eltűntek a kulcsok, a várólista és a csatornák | A szolgáltatásnak saját mappája van | Lásd [a következő részt](#kezi-inditas-utan) |
 
 <a id="kezi-inditas-utan"></a>

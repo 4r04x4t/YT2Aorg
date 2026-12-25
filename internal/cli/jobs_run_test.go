@@ -156,7 +156,7 @@ func TestJobsRunPrintsJSON(t *testing.T) {
 	want := []string{
 		"result skipped already_archived", "note  limit", "note  ", "step  ", "note  ", "result done ", "note  ",
 		"result blocked item_ownership_unverified", "result later bot_check", "wait  upload_pending", "wait  ", "wait  ",
-		"note  ", "end waits bot_check",
+		"note  backup_failed", "end waits bot_check",
 	}
 	if !slices.Equal(short, want) {
 		t.Errorf("lines:\n%s\nwant:\n%s", strings.Join(short, "\n"), strings.Join(want, "\n"))

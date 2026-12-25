@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -78,7 +79,7 @@ func (a *Archiver) publish(
 	}
 	if len(plan.files) > 0 {
 		a.noteSending(opts)
-		err = a.upload(ctx, item, plan)
+		err = a.upload(ports.WithArchiveWait(ctx, func(wait time.Duration) { a.archiveBusy(opts, res, wait) }), item, plan)
 		opts.noteRefusal(err) // before release, so that a waiting upload sees it
 	}
 	release()

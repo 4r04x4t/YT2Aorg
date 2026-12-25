@@ -281,15 +281,29 @@ export class FakeApi {
     };
   }
 
-  notices(stopped, logins) {
-    const notice = (code, severity, params = {}, count = null) => ({ code, severity, count, params });
+  /** What the jobs of somebody need. */
+  jobNotices(notice, stopped, logins) {
+    const jobs = this.ownJobs().filter((job) => ['blocked', 'failed'].includes(job.state) && job.problem);
+    const reasons = [...new Set(jobs.map((job) => job.problem.key))];
     const blocked = [];
     if (logins) blocked.push(notice('needs_session', 'warning', {}, logins));
-    if (stopped) blocked.push(notice('blocked', 'warning', {}, stopped));
-    if (this.role === 'user') return blocked;
-    const list = [];
-    if (!this.ready()) list.push(notice('setup', 'error'));
-    else if (this.hold) list.push(notice(this.hold, 'error'));
+    if (stopped) blocked.push(notice('blocked', 'warning', reasons.length ? { reasons } : {}, stopped));
+    return [...blocked, ...this.waitingNotices(notice)];
+  }
+
+  /** What holds the whole queue. */
+  holdNotices(notice) {
+    if (!this.ready()) return [notice('setup', 'error')];
+    if (!this.hold) return [];
+    const refused = this.jobs.find((job) => job.problem?.key === 'archive_spam');
+    return [notice(this.hold, 'error', this.hold === 'archive_spam' ? { name: refused?.id ?? '' } : {})];
+  }
+
+  notices(stopped, logins) {
+    const notice = (code, severity, params = {}, count = null) => ({ code, severity, count, params });
+    const ofJobs = this.jobNotices(notice, stopped, logins);
+    if (this.role === 'user') return ofJobs;
+    const list = this.holdNotices(notice);
     if (this.ready() && !this.complete()) list.push(notice('part_missing', 'error'));
     const used = this.cap ? this.cap.used_bytes / this.cap.limit_bytes : 0;
     if (used >= 1) list.push(notice('cap_full', 'error', { time: this.cap.resets_at }));
@@ -300,11 +314,24 @@ export class FakeApi {
     list.push(
       ...this.sites.map(({ site, until }) => notice('site_paused', 'warning', { site, time: until }))
     );
-    list.push(...blocked);
+    list.push(...ofJobs);
     if (this.items.some((item) => item.id === 'deno' && !item.required && item.state === 'missing')) {
       list.push(notice('deno', 'info'));
     }
     return list;
+  }
+
+  /** One notice for every reason for which jobs wait, unless a paused site or a hold has its own. */
+  waitingNotices(notice) {
+    const own = ['bot_check', 'rate_limited', 'archive_keys', 'cookies_file', 'disk_full'];
+    const waiting = this.ownJobs().filter(
+      (job) => job.state === 'queued' && job.next_run_at && job.problem && !own.includes(job.problem.key)
+    );
+    return [...new Set(waiting.map((job) => job.problem.key))].map((key) => {
+      const jobs = waiting.filter((job) => job.problem.key === key);
+      const time = jobs.map((job) => job.next_run_at).sort()[0];
+      return notice('waiting', 'info', { reasons: [key], time }, jobs.length);
+    });
   }
 
   setupView() {

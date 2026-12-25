@@ -26,6 +26,9 @@ func (u *ui) printEvent(w io.Writer, ev app.Event) {
 	}
 	line := u.t("cli.event."+string(ev.Kind), "name", sanitize(name),
 		"count", strconv.Itoa(ev.Count), "total", strconv.Itoa(ev.Total), "time", u.waitText(ev.Wait))
+	if ev.Kind == app.EventArchiveBusy {
+		line = u.t("stop.archive_waits", "name", sanitize(name), "time", u.waitText(ev.Wait))
+	}
 	if ev.Of > 1 && ev.Position > 0 {
 		line = fmt.Sprintf("[%d/%d] %s", ev.Position, ev.Of, line)
 	}
@@ -73,8 +76,15 @@ func (u *ui) printReport(w io.Writer, rep app.Report, plan twitchPlan, stopped b
 		u.printHowToGoOn(w, rep)
 	case len(left) > 0 && errors.Is(left[0].Err, domain.ErrBotCheck):
 		_, _ = fmt.Fprintln(w, "\n"+u.t("cli.go_on.bot_check"))
+	case len(left) > 0 && errors.Is(left[0].Err, domain.ErrArchiveSpam):
+		u.printLeft(w, rep)
 	case len(left) > 0:
 		_, _ = fmt.Fprintln(w, "\n"+u.t("cli.go_on.repaired"))
+		if _, known := app.EarliestTry(left[0].Err); known {
+			_, _ = fmt.Fprintln(w, u.stops().WithoutJob(left[0]).Next)
+		}
+	default:
+		u.printLeft(w, rep)
 	}
 }
 

@@ -47,6 +47,9 @@ type Dispatcher struct {
 	Notifier      ports.Notifier
 	Recovery      ports.BotCheckRecovery
 	Logger        *slog.Logger
+	// Explain, when set, puts the reason why a job stops or waits into words for the
+	// log.
+	Explain func(job domain.Job, now time.Time) StopText
 	// Pause runs between consecutive jobs for the same site.
 	Pause func(context.Context) error
 	// RuntimeFetch supplies machine-local proxy and cookie settings. They are
@@ -179,6 +182,7 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 		}
 	}
 	if !leased {
+		d.watchSpamHold(ctx)
 		return false, nil
 	}
 	err := d.dispatch(ctx, job)
@@ -344,6 +348,9 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 		job.LiveFromStart = event.LiveFromStart
 		job.FirstCapturedAt = event.FirstCapturedAt
 	}
+	if event.Kind == EventArchiveBusy {
+		return d.recordArchiveWait(ctx, job, event.Wait)
+	}
 	state, ok := progressState(event.Kind)
 	if !ok {
 		if event.LiveCoverageSet {
@@ -353,6 +360,7 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 	}
 	previousState := job.State
 	job.State = state
+	job.Options.ArchiveBusyUntil = time.Time{}
 	d.endHold(*job, event.Kind)
 	if event.Kind == EventDownloading {
 		d.Pauses.resumed(ctx, siteKey(job.URL))

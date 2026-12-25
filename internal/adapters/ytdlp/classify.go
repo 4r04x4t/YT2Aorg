@@ -129,8 +129,8 @@ func Classify(stderr string) error {
 	if missingTab.MatchString(errText) {
 		return domain.ErrSectionMissing
 	}
-	if containsAny(errText, botFragments()) {
-		return domain.ErrBotCheck
+	if kind := blocked(errText); kind != nil {
+		return kind
 	}
 	if kind := refusal(site, errText); kind != nil {
 		return kind
@@ -140,8 +140,17 @@ func Classify(stderr string) error {
 			return r.kind
 		}
 	}
-	if containsAny(strings.Join(otherLines, "\n"), botFragments()) {
+	return blocked(strings.Join(otherLines, "\n"))
+}
+
+// blocked tells a site that asks for a bot check from one that only wants fewer
+// requests, and returns nil for any other text.
+func blocked(text string) error {
+	switch {
+	case containsAny(text, []string{"re not a bot", "captcha challenge", "ip is likely being blocked"}):
 		return domain.ErrBotCheck
+	case containsAny(text, botFragments()):
+		return domain.ErrRateLimited
 	}
 	return nil
 }

@@ -111,6 +111,9 @@ func (s *Server) jobView(actor app.Actor, job domain.Job) jobView {
 	if job.State == domain.JobQueued && !app.OnHold(job) && job.NotBefore.After(s.deps.Now()) {
 		view.NextRunAt = optionalTime(job.NotBefore)
 	}
+	if until, waits := app.ArchiveWait(job, s.deps.Now()); waits {
+		view.NextRunAt = optionalTime(until)
+	}
 	if problem != nil {
 		view.Problem = &problemView{
 			Key: problem.Key, OnHold: problem.OnHold, Continues: problem.Continues,
@@ -276,6 +279,14 @@ func newNoticeView(notice app.Notice) noticeView {
 		view.Params["files"], view.Params["waiting"] = notice.Uploads.Segments, notice.Uploads.Bytes
 	case app.NoticeHoldLow, app.NoticeHoldFull:
 		view.Params["bytes"] = notice.Bytes
+	case app.NoticeBlocked:
+		if len(notice.Reasons) > 0 {
+			view.Params["reasons"] = notice.Reasons
+		}
+	case app.NoticeWaiting:
+		view.Params["reasons"], view.Params["time"] = notice.Reasons, optionalTime(notice.Until)
+	case app.ArchiveSpamKind:
+		view.Params["name"] = clean(notice.Name)
 	case app.NoticeSite:
 		view.Params["site"], view.Params["time"] = clean(notice.Site), optionalTime(notice.Until)
 	}

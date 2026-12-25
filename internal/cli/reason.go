@@ -64,7 +64,7 @@ func (u *ui) knownReason(kind, message string) string {
 // into the texts of kinds that need it.
 func (u *ui) kindReason(kind, message string) (text string, known bool) {
 	switch kind {
-	case "bot_check", "age_restricted", "access_unverified", "members_only", "unavailable", "upload_lost", "archive_keys",
+	case "bot_check", "rate_limited", "tool_missing", "age_restricted", "access_unverified", "members_only", "unavailable", "upload_lost", "archive_keys",
 		"archive_access", "identifier_taken", "item_uncertain", "remote_file_differs", "item_pending", "cookies_file",
 		"live_interrupted", "incomplete_download", "incomplete_item", app.ProblemSideFiles, "partial_item", "private_link", "unsupported_url",
 		"site_unreachable", "session_age", "session_login", "session_member", "session_rests", "session_unreadable",

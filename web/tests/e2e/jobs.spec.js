@@ -304,6 +304,38 @@ test.describe('a queue on hold', () => {
   });
 });
 
+test.describe('a queue that a refused upload holds', () => {
+  test.use({ scenario: 'refused' });
+
+  test('says everywhere why nothing starts and what helps', async ({ page, app }) => {
+    await app.go('/');
+    const hold = notice(page, "No video starts: archive.org's spam check refused an upload");
+    await expect(hold).toContainText('info@archive.org');
+    await expect(hold).toContainText('does not go on by itself');
+    // Every reason for which jobs wait has a notice of its own.
+    await expect(notice(page, 'One job waits')).toHaveCount(2);
+    await expect(
+      page.getByText('After a bot check or a refusal, yours is not used for a while.')
+    ).toBeVisible();
+    await expect(page.getByText('The first of them goes on by itself at')).toHaveCount(2);
+    await app.go('/jobs');
+    await expect(
+      notice(page, "The queue is on hold: archive.org's spam check refused this upload.")
+    ).toBeVisible();
+    await expect(
+      page.getByText('No job starts until the refused upload is tried again or cancelled.')
+    ).toHaveCount(3);
+    await link(page, 'Next in line').click();
+    await expect(page.getByText('After that this one goes on by itself.')).toBeVisible();
+    await app.go(`/jobs/${jobId(4)}`);
+    await expect(notice(page, 'archive.org is too busy to take uploads right now.')).toContainText(
+      'The next try is at'
+    );
+    await app.go(`/jobs/${jobId(1)}`);
+    await expect(page.getByText('It does not go on by itself.')).toBeVisible();
+  });
+});
+
 test.describe('an empty server', () => {
   test.use({ scenario: 'empty' });
 

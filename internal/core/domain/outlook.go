@@ -20,3 +20,13 @@ type QueueOutlook struct {
 	// every upload back, and every job but new recordings from starting, or is empty.
 	SpamHold string
 }
+
+// StopCount counts the jobs that stand still in one state for one reason.
+type StopCount struct {
+	State JobState
+	// Kind is the error kind of the jobs.
+	Kind  string
+	Count int
+	// NextAt is when the first of them runs again; it is zero for jobs that do not.
+	NextAt time.Time
+}

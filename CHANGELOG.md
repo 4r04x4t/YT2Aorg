@@ -154,6 +154,20 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   verdict: which upload was refused, what archive.org answered, what waits on the disk, how much room is left and for
   how many hours, and how to decide. The bot tells the administrators when that begins and ends, and warns when the room
   gets less than 12 hours or 10 GB and when it is used up.
+- Whenever something stops or pauses, every place says why, what you can do, and when it goes on by itself or that it
+  does not: `archive`, `jobs run`, `jobs list`, `jobs show`, `serve` at its end, the output with `--json` (`cause`,
+  `action`, `goes_on`), the log (`reason`, `help`, `goes_on`), the web interface, the Telegram bot, and the screen and
+  `report.txt` of the Google Colab notebook. [Why it stops](docs/user/why-it-stops.md)
+  ([magyarul](docs/user/why-it-stops.hu.md)) lists every reason.
+- While archive.org's spam check holds the whole queue, the overview, every waiting job, `jobs list`, `/queue` and the log
+  say so. Before, only the refused job did.
+- An upload that waits because archive.org is too busy says so everywhere, with the time of the next try.
+- The advice fits the place where it is read: a job that waits is not to be retried, `jobs run` promises nothing for the
+  time after its end, `archive` does not speak of jobs that it does not have, and both name the time of the next try when
+  it is known. `jobs show` says so when the full disk, the keys or the cookies file hold the whole queue.
+- While the server tries again every minute after such a problem, the log explains it once.
+- The web overview names the reasons for which jobs wait or have stopped.
+- The Colab notebook says for how long the session runs, and at the next start that the last one was cut off.
 Archiving:
 
 - `yt2aorg archive <url>...` archives videos, playlists and channels from any site yt-dlp supports to the Internet Archive in
@@ -317,6 +331,13 @@ Routes to video sites:
 
 ### Fixed
 
+- "Too many requests" (HTTP 429, HTTP 403 and similar answers) is no longer called a bot check. It is `rate_limited`, and
+  the site is left alone in the same way.
+- A program such as yt-dlp that disappears during a run is named (`tool_missing`), and is not "an unexpected problem".
+- `yt2aorg archive --json` no longer ends with "Nothing waits any more" after a block has left videos, and `jobs run --json`
+  has a last line also after a technical problem.
+- The message of a running job in Telegram no longer stays at "Downloading" when the server is stopped, and a job that
+  the spam check refused no longer offers its retry command.
 Uploads and the queue:
 
 - A recording, or an upload of separate streams, that was cut off no longer counts as the archived video. `jobs add`, the bot and

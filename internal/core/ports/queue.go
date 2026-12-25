@@ -29,3 +29,10 @@ type JobPostpone interface {
 	// stream keeps that reason, and no job loses an attempt.
 	PostponeJobs(ctx context.Context, ids []string, notBefore time.Time, kind, message string) (int64, error)
 }
+
+// StopCounter is implemented by a job store that can tell why its jobs stand still.
+type StopCounter interface {
+	// CountStops counts the jobs of filter that wait for a later time, or that are
+	// blocked or failed, by the reason that is stored with them.
+	CountStops(ctx context.Context, filter domain.JobFilter) ([]domain.StopCount, error)
+}

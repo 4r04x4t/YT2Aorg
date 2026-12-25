@@ -15,6 +15,13 @@
       (server?.queue === 'held' && page === 'job') ||
       (server?.hold === 'archive_keys' && page === 'keys')
   );
+  const advice = $derived(
+    !session.isAdmin
+      ? 'web.banner.on_hold.user'
+      : server?.hold === 'archive_spam'
+        ? 'web.problem.archive_spam.step'
+        : `web.notice.${server?.hold}.step`
+  );
 </script>
 
 {#if server?.queue === 'paused' && !quiet}
@@ -30,6 +37,7 @@
     severity="error"
     title={t('web.banner.held', { reason: afterColon(t(`web.problem.${server.hold}.reason`)) })}
   >
+    <p>{t(advice)}</p>
     {#if session.isAdmin && server.hold === 'archive_keys'}
       <p><a href="/settings/archive-keys">{t('web.notice.archive_keys.action')}</a></p>
     {/if}

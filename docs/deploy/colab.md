@@ -112,7 +112,30 @@ open source code there reads.
 **The site wants to know whether you are a robot.** YouTube often asks that on the computers of
 Google and other hosts. The program stops asking the site and says how long to wait. During that time no
 step asks it again, not even for a plan or for the videos of a channel. A new session only knows of the
-pause with step 3. Wait that long, or use a computer at home. Do not look for ways around it.
+pause with step 3. Wait that long. Such videos are better archived from your own server or a computer at
+home. Do not look for ways around it.
+
+**archive.org's spam check refused an upload.** No other video starts, because every further upload could make
+that worse. Send the answer that step 4 shows to info@archive.org. Running step 4 again does not help. For the
+other videos begin with a new computer (*Runtime > Disconnect and delete runtime*), without step 3 and without the
+link of that video.
+
+**archive.org is too busy.** The line below step 4 says so and names the time of the next try. The upload waits
+and goes on by itself while the session lasts.
+
+**archive.org accepted a file and does not list it.** Open the item a day later. If the file is still missing, ask
+info@archive.org.
+
+**The keys are not accepted any more.** Create new ones, correct them under *Secrets*, then run step 2 and step 4.
+
+**The copy of the list cannot be written.** Archiving goes on, and the copy is tried again after the next step of a
+video. Look whether your Google Drive is full.
+
+**The session ended.** Google does not say so before. After steps 1 to 4 the notebook tells when the last session was
+cut off, if step 3 was used.
+
+[Why it stops, and when it goes on](../user/why-it-stops.md) lists every reason. `report.txt` holds the reason, what
+you can do and when it goes on for every video that was not archived, and why each run ended.
 
 **A video is "already on archive.org", but I want to keep it.** If it is only in `test_collection`,
 archive.org deletes it there after about 30 days. Then archive it again with another collection. Only the

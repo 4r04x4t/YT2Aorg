@@ -163,6 +163,12 @@ These `telegram` settings also apply to the web interface, together with the bot
 `max_pending_previews`, `max_queued_jobs`, `max_entries_per_link`, `max_concurrent_resolves`,
 `resolve_timeout`, `preview_ttl` and `allow_generic_urls`.
 
+## Reasons in the log
+
+A line about a job that waits or stops has the fields `error_kind`, `reason`, `help` and `goes_on`: the name of the
+reason, the cause, what you can do, and when it goes on by itself. [Why it stops, and when it goes
+on](user/why-it-stops.md) lists all of them. No keys, cookies or addresses of videos are in these lines.
+
 ## Workers and speed
 
 `yt2aorg serve` runs `threads.downloads` workers for videos and `threads.live` more workers for live

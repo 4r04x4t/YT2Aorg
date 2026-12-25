@@ -24,6 +24,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -249,7 +250,7 @@ func (w *wiring) newYtDlp(
 ) (*ytdlp.Runner, error) {
 	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
 	if err != nil {
-		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
+		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w: %w", domain.ErrToolMissing, err)
 	}
 	workDir, err := w.workDir(cfg, paths)
 	if err != nil {

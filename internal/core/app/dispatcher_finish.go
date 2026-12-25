@@ -368,6 +368,7 @@ func (d *Dispatcher) failAt(ctx context.Context, job domain.Job, retryAt time.Ti
 	if err != nil {
 		return err
 	}
+	job.NotBefore = retryAt
 	d.logJobState(job, domain.JobQueued)
 	d.tellLongWait(ctx, job, retryAt)
 	return nil
@@ -387,6 +388,7 @@ func (d *Dispatcher) deferJob(ctx context.Context, job domain.Job, notBefore tim
 func (d *Dispatcher) putBack(ctx context.Context, job domain.Job, notBefore time.Time) error {
 	err := d.persist(ctx, func(ctx context.Context) error { return d.Store.Defer(ctx, job, notBefore) })
 	if err == nil {
+		job.NotBefore = notBefore
 		d.logJobState(job, domain.JobQueued)
 	}
 	return err
@@ -417,6 +419,11 @@ func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error
 	job.ErrorMessage = context.Canceled.Error()
 	if err := ignoreLeaseLost(d.deferJob(ctx, job, job.NotBefore)); err != nil {
 		return fmt.Errorf("release cancelled job: %w", err)
+	}
+	if job.NotBefore.Sub(d.now()) < toldWait { // otherwise deferJob has told it
+		ctx, cancel := outcomeContext(ctx)
+		defer cancel()
+		d.tellWaiting(ctx, job, job.NotBefore)
 	}
 	return nil
 }

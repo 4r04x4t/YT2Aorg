@@ -27,22 +27,11 @@ import hashlib
 LINKS, SETTINGS, PLANNED, REPORT = (HOME / name for name in ("links.txt", "settings.json", "planned.json", "report.txt"))
 # The form as it comes from GitHub.
 FRESH = {"collection": "test_collection", "allow_whole_channel": False, "comments": "all", "chat": "messages", "limit": 10, "look_at_every_video": False}
-# Explanations that fit this notebook better than those of the program.
-ADVICE = {
-    "bot_check": [[advice.bot_check]],
-    "age_restricted": [[advice.age_restricted]],
-    "session_age": [[advice.age_restricted]],
-    "session_login": [[advice.login]],
-    "session_member": [[advice.members_only]],
-    "members_only": [[advice.members_only]],
-    "private_content": [[advice.private]],
-    "access_unverified": [[advice.access_unverified]],
-    "access_unclear": [[advice.access_unverified]],
-    "live_not_finished": [[advice.live]],
-    "archive_keys": [[advice.archive_keys]],
-    "archive_access": [[advice.archive_access]],
-    "needs_space": [[advice.needs_space]],
-}
+# What to do about every reason that the program names, and when it goes on.
+STOPS = json.loads([[stops]])
+# Running this step again changes nothing about these videos.
+NEVER = {"members_only", "subscribers_only", "private_content", "archive_spam", "archive_refused", "identifier_taken",
+         "item_uncertain", "needs_space", "age_restricted", "session_age", "session_login", "session_member"}
 # Why the work ended. The program says it too, but for people who use it in a terminal.
 ENDS = {
     "waits": [[end.waits]],
@@ -50,6 +39,7 @@ ENDS = {
     "waits live_not_finished": [[end.waits_live]],
     "held archive_keys": [[end.held_archive_keys]],
     "refused": [[end.refused]],
+    "refused archive_access": [[end.refused]],
     "stopped": [[end.stopped]],
     "taken_over": [[drive.taken_over]],
 }
@@ -109,9 +99,11 @@ def follow(arguments, environment=None):
             # The end says it too, and the plan in words that fit this notebook.
             if reason not in ("bot_check", "listing") and not (environment and reason == "limit"):
                 print(news["text"])
+            if environment and reason == "backup_failed":
+                write_report("problem", "", news["text"])
             return
         results.append(news)
-        if environment and news["status"] in ("done", "blocked", "failed"):
+        if environment and reason != "already_archived":
             note(news)
         if reason == "already_archived":
             existing.append(news)
@@ -125,13 +117,8 @@ def follow(arguments, environment=None):
                 print("  " + [[advice.cut_off_drive]])
             if environment:
                 print("  " + [[advice.cut_off_mine]])
-        elif reason in ADVICE:
-            print([[archive.not_now]].format(name=name))
-            print("  " + ADVICE[reason])
         else:
-            print(news["text"])
-            if "hint" in news:
-                print("  " + news["hint"])
+            print("\n  ".join(explain(news)))
         if "item_url" in news:
             print("  " + news["item_url"])
 
@@ -148,26 +135,91 @@ def follow(arguments, environment=None):
     }
     if end.get("reason") in ("work directory", "disk_full"):
         raise disk_is_full()
+    if end.get("status") == "failed":
+        raise Stop(STOPS["notebook.failed"].format(reason=end.get("detail", end["text"])))
     if not end or end["status"] in refusals:
         raise Stop(refusals.get(end.get("status"), [[run.failed]].format(code=code)))
     return results, {**end, "more": any(more)}
 
 
+def explain(news):
+    """Returns why a video was not archived, what helps, and when it goes on."""
+    reason, name = news.get("reason"), news.get("title") or news.get("identifier") or news.get("url", "")
+    if not reason or news["status"] == "done":
+        return [news["text"]]
+    lines = [news["text"]]
+    if "`yt2aorg" in news["text"] or ": yt2aorg" in news["text"]:  # nobody can enter a command here
+        lines = [[[archive.not_now]].format(name=name), news.get("cause", "")]
+    if reason in ("archive_spam", "archive_refused", "upload_unlisted", "unknown") and news.get("detail"):
+        lines.append(STOPS["notebook.answer"].format(reason=news["detail"]))
+    lines.append(STOPS.get(reason, STOPS["unknown"]))
+    if news["status"] == "later":
+        lines.append(STOPS["when.step_later"])
+    elif news["status"] == "skipped" and reason not in ("live_not_finished", "stream_not_started"):
+        lines.append(STOPS["when.over"])
+    else:
+        lines.append(STOPS["when.step_never" if reason in NEVER else "when.step"])
+    return [line for line in lines if line]
+
+
+def write_report(status, address, text):
+    """Adds one line to the report, which is kept with the list."""
+    with REPORT.open("a", encoding="utf-8") as report:
+        report.write("\t".join([time.strftime("%Y-%m-%d %H:%M"), status, address, " ".join(text.split())]) + "\n")
+
+
 def note(news):
     """Keeps a result for later sessions."""
-    text = news["text"]
+    text = " ".join(explain(news))
     if news.get("reason") in ("item_ownership_unverified", "incomplete_item") and "job" in news:
         unproven[news["identifier"]] = news["job"]
-        text = [[advice.cut_off]]
+        text = " ".join([[[advice.cut_off]], STOPS["item_ownership_unverified"], STOPS["when.step"]])
     if news["status"] == "done":
         completed.add(news.get("identifier"))
         plan = read_notes(PLANNED)
         if plan:
             PLANNED.write_text(json.dumps({**plan, "left": plan["left"] - 1}))
-    with REPORT.open("a", encoding="utf-8") as report:
-        report.write("\t".join([time.strftime("%Y-%m-%d %H:%M"), news["status"],
-                                news.get("item_url") or news.get("url", ""), text]) + "\n")
+    write_report(news["status"], news.get("item_url") or news.get("url", ""), text)
     save_to_drive()
+
+
+def begin_report():
+    """Notes that a run begins. Tells when the last one was cut off: it has no line about its end."""
+    lines = [line.split("\t") for line in REPORT.read_text(encoding="utf-8").splitlines()] if REPORT.exists() else []
+    runs = [line for line in lines if len(line) > 3 and line[1] in ("began", "ended")]
+    if runs and runs[-1][1] == "began":
+        text = STOPS["notebook.saved_off"].format(time=lines[-1][0])
+        print(text)
+        write_report("ended", "", text)
+    with LOG.open(encoding="utf-8") as log:
+        began = time.strptime(log.readline()[:19], "%Y-%m-%d %H:%M:%S")
+    minutes = max(int(time.time() - time.mktime(began)) // 60, 0)
+    limit = STOPS["notebook.limit"].format(hours=minutes // 60, minutes=minutes % 60)
+    print(limit)
+    write_report("began", "", STOPS["notebook.began"] + " " + limit)
+    save_to_drive()
+
+
+def end_report(text):
+    """Notes why a run has ended."""
+    write_report("ended", "", text)
+    save_to_drive()
+
+
+def why_ended(end):
+    """Returns why the work ended although videos are left, what helps, and when it goes on."""
+    minutes, reason = -(-end.get("wait_seconds", 0) // 60), end.get("reason", "")
+    if reason == "archive_spam":
+        return " ".join([[[end.held_spam]], STOPS[reason], STOPS["notebook.spam"]])
+    name = f"{end['status']} {reason}".strip()
+    text = ENDS.get(name, None if reason in STOPS else ENDS.get(end["status"], end["text"]))
+    known = text is not None
+    text = (text if known else end.get("cause", end["text"])).format(hours=minutes // 60, minutes=minutes % 60)
+    if name == "waits bot_check" or not known:
+        text += " " + STOPS[reason]
+    if not known:
+        text += " " + STOPS["when.step_in" if minutes else "when.step"].format(hours=minutes // 60, minutes=minutes % 60)
+    return text
 
 
 def read_notes(file):
@@ -301,7 +353,7 @@ def show_plan(arguments):
     waits = end.get("reason") == "bot_check"
     if waits:
         minutes = -(-end["wait_seconds"] // 60)
-        print("\n" + [[plan.bot_check]].format(hours=minutes // 60, minutes=minutes % 60))
+        print("\n" + [[plan.bot_check]].format(hours=minutes // 60, minutes=minutes % 60) + " " + STOPS["bot_check"])
     return {
         # The upload takes the same videos: as many of the list as were looked at now.
         "left": plan.get("taken", 0), "more": end["more"],
@@ -313,7 +365,12 @@ def show_plan(arguments):
 
 def work(arguments):
     """Archives what waits in the queue and sums up."""
-    results, end = follow(arguments, keys.environment())
+    begin_report()
+    try:
+        results, end = follow(arguments, keys.environment())
+    except BaseException as problem:
+        end_report(str(problem) or type(problem).__name__)
+        raise
     done = [news for news in results if news["status"] == "done"]
     problems = sum(news["status"] in ("blocked", "failed") for news in results)
     print("\n" + [[summary.head]].format(videos=len(done)))
@@ -333,17 +390,18 @@ def work(arguments):
             last.append([[end.cut_off]])
         if end["more"]:
             last.append([[end.more]])
-        print("\n" + (" ".join(last) or [[end.finished]]))
-        save_to_drive()
+        text = " ".join(last) or [[end.finished]]
+        print("\n" + text)
+        end_report(text)
         return
     if end["status"] == "refused":
         kept = read_notes(SETTINGS)
         kept.pop("collection", None)  # the next run must not go on with it
         SETTINGS.write_text(json.dumps(kept))
         save_to_drive()
-    minutes = -(-end.get("wait_seconds", 0) // 60)
-    reason = f"{end['status']} {end.get('reason', '')}".strip()
-    print("\n" + ENDS.get(reason, ENDS.get(end["status"], end["text"])).format(hours=minutes // 60, minutes=minutes % 60))
+    text = why_ended(end)
+    print("\n" + text)
+    end_report(text)
 
 
 def archive():

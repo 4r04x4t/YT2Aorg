@@ -17,6 +17,9 @@ const (
 	// pausedKind and pausedMessage are what a job carries that waits for a paused site.
 	pausedKind    = "bot_check"
 	pausedMessage = "site requests are paused"
+	// rateLimitedKind is the kind of a job whose site wants fewer requests. The
+	// others of the site wait as pausedKind.
+	rateLimitedKind = "rate_limited"
 )
 
 // PauseSweep deals with all videos of a paused site together. archive.org is searched

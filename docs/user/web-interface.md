@@ -170,6 +170,8 @@ them and switches them; [Routes](../config.md#routes) says how to set them up.
 | The server was restarted and the page is gone | `yt2aorg serve` ends when its window is closed | Install it as a service (step 1); then it starts by itself |
 | "archive.org refused an upload: nothing is sent until you decide" | Its spam check holds everything back. Live streams are still recorded and wait on the disk | Follow [these steps](../deploy/server.md#archiveorg-takes-an-upload-for-spam). The page names the upload, what waits and the commands, and warns before the disk is full |
 | "The disk of the server is full" | The queue waits, and videos that are downloaded already are still uploaded | Free up space, or [download to another disk](../deploy/server.md#downloads-on-another-disk) |
+| "No video starts: archive.org's spam check refused an upload" | Every further upload could make it worse, so the queue waits for you | Send archive.org's answer to info@archive.org, then try that job again or cancel it |
+| Any other reason why a job waits or has stopped | The page of the job names the cause, the next step and when it goes on | See [Why it stops, and when it goes on](why-it-stops.md) |
 | Keys, queue and channels are gone | The service has its own folder | See [the next section](#from-a-server-started-by-hand-to-a-service) |
 
 ## From a server started by hand to a service

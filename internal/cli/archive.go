@@ -333,9 +333,12 @@ func (u *ui) printResult(w io.Writer, r app.Result) {
 		line += "  (" + u.reasonText(r.Err) + ")"
 	}
 	_, _ = fmt.Fprintln(w, sanitize(line))
-	if key := resultHint(r); key != "" {
+	key := resultHint(r)
+	u.printCause(w, r, key != "")
+	if key != "" {
 		_, _ = fmt.Fprintln(w, "           "+u.t("cli.hint", "text", u.hintText(key, r)))
 	}
+	u.printWhen(w, r)
 	u.printExtras(w, r)
 	if r.Status == app.StatusPlanned {
 		printMetadata(w, r.Metadata)
@@ -369,6 +372,7 @@ func hintKey(err error) string {
 		cause error
 		key   string
 	}{
+		{domain.ErrRateLimited, "cli.hint.rate_limited"}, // comes before the error it wraps
 		{domain.ErrBotCheck, "cli.hint.bot_check"},
 		{domain.ErrAgeRestricted, "cli.hint.age_restricted"},
 		{domain.ErrAccessUnverified, "cli.hint.access_unverified"},

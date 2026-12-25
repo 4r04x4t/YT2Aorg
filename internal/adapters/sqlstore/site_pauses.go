@@ -31,7 +31,7 @@ func (s *Store) StartWaitingJobs(ctx context.Context, now time.Time, match func(
 	}
 	for _, id := range waiting {
 		if _, err := s.db.ExecContext(ctx, `UPDATE jobs SET not_before = ?, updated_at = ?
-			WHERE id = ? AND state = 'queued' AND error_kind = 'bot_check'`,
+			WHERE id = ? AND state = 'queued' AND error_kind IN ('bot_check', 'rate_limited')`,
 			timeValue(now), timeValue(s.now()), id); err != nil {
 			return nil, fmt.Errorf("start waiting job: %w", err)
 		}
@@ -41,7 +41,7 @@ func (s *Store) StartWaitingJobs(ctx context.Context, now time.Time, match func(
 
 func (s *Store) botCheckedJobs(ctx context.Context, now time.Time, match func(url string) bool) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, url FROM jobs
-		WHERE state = 'queued' AND error_kind = 'bot_check' AND julianday(not_before) > julianday(?)`, timeValue(now))
+		WHERE state = 'queued' AND error_kind IN ('bot_check', 'rate_limited') AND julianday(not_before) > julianday(?)`, timeValue(now))
 	if err != nil {
 		return nil, fmt.Errorf("list waiting jobs: %w", err)
 	}

@@ -33,7 +33,7 @@
   "bot.reason_item_busy": "A kiszolgálón egy másik yt2aorg parancs éppen archiválja ezt a videót, vagy most küldte el az archive.org-nak.",
   "bot.step_item_busy": "Nincs teendője. A feladat magától újra megnézi.",
   "cli.reason.dry_run_plan": "ez csak próbafutás volt; semmi sem került feltöltésre",
-  "cli.reason.site_paused": "a(z) {site} webhely robotellenőrzést kért, ezért eddig senki sem kérdezi: {time}; utána adja hozzá újra ezt a csatornát vagy listát",
+  "cli.reason.site_paused": "a(z) {site} webhely robotellenőrzést kért, vagy kevesebb kérést szeretne, ezért eddig senki sem kérdezi: {time}; utána adja hozzá újra ezt a csatornát vagy listát",
   "cli.jobs.refused": "Nem került sorba: {url}\n  Oka: {reason}",
   "cli.jobs.exists_refused": "Nem került sorba: a(z) {url} hivatkozáshoz már tartozik a(z) {id} feladat, amely elakadt, és magától nem fut újra.\n  Ok: az archive.org nem fogad új elemet az Ön fiókjától ebben a gyűjteményben: {collection}\n  Ha a gyűjtemény minden videóját másikba tenné, például ebbe: opensource_movies, futtassa: yt2aorg jobs change-collection {collection} opensource_movies",
   "cli.hint.archive_access_job": "az archive.org-fiókja nem tehet új elemet ebbe a gyűjteménybe: {collection}. Ha minden videóját másikba tenné, például ebbe: opensource_movies, futtassa: yt2aorg jobs change-collection {collection} opensource_movies. Vagy kérjen hozzáférést az archive.org-tól, utána futtassa: yt2aorg jobs retry {id}",

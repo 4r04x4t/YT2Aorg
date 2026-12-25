@@ -177,6 +177,9 @@ const (
 	EventArchived EventKind = "archived"
 	// EventPausing begins the pause between two videos, which lasts for Wait.
 	EventPausing EventKind = "pausing"
+	// EventArchiveBusy tells that the upload under way waits, because archive.org is
+	// overloaded, and asks again after Wait.
+	EventArchiveBusy EventKind = "archive_busy"
 	// EventWarning reports something that is left out although archiving goes
 	// on, such as a subtitle that could not be fetched. Only Detail is set.
 	EventWarning EventKind = "warning"
@@ -198,7 +201,7 @@ type Event struct {
 	Count, Total int
 	// Position is the number of the video in a run of several, and Of their number.
 	Position, Of int
-	// Wait belongs to EventPausing.
+	// Wait belongs to EventPausing and EventArchiveBusy.
 	Wait time.Duration
 	// LiveFromStart and FirstCapturedAt describe live coverage. They are
 	// meaningful when a recorder reports EventDone.

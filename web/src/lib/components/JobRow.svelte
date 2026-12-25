@@ -12,7 +12,12 @@
   const time = $derived(job.finished_at ?? job.started_at ?? job.created_at);
   const problem = $derived(explain(job, session.isAdmin, hasText));
   const later = $derived(waiting(job, status.server, Date.now()));
-  const plan = $derived(later?.time ? t(later.key, { time: moment(later.time) }) : null);
+  /** Its turn needs no words, but everything else that keeps a job from starting does. */
+  const plan = $derived.by(() => {
+    if (later?.time) return t(later.key, { time: moment(later.time) });
+    if (later && later.key !== 'web.job.waiting') return t(later.key);
+    return ['blocked', 'failed'].includes(job.state) ? t('web.job.never') : null;
+  });
 </script>
 
 <li>
@@ -24,7 +29,8 @@
     </span>
     {#if isActive(job)}
       <JobProgress {job} />
-    {:else if problem}
+    {/if}
+    {#if problem}
       <span class="muted small reason">{t(problem.reason)}</span>
     {/if}
     {#if plan}<span class="muted small">{plan}</span>{/if}

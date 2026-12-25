@@ -76,6 +76,9 @@ type JobOptions struct {
 	// DownSince is when archive.org stopped to answer look-ups for this job. It is zero
 	// after any other answer and after a retry.
 	DownSince time.Time `json:"down_since,omitzero"`
+	// ArchiveBusyUntil is when the upload under way asks the overloaded archive.org
+	// again. It counts only while the job runs and the time is not over.
+	ArchiveBusyUntil time.Time `json:"archive_busy_until,omitzero"`
 }
 
 // Durable returns a job snapshot without machine-local credentials.

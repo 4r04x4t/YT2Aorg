@@ -41,8 +41,8 @@ func (w *wiring) reviewWaitingJobs(
 		logger.Warn("cannot read which sites are paused", "error_type", fmt.Sprintf("%T", err))
 	}
 	for _, pause := range pauses {
-		logger.Warn("queue still paused: the site asked for a bot check", "site", pause.Site,
-			"until", pause.Until.UTC().Format(time.RFC3339))
+		logger.Warn("queue still paused: the site asked for a bot check or for fewer requests", "site", pause.Site,
+			"until", pause.Until.UTC().Format(time.RFC3339), "help", app.PauseHelp())
 	}
 }
 

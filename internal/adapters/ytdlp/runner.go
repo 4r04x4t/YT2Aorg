@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/childenv"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
@@ -143,6 +144,9 @@ func (r *Runner) run(ctx context.Context, c runCall) ([]byte, error) {
 	}
 
 	if err := cmd.Start(); err != nil {
+		if _, missing := exec.LookPath(cmd.Path); missing != nil {
+			err = fmt.Errorf("%w: %w", domain.ErrToolMissing, err)
+		}
 		return nil, fmt.Errorf("start yt-dlp: %w", err)
 	}
 	if c.onStart != nil {

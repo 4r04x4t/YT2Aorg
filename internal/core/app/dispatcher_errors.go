@@ -69,13 +69,20 @@ func (d *Dispatcher) logJobState(job domain.Job, state domain.JobState) {
 	if d.Logger == nil {
 		return
 	}
-	d.Logger.Info(
-		"job state changed",
+	args := []any{
 		"job_id", job.ID,
 		"state", state,
 		"site", logSite(job.URL),
 		"identifier", job.Identifier,
-	)
+	}
+	job.State = state
+	if state == domain.JobQueued && job.ErrorKind != "" {
+		args = append(args, "error_kind", job.ErrorKind)
+		if !holdsQueue(job.ErrorKind) { // tried again every minute; the line about the hold explains it once
+			args = append(args, d.inWords(job)...)
+		}
+	}
+	d.Logger.Info("job state changed", args...)
 }
 
 // logJobOutcome reports a job that ended failed or blocked at a level that
@@ -94,11 +101,16 @@ func (d *Dispatcher) logJobOutcome(job domain.Job) {
 		"error_kind", job.ErrorKind,
 		"attempts", job.Attempts,
 	}
+	args = append(args, d.inWords(job)...)
 	switch job.State {
 	case domain.JobFailed:
 		d.Logger.Error("job failed", args...)
 	case domain.JobBlocked:
 		d.Logger.Warn("job blocked", args...)
+	case domain.JobNeedsSession:
+		d.Logger.Warn("job waits for a login", args...)
+	case domain.JobSkipped:
+		d.Logger.Info("job skipped", args...)
 	}
 }
 
@@ -112,15 +124,19 @@ func (d *Dispatcher) logArchiveWait(job domain.Job, kind string, nextRun time.Ti
 	if d.Logger == nil {
 		return
 	}
-	d.Logger.Warn(
-		"job waits for the archive",
+	args := []any{
 		"job_id", job.ID,
 		"site", logSite(job.URL),
 		"identifier", job.Identifier,
 		"error_kind", kind,
 		"attempts", max(job.Attempts-1, 0),
 		"next_run", nextRun,
-	)
+	}
+	job.State, job.NotBefore, job.ErrorKind = domain.JobQueued, nextRun, ArchiveBusyKind
+	if kind == ArchiveBusyPartialKind {
+		job.ErrorKind = ArchiveBusyPartialKind
+	}
+	d.Logger.Warn("job waits for the archive", append(args, d.inWords(job)...)...)
 }
 
 // logJobFailure reports that the dispatcher could not handle a job, for
@@ -198,8 +214,10 @@ type jobErrorName struct {
 func jobErrorKinds() []jobErrorName {
 	return []jobErrorName{
 		{domain.ErrAlreadyArchived, "already_archived"},
-		{domain.ErrBotCheck, "bot_check"},
-		{errTwitchBusy, "bot_check"},
+		{domain.ErrRateLimited, rateLimitedKind}, // it wraps ErrBotCheck
+		{domain.ErrBotCheck, pausedKind},
+		{errTwitchBusy, rateLimitedKind},
+		{domain.ErrToolMissing, "tool_missing"},
 		{domain.ErrRouteDown, routeDownKind},
 		{domain.ErrRouteNotAllowed, routeNotAllowedKind},
 		{domain.ErrRoutesForbidden, routesForbiddenKind},
