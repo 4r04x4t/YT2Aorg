@@ -98,18 +98,66 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	case result.Status == StatusBlocked:
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
+	case archiveBusy(result):
+		job.ErrorKind = archiveWaitKind(leased, result.Err)
+		return d.waitForArchive(ctx, job, requeuedKind(leased, job.ErrorKind))
 	case result.Status == StatusFailed && result.Err == nil:
 		result.Err = errors.New("archive failed without a reason")
 		job.ErrorKind = jobErrorKind(result.Err)
 		job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
 	}
+	return d.failOrRetry(ctx, job, requeuedKind(leased, job.ErrorKind))
+}
 
+// failOrRetry ends a job whose attempts are used up as failed, and queues any
+// other job again as requeueKind.
+func (d *Dispatcher) failOrRetry(ctx context.Context, job domain.Job, requeueKind string) error {
 	if job.Attempts >= d.maxAttempts() {
 		job.State = domain.JobFailed
 		return d.complete(ctx, &job)
 	}
-	job.ErrorKind = requeuedKind(leased, job.ErrorKind)
+	job.ErrorKind = requeueKind
 	return d.retry(ctx, job)
+}
+
+// archiveBusyRecheck is the shortest pause of a job after the Internet Archive
+// was too busy for its upload. The upload itself already waited for a long
+// time, and the next run downloads the video again, so there is no hurry.
+const archiveBusyRecheck = time.Hour
+
+// archiveBusy reports whether the run failed only because the Internet Archive
+// took no upload.
+func archiveBusy(result Result) bool {
+	return result.Status == StatusFailed && errors.Is(result.Err, domain.ErrArchiveBusy)
+}
+
+// archiveWaitKind is the kind of a job that waits for the busy archive. leased
+// is the job as its run left it. A video job that was already sending files
+// may have left a part of its item behind, unless the archive took none of
+// them: the next run stops in front of such an item, so the kind must not
+// promise that the job goes on by itself. A live job does go on, with the
+// segments it saved.
+func archiveWaitKind(leased domain.Job, cause error) string {
+	sending := leased.State == domain.JobUploading || leased.State == domain.JobVerifying
+	if leased.Kind == domain.JobLive || !sending || errors.Is(cause, domain.ErrNothingUploaded) {
+		return ArchiveBusyKind
+	}
+	return ArchiveBusyPartialKind
+}
+
+// waitForArchive queues the job again as requeueKind for a later time. A busy
+// archive is not the job's fault, so the run uses up no attempt and the job
+// never fails for it, however long the archive stays busy. job.ErrorKind says
+// why it waits.
+func (d *Dispatcher) waitForArchive(ctx context.Context, job domain.Job, requeueKind string) error {
+	cause := job.ErrorKind
+	job.ErrorKind = requeueKind
+	retryAt := d.now().Add(archiveBusyRecheck + d.jitter(d.backoffBase()))
+	if err := d.deferJob(ctx, job, retryAt); err != nil {
+		return err
+	}
+	d.logArchiveWait(job, cause, retryAt)
+	return nil
 }
 
 // finishDataCap defers a job to the next period, unless even an unused period
@@ -231,6 +279,7 @@ func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
 		return fmt.Errorf("complete job: %w", err)
 	}
 	d.logJobState(*job, job.State)
+	d.logJobOutcome(*job)
 	if d.Notifier != nil {
 		if err := d.Notifier.Complete(ctx, job); err != nil {
 			d.logNotificationError(job.ID, err)

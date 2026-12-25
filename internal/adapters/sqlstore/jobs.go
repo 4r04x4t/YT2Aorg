@@ -342,7 +342,23 @@ func (s *Store) Defer(ctx context.Context, job domain.Job, notBefore time.Time) 
 	return leaseResult("defer job", result, err)
 }
 
-// Retry makes a non-active job runnable again with a fresh attempt budget.
+// stoppedAtItem is true, in SQL, for a job that is blocked in front of an item
+// of the archive. The kinds are the ones the dispatcher stores for
+// domain.ErrItemOwnershipUnverified and domain.ErrIncompleteItem. A video job
+// with the second one only looked at the item and sent nothing there; a live
+// job keeps what it has.
+const stoppedAtItem = `state = 'blocked' AND (error_kind = 'item_ownership_unverified'
+	OR (error_kind = 'incomplete_item' AND kind = 'video'))`
+
+// Retry makes a non-active job runnable again with a fresh attempt budget. The
+// job keeps its identifier: it names the item in messages, and it keeps the
+// next run from touching an item that an earlier run may have left behind.
+// Only a job that is blocked in front of an item forgets it, so that the next
+// run asks the archive afresh what is there. After an ownership block the
+// retry is the owner's word that the item was looked at. After a block for an
+// item without a video the stored identifier is only what the job saw, and
+// keeping it would stop the next run for ownership although the owner has
+// just dealt with the item.
 func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
 	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -372,8 +388,12 @@ func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error
 	if unfinished > 0 {
 		return fmt.Errorf("%w: %s", domain.ErrJobAlreadyQueued, id)
 	}
+	// Every right-hand side sees the row as it was, so the CASE reads the state
+	// and the error kind that this statement replaces.
 	result, err := tx.ExecContext(ctx, `UPDATE jobs
 		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
+			identifier = CASE WHEN `+stoppedAtItem+` THEN '' ELSE identifier END,
+			item_url = CASE WHEN `+stoppedAtItem+` THEN '' ELSE item_url END,
 			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
 		WHERE id = ? AND state IN ('done', 'failed', 'skipped', 'blocked', 'cancelled')`,
 		timeValue(notBefore.UTC()), timeValue(now), id)

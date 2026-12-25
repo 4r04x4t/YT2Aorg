@@ -205,7 +205,9 @@ func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
 	for _, tt := range []struct {
 		lang, kind, message string
 		state               domain.JobState
-		want, unwanted      string
+		// showOnly is set where `jobs add` has nothing to say about the reason.
+		showOnly       bool
+		want, unwanted string
 	}{
 		{lang: "en", kind: "stream_not_started", message: "raw", want: "retry the job if it still takes place", unwanted: "raw"},
 		{lang: "hu", kind: "stream_not_started", message: "raw", want: "24 órán belül sem kezdődött el", unwanted: "raw"},
@@ -217,15 +219,42 @@ func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
 			message: "data cap reached: the video needs about 6000000000 bytes for its download and upload, the whole cap is 5000000000 bytes per period"},
 		{lang: "hu", kind: "data_cap", message: "data cap reached: need 9 bytes, 1 left", want: "need 9 bytes"},
 		{lang: "hu", kind: "needs_space", message: "disk is full", want: "disk is full"},
-		{lang: "hu", kind: "live_not_finished", state: domain.JobQueued, message: "network unreachable", want: "network unreachable"},
+		{lang: "hu", kind: "live_not_finished", state: domain.JobQueued, showOnly: true,
+			message: "network unreachable", want: "network unreachable"},
+		{lang: "en", kind: "item_ownership_unverified", message: "raw", unwanted: "raw",
+			want: "look at the item on archive.org, then run: yt2aorg jobs retry job-1"},
+		{lang: "en", kind: "item_ownership_unverified", want: "https://archive.org/details/youtube-x"},
+		{lang: "hu", kind: "item_ownership_unverified", message: "raw", unwanted: "raw",
+			want: "nézze meg az elemet az archive.org-on, majd futtassa: yt2aorg jobs retry job-1"},
+		{lang: "en", kind: "archive_busy", state: domain.JobQueued, message: "raw", unwanted: "raw",
+			want: "archive.org is too busy to take uploads right now; the job waits and tries again by itself"},
+		{lang: "hu", kind: "archive_busy", state: domain.JobQueued, message: "raw", unwanted: "raw",
+			want: "az archive.org most túl leterhelt a feltöltésekhez; a feladat vár, és magától újrapróbálja"},
+		// The archive stopped an upload that had begun: the job cannot promise
+		// to go on by itself, and it names the item and what the owner does then.
+		{lang: "en", kind: "archive_busy_partial", state: domain.JobQueued, message: "raw", unwanted: "raw",
+			want: "its item may be unfinished: https://archive.org/details/youtube-x; the job checks again by itself, " +
+				"but the server never continues an upload into an existing item on its own"},
+		{lang: "en", kind: "archive_busy_partial", state: domain.JobQueued, unwanted: "tries again by itself",
+			want: "look at the item on archive.org, then run: yt2aorg jobs retry job-1"},
+		{lang: "hu", kind: "archive_busy_partial", state: domain.JobQueued, message: "raw", unwanted: "raw",
+			want: "az elem hiányos maradhatott: https://archive.org/details/youtube-x"},
+		{lang: "hu", kind: "archive_busy_partial", state: domain.JobQueued, unwanted: "magától újrapróbálja",
+			want: "nézze meg az elemet az archive.org-on, majd futtassa: yt2aorg jobs retry job-1"},
+		// A job that was cancelled while it waited does not try again.
+		{lang: "en", kind: "archive_busy", state: domain.JobCancelled, showOnly: true,
+			message: "upload: too busy", want: "upload: too busy"},
 	} {
 		t.Run(tt.lang+" "+tt.kind, func(t *testing.T) {
 			t.Parallel()
 			job := domain.Job{ID: "job-1", URL: "https://example.test/a", State: domain.JobBlocked, Existing: true,
-				ErrorKind: tt.kind, ErrorMessage: tt.message}
+				Identifier: "youtube-x", ErrorKind: tt.kind, ErrorMessage: tt.message}
 			commands := [][]string{{"show", "job-1"}, {"add", job.URL}}
 			if tt.state != "" {
-				job.State, commands = tt.state, commands[:1]
+				job.State = tt.state
+			}
+			if tt.showOnly {
+				commands = commands[:1]
 			}
 			service := &fakeJobService{jobs: []domain.Job{job}, added: []domain.Job{job}}
 			for _, command := range commands {
@@ -236,6 +265,35 @@ func TestJobsExplainBlockedJobsInTheUsersLanguage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The list is where the owner looks first, so it names why a job waits or
+// stopped; the words are in `jobs show`.
+func TestJobsListNamesTheKindOfEveryProblem(t *testing.T) {
+	t.Parallel()
+
+	due := time.Date(2026, time.December, 25, 10, 0, 0, 0, time.UTC)
+	service := &fakeJobService{jobs: []domain.Job{
+		{ID: "busy", URL: "https://example.test/a", State: domain.JobQueued, NotBefore: due, ErrorKind: "archive_busy"},
+		{ID: "stuck", URL: "https://example.test/b", State: domain.JobBlocked, ErrorKind: "item_ownership_unverified\x1b[31m"},
+		{ID: "fine", URL: "https://example.test/c", State: domain.JobDone},
+	}}
+	for lang, header := range map[string]string{"en": "URL\tReason", "hu": "URL\tOk"} {
+		code, out, errOut := runWith(t, jobsDeps(lang, service), "jobs", "list")
+		if code != ExitOK || errOut != "" {
+			t.Fatalf("%s: code=%d stderr=%q", lang, code, errOut)
+		}
+		for _, want := range []string{
+			header + "\n",
+			"busy\tqueued\t0\t2026-12-25T10:00:00Z\thttps://example.test/a\tarchive_busy\n",
+			"stuck\tblocked\t0\t-\thttps://example.test/b\titem_ownership_unverified[31m\n",
+			"fine\tdone\t0\t-\thttps://example.test/c\t-\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: list lacks %q:\n%s", lang, want, out)
+			}
+		}
 	}
 }
 

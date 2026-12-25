@@ -273,7 +273,7 @@ func (u *ui) printSummary(w io.Writer, rep app.Report) {
 		"skipped", n(app.StatusSkipped), "blocked", n(app.StatusBlocked), "failed", n(app.StatusFailed)))
 }
 
-// printResult prints the outcome of one video with a hint for blocked ones.
+// printResult prints the outcome of one video, with a hint where there is one.
 func (u *ui) printResult(w io.Writer, r app.Result) {
 	name := r.Identifier
 	if name == "" {
@@ -300,7 +300,8 @@ func (u *ui) printResult(w io.Writer, r app.Result) {
 	}
 }
 
-// hintKey returns the message key of a hint for a blocked or skipped video.
+// hintKey returns the message key of a hint for a video that was not archived
+// for a reason the user can do something about.
 func hintKey(err error) string {
 	switch {
 	case errors.Is(err, domain.ErrBotCheck):
@@ -315,6 +316,8 @@ func hintKey(err error) string {
 		return "cli.hint.data_cap"
 	case errors.Is(err, domain.ErrIncompleteItem):
 		return "cli.hint.incomplete"
+	case errors.Is(err, domain.ErrArchiveBusy):
+		return "cli.hint.archive_busy"
 	}
 	return ""
 }

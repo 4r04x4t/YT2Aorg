@@ -339,3 +339,67 @@ func TestReleasePersistsAttemptBudgetAndWaitingTime(t *testing.T) {
 		t.Fatalf("lease moved the waiting time to %s", job.StartedAt)
 	}
 }
+
+// A retry of a job that is blocked because its item may be a leftover is the
+// owner's word that the item was looked at. A video job that only found an
+// item without a video never sent anything there, so its retry looks afresh
+// too. Every other retry keeps the item.
+func TestRetryForgetsItemOnlyAfterBlockInFrontOfAnItem(t *testing.T) {
+	t.Parallel()
+
+	const identifier, page = "youtube-aaaaaaaaaaa", "https://archive.org/details/youtube-aaaaaaaaaaa"
+	for _, tt := range []struct {
+		name     string
+		jobKind  domain.JobKind
+		state    domain.JobState
+		kind     string
+		cancel   bool // cancelled after it stopped
+		wantItem bool
+	}{
+		{name: "ownership block", state: domain.JobBlocked, kind: "item_ownership_unverified"},
+		{name: "item without a video", state: domain.JobBlocked, kind: "incomplete_item"},
+		{name: "item without a video of a live job", jobKind: domain.JobLive, state: domain.JobBlocked,
+			kind: "incomplete_item", wantItem: true},
+		{name: "other block", state: domain.JobBlocked, kind: "data_cap", wantItem: true},
+		{name: "block without a kind", state: domain.JobBlocked, wantItem: true},
+		{name: "failed", state: domain.JobFailed, kind: "unknown", wantItem: true},
+		{name: "failed with the kind of the block", state: domain.JobFailed, kind: "item_ownership_unverified", wantItem: true},
+		{name: "done", state: domain.JobDone, wantItem: true},
+		{name: "skipped", state: domain.JobSkipped, kind: "already_archived", wantItem: true},
+		{name: "failed with the kind of an item without a video", state: domain.JobFailed, kind: "incomplete_item",
+			wantItem: true},
+		{name: "ownership block that was cancelled", state: domain.JobBlocked, kind: "item_ownership_unverified",
+			cancel: true, wantItem: true},
+		{name: "item without a video that was cancelled", state: domain.JobBlocked, kind: "incomplete_item",
+			cancel: true, wantItem: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := openTestStore(t, time.Now)
+			mustEnqueue(t, store, domain.Job{URL: streamURL, Kind: tt.jobKind})
+			job := mustLease(t, store, "worker")
+			job.State, job.ErrorKind, job.ErrorMessage = tt.state, tt.kind, "why it stopped"
+			job.Identifier, job.ItemURL = identifier, page
+			if err := store.Complete(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			if tt.cancel {
+				if err := store.Cancel(t.Context(), job.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Retry(t.Context(), job.ID, time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			retried := mustLease(t, store, "worker")
+			wantIdentifier, wantPage := "", ""
+			if tt.wantItem {
+				wantIdentifier, wantPage = identifier, page
+			}
+			if retried.ID != job.ID || retried.Identifier != wantIdentifier || retried.ItemURL != wantPage ||
+				retried.ErrorKind != "" || retried.ErrorMessage != "" || retried.Attempts != 1 {
+				t.Fatalf("retried job = %+v, want item %q at %q and a fresh start", retried, wantIdentifier, wantPage)
+			}
+		})
+	}
+}

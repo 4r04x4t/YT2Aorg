@@ -30,6 +30,8 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 		"members_only":              "public",
 		"needs_space":               "max_work",
 		"data_cap":                  "data_cap",
+		"archive_busy":              "tries again by itself",
+		"archive_busy_partial":      "never continues an upload into an existing item",
 		"dry_run_plan":              "/cancel job-1",
 		"item_ownership_unverified": "https://archive.org/details/youtube-x",
 		"incomplete_item":           "--fill-incomplete",
@@ -62,6 +64,73 @@ func TestStoppedJobsNameTheNextStep(t *testing.T) {
 			job.State = state
 			checkRendered(t, bot.completionText("en", job))
 			checkRendered(t, bot.completionText("hu", job))
+		}
+	}
+}
+
+// A retry is what lets a job go on whose item may be a leftover, so the text
+// must name it and must not send the owner away to cancel the job.
+func TestOwnershipBlockSaysHowToGoOn(t *testing.T) {
+	t.Parallel()
+
+	bot, _, _ := newTestBot(t)
+	job := domain.Job{ID: "job-1", State: domain.JobBlocked, ErrorKind: "item_ownership_unverified", Identifier: "youtube-x"}
+	for lang, look := range map[string]string{
+		"en": "Look at the item on archive.org", "hu": "Nézze meg az elemet az archive.org-on",
+	} {
+		text := bot.completionText(lang, job)
+		wantText(t, text, "https://archive.org/details/youtube-x", look, "/retry job-1", "yt2aorg jobs retry job-1")
+		rejectText(t, text, "/cancel")
+		checkRendered(t, text)
+	}
+}
+
+func TestJobThatWaitsForTheArchiveSaysSo(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+	bot, _, _ := newTestBot(t)
+	bot.Now = func() time.Time { return now }
+	job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "archive_busy", NotBefore: now.Add(time.Hour)}
+	for lang, want := range map[string][]string{
+		"en": {"Paused until 2026-12-24 13:00 UTC", "Archive.org is too busy to take uploads right now", "continues by itself"},
+		"hu": {"2026-12-24 13:00 UTC", "Az archive.org most túl leterhelt a feltöltésekhez", "Magától folytatódik"},
+	} {
+		for _, text := range []string{bot.progressText(lang, job), bot.formatTelegramJob(lang, job)} {
+			wantText(t, text, want...)
+			checkRendered(t, text)
+		}
+	}
+}
+
+// The archive stopped an upload that had begun, so the item may be there. The
+// next run stops in front of it, so the text must not say that the job goes on
+// by itself and that there is nothing to do.
+func TestJobThatMayHaveLeftAnItemBehindSaysWhatComesNext(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
+	bot, _, _ := newTestBot(t)
+	bot.Now = func() time.Time { return now }
+	job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "archive_busy_partial",
+		Identifier: "youtube-x", NotBefore: now.Add(time.Hour)}
+	for lang, tt := range map[string]struct{ want, unwanted []string }{
+		"en": {
+			want: []string{"Paused until 2026-12-24 13:00 UTC", "its item may be unfinished",
+				"https://archive.org/details/youtube-x", "The job checks again by itself",
+				"never continues an upload into an existing item", "look at it and to retry"},
+			unwanted: []string{"It continues by itself", "you do not have to do anything"},
+		},
+		"hu": {
+			want: []string{"2026-12-24 13:00 UTC", "az elem hiányos maradhatott",
+				"https://archive.org/details/youtube-x", "sosem folytat feltöltést már létező elembe"},
+			unwanted: []string{"Magától folytatódik", "nincs teendője"},
+		},
+	} {
+		for _, text := range []string{bot.progressText(lang, job), bot.formatTelegramJob(lang, job)} {
+			wantText(t, text, tt.want...)
+			rejectText(t, text, tt.unwanted...)
+			checkRendered(t, text)
 		}
 	}
 }

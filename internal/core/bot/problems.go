@@ -3,6 +3,7 @@ package bot
 import (
 	"net/url"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
@@ -16,7 +17,7 @@ func problemKey(kind string) string {
 	case "bot_check", "access_unverified", "dry_run_plan", "item_ownership_unverified",
 		"incomplete_item", "data_cap", "unavailable", "unsupported_url", "members_only",
 		"live_not_finished", "stream_not_started", "archive_keys", "archive_access",
-		"identifier_taken", "remote_file_differs":
+		"identifier_taken", "remote_file_differs", "archive_busy", "archive_busy_partial":
 		return kind
 	case "age_restricted":
 		return "age"
@@ -49,13 +50,20 @@ func itemPage(job domain.Job) string {
 	return archiveItemBase + url.PathEscape(job.Identifier)
 }
 
-// waitingText explains a queued job that runs later, and names the time.
+// waitingText explains a queued job that runs later, and names the time. Such
+// a job goes on by itself, except one that may have left a part of its item
+// behind: its next run can end in front of that item, so it says what happens
+// then.
 func (b *Bot) waitingText(lang string, job domain.Job) string {
 	args := map[string]string{"time": telegramTime(job.NotBefore)}
 	if job.ErrorKind == "" {
 		return b.t(lang, "bot.waiting", args)
 	}
 	args["reason"] = b.reasonText(lang, job)
+	if job.ErrorKind == app.ArchiveBusyPartialKind {
+		args["step"] = b.stepText(lang, job)
+		return b.t(lang, "bot.waiting_step", args)
+	}
 	return b.t(lang, "bot.waiting_reason", args)
 }
 
