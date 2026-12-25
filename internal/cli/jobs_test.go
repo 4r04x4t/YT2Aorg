@@ -286,8 +286,9 @@ func TestJobsListNamesTheKindOfEveryProblem(t *testing.T) {
 		{ID: "busy", URL: "https://example.test/a", State: domain.JobQueued, NotBefore: due, ErrorKind: "archive_busy"},
 		{ID: "stuck", URL: "https://example.test/b", State: domain.JobBlocked, ErrorKind: "item_ownership_unverified\x1b[31m"},
 		{ID: "fine", URL: "https://example.test/c", State: domain.JobDone},
+		{ID: "again", URL: "https://example.test/d", State: domain.JobUploading, ErrorKind: "archive_busy"},
 	}}
-	for lang, header := range map[string]string{"en": "URL\tReason", "hu": "URL\tOk"} {
+	for lang, header := range map[string]string{"en": "URL\tReason", "hu": "URL\tIndok"} {
 		code, out, errOut := runWith(t, jobsDeps(lang, service), "jobs", "list")
 		if code != ExitOK || errOut != "" {
 			t.Fatalf("%s: code=%d stderr=%q", lang, code, errOut)
@@ -297,6 +298,7 @@ func TestJobsListNamesTheKindOfEveryProblem(t *testing.T) {
 			"busy\tqueued\t0\t2026-12-25T10:00:00Z\thttps://example.test/a\tarchive_busy\n",
 			"stuck\tblocked\t0\t-\thttps://example.test/b\titem_ownership_unverified[31m\n",
 			"fine\tdone\t0\t-\thttps://example.test/c\t-\n",
+			"again\tuploading\t0\t-\thttps://example.test/d\t-\n",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: list lacks %q:\n%s", lang, want, out)

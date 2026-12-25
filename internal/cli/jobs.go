@@ -342,6 +342,10 @@ func listJobs(cmd *cobra.Command, service JobService, u *ui, flags jobsListFlags
 // that makes a job wait or that stopped it, so that such a job stands out
 // among the others. `jobs show` explains it in words.
 func jobReasonKind(job domain.Job) string {
+	switch job.State {
+	case domain.JobLeased, domain.JobDownloading, domain.JobUploading, domain.JobVerifying:
+		return "-" // the kind is still that of the run before
+	}
 	if job.ErrorKind == "" {
 		return "-"
 	}
