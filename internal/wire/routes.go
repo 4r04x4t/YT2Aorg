@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routefront"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeovpn"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeproxy"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeshare"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/routewg"
@@ -56,6 +57,7 @@ func (w *wiring) refuseProxies() error {
 type sharedRoutes struct {
 	mu    sync.Mutex
 	gate  *route.Gate
+	lines []route.Line
 	of    routeSettings
 	close []io.Closer
 }
@@ -109,9 +111,25 @@ func (w *wiring) routes(cfg config.Config, paths config.Paths) (*route.Gate, err
 	if err != nil {
 		return nil, err
 	}
-	s.gate, s.of = gate, settings
+	s.gate, s.lines, s.of = gate, lines, settings
 	s.close = append(s.close, gate, front, store)
 	return gate, nil
+}
+
+// offerTunnels lets commands beside the server use its VPN tunnels from the start.
+func (w *wiring) offerTunnels() error {
+	if w.shared == nil {
+		return nil
+	}
+	w.shared.mu.Lock()
+	defer w.shared.mu.Unlock()
+	var errs []error
+	for _, line := range w.shared.lines {
+		if tunnel, ok := line.Runtime.(*routeshare.Route); ok {
+			errs = append(errs, tunnel.Offer())
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // closeRoutes ends all routes of the process.
@@ -125,7 +143,7 @@ func (w *wiring) closeRoutes() error {
 	for _, part := range w.shared.close {
 		errs = append(errs, part.Close())
 	}
-	w.shared.gate, w.shared.close = nil, nil
+	w.shared.gate, w.shared.lines, w.shared.close = nil, nil, nil
 	return errors.Join(errs...)
 }
 
@@ -150,6 +168,8 @@ func routeLines(cfg config.Config, paths config.Paths, front ports.RouteFront) (
 		case name == config.RouteDirect:
 		case cfg.Routes.Named[name].Type == config.RouteTypeWireGuard:
 			line, err = wireGuardLine(name, cfg.Routes.Named[name], paths, front)
+		case cfg.Routes.Named[name].Type == config.RouteTypeOpenVPN:
+			line, err = openVPNLine(name, cfg.Routes.Named[name], paths, front)
 		default:
 			line, err = proxyLine(name, cfg, paths)
 		}
@@ -193,17 +213,11 @@ func proxyLine(name string, cfg config.Config, paths config.Paths) (route.Line, 
 func wireGuardLine(name string, given config.Route, paths config.Paths, front ports.RouteFront) (route.Line, error) {
 	line := route.Line{Name: name, Kind: route.WireGuard}
 	opts := routewg.Options{Name: name}
-	for _, server := range given.DNS {
-		address, err := netip.ParseAddr(server)
-		if err != nil {
-			return line, fmt.Errorf("%w: routes.named.%s.dns", config.ErrInvalid, name)
-		}
-		opts.DNS = append(opts.DNS, address)
+	var err error
+	if opts.DNS, err = nameServers(name, given); err != nil {
+		return line, err
 	}
-	if opts.File, line.Problem = readSecret(belowConfig(given.File, paths), maxVPNFile); line.Problem != "" {
-		if line.Problem == domain.RouteFileInvalid { // too large
-			line.Problem = domain.RouteProfileInvalid
-		}
+	if opts.File, line.Problem = readProfile(given, paths); line.Problem != "" {
 		return line, nil
 	}
 	tunnel, err := routewg.New(opts)
@@ -215,9 +229,81 @@ func wireGuardLine(name string, given config.Route, paths config.Paths, front po
 	if err != nil {
 		return line, err
 	}
-	line.Via, line.Ignored = tunnel.Via(), tunnel.Ignored()
-	line.Runtime = routeshare.New(routeshare.Options{Name: name, Folder: filepath.Join(paths.Data, "routes"), Route: tunnel, Front: front})
+	line.Via, line.Ignored, line.Runtime = tunnel.Via(), tunnel.Ignored(), shared(name, paths, tunnel, front)
 	return line, nil
+}
+
+// openVPNLine starts nothing, as wireGuardLine. What the computer lacks for OpenVPN shows
+// when the route is needed.
+func openVPNLine(name string, given config.Route, paths config.Paths, front ports.RouteFront) (route.Line, error) {
+	line := route.Line{Name: name, Kind: route.OpenVPN}
+	opts := routeovpn.Options{Name: name, Read: func(file string, secret bool) ([]byte, domain.RouteProblem) {
+		return readBeside(belowConfig(given.File, paths), file, secret)
+	}}
+	var err error
+	if opts.DNS, err = nameServers(name, given); err != nil {
+		return line, err
+	}
+	if opts.File, line.Problem = readProfile(given, paths); line.Problem != "" {
+		return line, nil
+	}
+	if given.LoginFile != "" {
+		if opts.User, opts.Password, line.Problem = readLogin(belowConfig(given.LoginFile, paths)); line.Problem != "" {
+			return line, nil
+		}
+	}
+	tunnel, err := routeovpn.New(opts)
+	var refusal *routeovpn.Refusal
+	if errors.As(err, &refusal) {
+		line.Problem, line.FileLine = refusal.Problem, refusal.Line
+		return line, nil
+	}
+	if err != nil {
+		return line, err
+	}
+	line.Via, line.Ignored, line.Runtime = tunnel.Via(), tunnel.Ignored(), shared(name, paths, tunnel, front)
+	return line, nil
+}
+
+// shared lets the programs of the user use one tunnel together.
+func shared(name string, paths config.Paths, tunnel ports.RouteRuntime, front ports.RouteFront) ports.RouteRuntime {
+	return routeshare.New(routeshare.Options{Name: name, Folder: filepath.Join(paths.Data, "routes"), Route: tunnel, Front: front})
+}
+
+func nameServers(name string, given config.Route) (servers []netip.Addr, err error) {
+	for _, server := range given.DNS {
+		address, err := netip.ParseAddr(server)
+		if err != nil {
+			return nil, fmt.Errorf("%w: routes.named.%s.dns", config.ErrInvalid, name)
+		}
+		servers = append(servers, address)
+	}
+	return servers, nil
+}
+
+// readProfile reads the file of a VPN.
+func readProfile(given config.Route, paths config.Paths) (text string, problem domain.RouteProblem) {
+	text, problem = readSecret(belowConfig(given.File, paths), maxVPNFile)
+	if problem == domain.RouteFileInvalid { // too large
+		problem = domain.RouteProfileInvalid
+	}
+	return text, problem
+}
+
+// readBeside reads a file that a profile names. It has to be in the folder of the profile
+// or below: a profile comes from somebody else and must not reach other files.
+func readBeside(profile, name string, secret bool) ([]byte, domain.RouteProblem) {
+	folder, err := os.OpenRoot(filepath.Dir(profile))
+	if err != nil {
+		return nil, domain.RouteFileMissing
+	}
+	defer func() { _ = folder.Close() }()
+	file, err := folder.Open(name)
+	if err != nil {
+		return nil, domain.RouteFileMissing
+	}
+	text, problem := readOpen(file, maxVPNFile, secret)
+	return []byte(text), problem
 }
 
 // logIgnoredSettings tells once per start which settings of VPN files do nothing here.
@@ -249,12 +335,17 @@ func readSecret(path string, limit int64) (text string, problem domain.RouteProb
 	if err != nil {
 		return "", domain.RouteFileMissing
 	}
+	return readOpen(file, limit, true)
+}
+
+// readOpen reads an open file and closes it.
+func readOpen(file *os.File, limit int64, secret bool) (text string, problem domain.RouteProblem) {
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	switch {
 	case err != nil || !info.Mode().IsRegular():
 		return "", domain.RouteFileMissing
-	case !ownerOnly(info):
+	case secret && !ownerOnly(info):
 		return "", domain.RouteFileOpen
 	case info.Size() > limit:
 		return "", domain.RouteFileInvalid

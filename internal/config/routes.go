@@ -27,6 +27,8 @@ const (
 	RouteTypeProxy = "proxy"
 	// RouteTypeWireGuard is a route through a WireGuard server.
 	RouteTypeWireGuard = "wireguard"
+	// RouteTypeOpenVPN is a route through an OpenVPN server.
+	RouteTypeOpenVPN = "openvpn"
 )
 
 // Routes configure the ways to video sites (ADR-0023).
@@ -49,10 +51,11 @@ type Route struct {
 	// LoginFile holds the user name and the password on two lines. A relative path is
 	// below the config directory.
 	LoginFile string `yaml:"login_file"`
-	// File is the wg-quick file of a WireGuard server. A relative path is below the
-	// config directory.
+	// File is the wg-quick file of a WireGuard server or the profile of an OpenVPN server.
+	// A relative path is below the config directory.
 	File string `yaml:"file"`
-	// DNS are addresses of DNS servers in the VPN. They replace those of File.
+	// DNS are addresses of DNS servers in the VPN. They replace those of File, and those
+	// that an OpenVPN server names.
 	DNS []string `yaml:"dns"`
 }
 
@@ -85,7 +88,7 @@ func (c Config) validateRoutes() error {
 		}
 		if file := c.Routes.Named[name].File; file != "" {
 			if other := files[filepath.Clean(file)]; other != "" {
-				return fmt.Errorf("%w: the routes %s and %s have the same file; a WireGuard server serves each key once only", ErrInvalid, other, name)
+				return fmt.Errorf("%w: the routes %s and %s have the same file; a VPN server serves each key once only", ErrInvalid, other, name)
 			}
 			files[filepath.Clean(file)] = name
 		}
@@ -127,21 +130,31 @@ func (r Route) validate(name string) error {
 	switch r.Type {
 	case RouteTypeProxy:
 		if r.File != "" || len(r.DNS) > 0 {
-			return fmt.Errorf("%w: %s: file and dns are for type wireguard; a proxy has address and login_file", ErrInvalid, name)
+			return fmt.Errorf("%w: %s: file and dns are for the types wireguard and openvpn; a proxy has address and login_file", ErrInvalid, name)
 		}
 		return r.validateProxy(name)
 	case RouteTypeWireGuard:
 		if r.Address != "" || r.LoginFile != "" {
-			return fmt.Errorf("%w: %s: address and login_file are for type proxy; a WireGuard route has file", ErrInvalid, name)
+			return fmt.Errorf("%w: %s: address and login_file are for other types; a WireGuard route has file", ErrInvalid, name)
 		}
-		return r.validateVPN(name)
+		return r.validateVPN(name, "wg-quick")
+	case RouteTypeOpenVPN:
+		if r.Address != "" {
+			return fmt.Errorf("%w: %s: address is for type proxy; an OpenVPN route has file, and login_file when the VPN wants a login", ErrInvalid, name)
+		}
+		for _, server := range r.DNS {
+			if address, err := netip.ParseAddr(server); err == nil && !address.Is4() {
+				return fmt.Errorf("%w: %s.dns must hold IPv4 addresses: an OpenVPN route carries no IPv6", ErrInvalid, name)
+			}
+		}
+		return r.validateVPN(name, "OpenVPN")
 	}
-	return fmt.Errorf("%w: %s.type must be proxy or wireguard; this version knows no other kind", ErrInvalid, name)
+	return fmt.Errorf("%w: %s.type must be proxy, wireguard or openvpn; this version knows no other kind", ErrInvalid, name)
 }
 
-func (r Route) validateVPN(name string) error {
+func (r Route) validateVPN(name, program string) error {
 	if r.File == "" {
-		return fmt.Errorf("%w: %s.file is missing: name the file that your VPN provider gives you for wg-quick", ErrInvalid, name)
+		return fmt.Errorf("%w: %s.file is missing: name the file that your VPN provider gives you for %s", ErrInvalid, name, program)
 	}
 	for _, server := range r.DNS {
 		if address, err := netip.ParseAddr(server); err != nil || address.IsLoopback() || address.IsUnspecified() || address.Zone() != "" {

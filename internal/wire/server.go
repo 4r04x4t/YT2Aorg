@@ -233,6 +233,9 @@ func (w *wiring) assembleServer(
 		return nil, nil, err
 	}
 	logIgnoredSettings(ctx, ways.desk, logger)
+	if err := w.offerTunnels(); err != nil {
+		logger.Warn("commands beside the server cannot use its VPN", "error", err)
+	}
 	parts, err := w.newAccessParts(cfg, paths, store, func(err error) {
 		logger.Warn("login session", "error", err)
 	})

@@ -328,6 +328,82 @@ func TestVPNFiles(t *testing.T) {
 	}
 }
 
+// certificate looks like one, and like a key.
+const certificate = "-----BEGIN X-----\nc2VjcmV0\n-----END X-----\n"
+
+// writeProfile puts an OpenVPN profile into a folder, with files that it can name.
+func writeProfile(t *testing.T, folder, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(folder, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, content := range map[string]string{
+		"home.ovpn": text, "ca.crt": certificate, "keys/me.key": certificate, "keys/open.key": certificate, "login": "a\nb\n", "../outside.crt": certificate,
+	} {
+		mode := os.FileMode(0o600)
+		if file == "ca.crt" || file == "keys/open.key" {
+			mode = 0o644
+		}
+		if err := os.WriteFile(filepath.Join(folder, file), []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../outside.crt", filepath.Join(folder, "link.crt")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenVPNFiles(t *testing.T) {
+	const good = "client\ndev tun\nremote vpn.example 1194\nca ca.crt\nkey keys/me.key\nuser nobody\n"
+	open := domain.RouteFileOpen
+	if runtime.GOOS == "windows" {
+		open = ""
+	}
+	for name, tt := range map[string]struct {
+		text    string
+		change  func(*config.Route)
+		problem domain.RouteProblem
+		line    int
+	}{
+		"good":            {good, nil, "", 0},
+		"missing":         {good, func(r *config.Route) { r.File = "other.ovpn" }, domain.RouteFileMissing, 0},
+		"open key":        {strings.Replace(good, "me.key", "open.key", 1), nil, open, 5},
+		"absent key":      {strings.Replace(good, "me.key", "no.key", 1), nil, domain.RouteFileMissing, 5},
+		"another folder":  {strings.Replace(good, "ca.crt", "../outside.crt", 1), nil, domain.RouteFileMissing, 4},
+		"by a link":       {strings.Replace(good, "ca.crt", "link.crt", 1), nil, domain.RouteFileMissing, 4},
+		"a script":        {good + "up /bin/sh\n", nil, domain.RouteProfileForbidden, 7},
+		"a mistake":       {good + "frobnicate\n", nil, domain.RouteProfileInvalid, 7},
+		"no login":        {good + "auth-user-pass\n", nil, domain.RouteLoginMissing, 0},
+		"login beside":    {good + "auth-user-pass login\n", nil, "", 0},
+		"login in config": {good + "auth-user-pass\n", func(r *config.Route) { r.LoginFile = "vpn/login" }, "", 0},
+		"bad login file":  {good, func(r *config.Route) { r.LoginFile = "vpn/ca.crt" }, open, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, cfg, paths := vpnWiring(t, "", 0o600)
+			writeProfile(t, filepath.Join(paths.Config, "vpn"), tt.text)
+			given := config.Route{Type: "openvpn", File: "vpn/home.ovpn"}
+			if tt.change != nil {
+				tt.change(&given)
+			}
+			cfg.Routes.Named["vpn"] = given
+			if err := cfg.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			gate, err := w.routes(cfg, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := gate.Status(t.Context())
+			if err != nil || len(list) != 1 || list[0].Problem != tt.problem || list[0].Line != tt.line || list[0].Kind != "openvpn" {
+				t.Fatalf("%+v, %v", list, err)
+			}
+			if tt.problem == "" && (list[0].Via != "vpn.example:1194" || !slices.Equal(list[0].Ignored, []string{"user"})) {
+				t.Errorf("%+v", list)
+			}
+		})
+	}
+}
+
 func TestProxySettingAsARoute(t *testing.T) {
 	proxy := (&proxytest.Proxy{Scheme: "http", User: "owner", Password: "p:a@s/s"}).Start(t)
 	w, cfg, paths := routedWiring(t, proxy)
@@ -389,6 +465,10 @@ func TestColabRefusesEveryProxy(t *testing.T) {
 			"VPN": func(c *config.Config) {
 				c.Routes.Order = []string{"vpn"}
 				c.Routes.Named = map[string]config.Route{"vpn": {Type: "wireguard", File: "vpn.conf"}}
+			},
+			"OpenVPN": func(c *config.Config) {
+				c.Routes.Order = []string{"vpn"}
+				c.Routes.Named = map[string]config.Route{"vpn": {Type: "openvpn", File: "vpn.ovpn"}}
 			},
 		} {
 			t.Run(name+" "+setting, func(t *testing.T) {
