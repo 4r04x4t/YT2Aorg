@@ -25,7 +25,7 @@ import (
 const (
 	maxListLimit  = 200
 	defaultLimit  = 50
-	schemaVersion = 14
+	schemaVersion = 15
 )
 
 //go:embed migrations/001_jobs.sql

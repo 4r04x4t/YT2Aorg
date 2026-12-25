@@ -9,12 +9,16 @@ import (
 )
 
 // ResumeSite implements ports.SiteResumeStore. The row stays until EndSitePause, so
-// that the users who were told about the pause also hear about its end.
+// that the users who were told about the pause also hear about its end. The routes that
+// rest for the site may be used again.
 func (s *Store) ResumeSite(ctx context.Context, site string) error {
 	now := timeValue(s.now().UTC())
 	if _, err := s.db.ExecContext(ctx, `UPDATE site_cooldowns SET not_before = ?
 		WHERE site = ? AND julianday(not_before) > julianday(?)`, now, site, now); err != nil {
 		return fmt.Errorf("end site cooldown: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM route_rests WHERE site = ?`, site); err != nil {
+		return fmt.Errorf("end rests of routes: %w", err)
 	}
 	return nil
 }

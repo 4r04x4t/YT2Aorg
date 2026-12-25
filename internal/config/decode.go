@@ -118,11 +118,18 @@ func (c *Config) expandHome() {
 	if err != nil {
 		return
 	}
-	for _, path := range []*string{
-		&c.WorkDir, &c.Cookies, &c.RAMDisk, &c.Server.Database, &c.Telegram.TokenFile, &c.Web.TLSCert, &c.Web.TLSKey,
-	} {
+	expand := func(path *string) {
 		if *path == "~" || strings.HasPrefix(*path, "~/") || strings.HasPrefix(*path, `~\`) {
 			*path = filepath.Join(home, (*path)[1:])
 		}
+	}
+	for _, path := range []*string{
+		&c.WorkDir, &c.Cookies, &c.RAMDisk, &c.Server.Database, &c.Telegram.TokenFile, &c.Web.TLSCert, &c.Web.TLSKey,
+	} {
+		expand(path)
+	}
+	for name, route := range c.Routes.Named {
+		expand(&route.LoginFile)
+		c.Routes.Named[name] = route
 	}
 }

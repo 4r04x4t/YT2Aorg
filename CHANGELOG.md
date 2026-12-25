@@ -12,7 +12,7 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 
 ### Changed
 
-- **Breaking:** the job database has a new format, version 14. The first start of the new program changes it, also when
+- **Breaking:** the job database has a new format, version 15. The first start of the new program changes it, also when
   that is only `yt2aorg jobs list`, and saves a checked copy next to it, for example `jobs.sqlite.v4.bak`. An older program
   cannot open the new format. Never use both on the same data, and upgrade only while no upload runs.
 - An upload that archive.org has refused is not sent again by anything but `yt2aorg jobs retry` or a retry button: not by

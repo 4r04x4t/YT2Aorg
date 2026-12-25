@@ -28,7 +28,7 @@ letöltés elölről kezdődik. Semmi sem kerül fel kétszer.
 
 ## Mi változik?
 
-- **A feladatok adatbázisa új formátumot kap** (a 4-es verzióból 14-es lesz). Minden feladat és csatorna megmarad. A YT2Aorg
+- **A feladatok adatbázisa új formátumot kap** (a 4-es verzióból 15-ös lesz). Minden feladat és csatorna megmarad. A YT2Aorg
   előtte elment és ellenőriz egy másolatot `jobs.sqlite.v4.bak` néven, ugyanabban a mappában. Jó másolat nélkül nem indul el.
 - **A kiszolgálónak [webes felülete](../user/web-interface.hu.md) van** a `127.0.0.1:8091` címen, amelyet csak maga a
   kiszolgáló ér el. Ha ezt a portot más program használja, a kiszolgáló webes felület nélkül fut, és ezt ki is írja. A
@@ -252,7 +252,7 @@ kihagyja őket.
    ismeretlen nevek vannak benne, például `web`, `twitch` vagy `threads.live`.
 4. Indítsa el a kiszolgálót úgy, mint korábban.
 
-Ha a régi program ezt írja ki: `job database version 14 is newer than this binary supports`, kimaradt a második lépés.
+Ha a régi program ezt írja ki: `job database version 15 is newer than this binary supports`, kimaradt a második lépés.
 
 ## Ha telepített szolgáltatásként fut
 

@@ -20,6 +20,8 @@ var private = map[string]string{
 	"proxies":               "addresses with passwords, of an older version",
 	"publish_confirmations": "they permit publishing videos that are not for everybody",
 	"members_rules":         "what to do with such videos is decided on every computer",
+	"route_rests":           "they concern the network of one computer",
+	"route_switches":        "they concern the network of one computer",
 }
 
 func tableColumns(t *testing.T, store *Store) map[string][]string {
@@ -85,10 +87,11 @@ func fillPrivate(t *testing.T, store *Store) {
 	columns := tableColumns(t, store)
 	fixed := map[string]any{
 		"user_id": 0, "changed_by": 0, "enabled": 1, "failures": 0, "age_verified": 0, "member": 0, "revision": 0,
-		"scope": "channel", "mode": "publish", "channels": `["` + marker + `-channel"]`, "withdrawn_at": "",
+		"strikes": 1,
+		"scope":   "channel", "mode": "publish", "channels": `["` + marker + `-channel"]`, "withdrawn_at": "",
 	}
 	// The confirmation comes before the choice that names it.
-	for _, table := range []string{"cookie_sessions", "proxies", "publish_confirmations", "members_rules"} {
+	for _, table := range []string{"cookie_sessions", "proxies", "publish_confirmations", "members_rules", "route_rests", "route_switches"} {
 		for _, row := range []string{"kept", "deleted"} {
 			if row == "deleted" && table == "publish_confirmations" {
 				continue // cannot be deleted

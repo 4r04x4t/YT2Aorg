@@ -145,6 +145,8 @@ type Config struct {
 	RateLimit RateLimit `yaml:"rate_limit"`
 	// Proxy is an http, https, socks5 or socks5h proxy URL.
 	Proxy string `yaml:"proxy"`
+	// Routes configure several ways to video sites, with an order.
+	Routes Routes `yaml:"routes"`
 	// Cookies is a Netscape cookies.txt file.
 	Cookies string `yaml:"cookies"`
 	// Streams is "mux" (default) or "separate".
@@ -207,8 +209,9 @@ func Default() Config {
 			MaxAttempts: 5,
 			Retention:   Duration(30 * 24 * 60 * 60e9),
 		},
-		Web: defaultWeb(),
-		Log: Log{Level: "info", Format: "text"},
+		Routes: defaultRoutes(),
+		Web:    defaultWeb(),
+		Log:    Log{Level: "info", Format: "text"},
 		Telegram: Telegram{
 			WebhookListen:         "127.0.0.1:8090",
 			MaxPendingPreviews:    5,
@@ -261,7 +264,7 @@ func (c Config) Validate() error {
 	}
 	return cmp.Or(
 		c.validateExtras(), c.Twitch.validate(), c.RateLimit.validate(), c.Threads.validate(), c.Server.validate(),
-		c.Telegram.validate(), c.Web.validate(), c.Log.validate(), validateProxy(c.Proxy),
+		c.Telegram.validate(), c.Web.validate(), c.Log.validate(), validateProxy(c.Proxy), c.validateRoutes(),
 	)
 }
 
