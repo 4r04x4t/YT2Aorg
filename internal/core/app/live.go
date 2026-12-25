@@ -214,7 +214,10 @@ func (a *LiveArchiver) uploadSegment(
 			Name: segment.Name, Path: path, Size: segment.Size,
 		}},
 	}
-	if err := a.Archive.Verify(ctx, item); err == nil {
+	// Present and not Verify: Verify waits for hours until a file is listed,
+	// and this one normally was not sent yet. Append compares the files again,
+	// so an answer that settles nothing does no harm.
+	if present, err := a.Archive.Present(ctx, item); err == nil && present {
 		return a.finishSegment(ctx, segment, path)
 	}
 	if err := a.recheckLiveAccess(ctx, result.URL, info, options); err != nil {
@@ -296,7 +299,7 @@ func (a *LiveArchiver) appendLiveFiles(
 			Identifier: identifier,
 			Files:      []domain.File{file},
 		}
-		if err := a.Archive.Verify(ctx, item); err != nil {
+		if present, err := a.Archive.Present(ctx, item); err != nil || !present {
 			missing = append(missing, file)
 		}
 	}

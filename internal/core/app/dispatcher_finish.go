@@ -135,11 +135,13 @@ func archiveBusy(result Result) bool {
 // is the job as its run left it. A video job that was already sending files
 // may have left a part of its item behind, unless the archive took none of
 // them: the next run stops in front of such an item, so the kind must not
-// promise that the job goes on by itself. A live job does go on, with the
-// segments it saved.
+// promise that the job goes on by itself. Neither must that of a live job: its
+// recording went on while the upload waited, and the next run stops when it
+// finds segments that it does not know.
 func archiveWaitKind(leased domain.Job, cause error) string {
 	sending := leased.State == domain.JobUploading || leased.State == domain.JobVerifying
-	if leased.Kind == domain.JobLive || !sending || errors.Is(cause, domain.ErrNothingUploaded) {
+	nothingLeft := leased.Kind != domain.JobLive && errors.Is(cause, domain.ErrNothingUploaded)
+	if !sending || nothingLeft {
 		return ArchiveBusyKind
 	}
 	return ArchiveBusyPartialKind

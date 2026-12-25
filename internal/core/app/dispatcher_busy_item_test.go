@@ -116,8 +116,9 @@ func reachedRunner(steps []EventKind, err error) JobRunnerFactory {
 	}
 }
 
-// Only a video job whose upload had begun can have left a part of its item
-// behind. A live job goes on with the segments it saved.
+// Only a job whose upload had begun can have left a part of its item behind. A
+// live job recorded on while it waited, and its next run may stop in front of
+// those files, so it never promises to go on by itself.
 func TestKindOfJobThatWaitsForTheArchive(t *testing.T) {
 	t.Parallel()
 
@@ -135,7 +136,9 @@ func TestKindOfJobThatWaitsForTheArchive(t *testing.T) {
 		{name: "the check after the upload was refused", steps: verify, err: errBusyUpload, want: ArchiveBusyPartialKind},
 		{name: "the first file was refused", steps: upload, err: errBusyRefusal, want: ArchiveBusyKind},
 		{name: "nothing was sent yet", steps: download, err: errBusyUpload, want: ArchiveBusyKind},
-		{name: "live job", kind: domain.JobLive, steps: upload, err: errBusyUpload, want: ArchiveBusyKind},
+		{name: "live job", kind: domain.JobLive, steps: upload, err: errBusyUpload, want: ArchiveBusyPartialKind},
+		{name: "live job without an item", kind: domain.JobLive, steps: upload, err: errBusyRefusal, want: ArchiveBusyPartialKind},
+		{name: "live job that sent nothing yet", kind: domain.JobLive, steps: download, err: errBusyUpload, want: ArchiveBusyKind},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
