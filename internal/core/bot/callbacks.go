@@ -37,6 +37,8 @@ func (b *Bot) handleCallback(
 		return b.callbackCancel(ctx, user, update, strings.TrimPrefix(data, "cancel:"), lang)
 	case strings.HasPrefix(data, retryCallback):
 		return b.callbackRetry(ctx, user, update, strings.TrimPrefix(data, retryCallback), lang)
+	case strings.HasPrefix(data, routeCallback):
+		return b.callbackRoute(ctx, user, update, strings.TrimPrefix(data, routeCallback), lang)
 	default:
 		return b.previewExpired(ctx, update, lang)
 	}

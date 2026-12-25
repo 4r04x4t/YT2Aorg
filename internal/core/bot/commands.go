@@ -45,6 +45,8 @@ func (b *Bot) handleCommand(
 		return b.commandWeb(ctx, user, update, lang)
 	case "/check":
 		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandCheck)
+	case "/routes":
+		return b.commandRoutes(ctx, user, update, lang)
 	case "/sessions":
 		return b.commandSessions(ctx, user, update, lang, parts)
 	case "/users":
