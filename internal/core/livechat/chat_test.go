@@ -245,10 +245,10 @@ func TestChatHelperAndOutputErrors(t *testing.T) {
 		t.Fatal("author fallback avatar was not applied")
 	}
 	missing := filepath.Join(t.TempDir(), "missing", "page.html")
-	if err := writeHTML(missing, "title", recording{}, avatarSet{}); err == nil {
+	if err := writeHTML(missing, pageHeading{Title: "title"}, recording{}, avatarSet{}); err == nil {
 		t.Fatal("HTML write into missing directory succeeded")
 	}
-	if err := writeAvatarZip(missing, set); err == nil {
+	if err := writeZip(missing, set.images, avatarName); err == nil {
 		t.Fatal("zip write into missing directory succeeded")
 	}
 }

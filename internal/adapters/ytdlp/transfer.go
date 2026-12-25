@@ -44,7 +44,9 @@ type transfer struct {
 	limit    int64 // most bytes of media, or 0
 	redactor redactor
 	opts     *Options
+	login    bool // the call has a login or a cookies file
 	stop     context.CancelFunc
+	report   func(Progress) // passes progress on to the caller of Download, or nil
 
 	mu      sync.Mutex
 	media   []mediaFile
@@ -81,12 +83,19 @@ func (t *transfer) outputLine(line string) {
 	if t.opts.OnProgress != nil {
 		t.opts.OnProgress(p)
 	}
+	if t.report != nil {
+		t.report(p)
+	}
 }
 
 // errorLine handles one line of yt-dlp's standard error.
 func (t *transfer) errorLine(line string) {
 	switch {
 	case !strings.HasPrefix(line, "WARNING:"):
+	case t.login && strings.Contains(line, "extraction will be delegated to"):
+		// yt-dlp starts ffmpeg right after this line, with the cookies among its
+		// arguments. The other way is closed by downloadArgs.
+		t.halt(domain.ErrLoginExposed)
 	case strings.Contains(line, "merging of multiple formats but ffmpeg is not installed"):
 		// Without this stop, every attempt would download the whole video
 		// only to find that it cannot be joined.
@@ -215,7 +224,9 @@ func (t *transfer) downloaded() int64 {
 		if !t.isDownload(e.Name()) {
 			continue
 		}
-		if st, err := e.Info(); err == nil { // it may just have been renamed
+		// On Windows e.Info repeats the size in the directory listing, which lags
+		// behind while yt-dlp writes. The file may just have been renamed.
+		if st, err := os.Lstat(filepath.Join(t.dir, e.Name())); err == nil {
 			total += st.Size()
 		}
 	}

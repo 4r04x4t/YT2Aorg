@@ -14,13 +14,16 @@ const (
 	streamStartRecheck = 5 * time.Minute
 	streamStartGrace   = 24 * time.Hour
 	// streamEndRecheck is the pause while a stream still runs or the site
-	// turns it into a video.
+	// turns it into a video. A Twitch stream alone may last 48 hours.
 	streamEndRecheck = 30 * time.Minute
-	streamEndGrace   = 48 * time.Hour
+	streamEndGrace   = 72 * time.Hour
 
 	// Error kinds of a job that waits for its stream.
 	streamNotStartedKind = "stream_not_started"
 	liveNotFinishedKind  = "live_not_finished"
+	// Error kinds of a job for a stream with nothing left to record.
+	notLiveKind    = "not_live"
+	handedOverKind = "live_handed_over"
 )
 
 // streamWait says when a job whose stream is not ready runs again and when it
@@ -50,7 +53,7 @@ func (d *Dispatcher) planStreamWait(job *domain.Job, previousKind string, cause 
 		return streamWait{
 			retryAt:  now.Add(streamEndRecheck),
 			giveUpAt: job.StartedAt.Add(streamEndGrace),
-			giveUp:   "the site did not publish the finished stream within 48 hours",
+			giveUp:   "the site did not publish the finished stream within 72 hours",
 		}, true
 	}
 	wait = streamWait{
@@ -73,7 +76,9 @@ func (d *Dispatcher) planStreamWait(job *domain.Job, previousKind string, cause 
 // did not reach an outcome. leased is the job as it was during that run. When it
 // waits for its stream and the run did not get past the first check, it keeps
 // the kind of that wait: a network error, a bot check or a server stop tells
-// nothing about the stream and must not start the time limit again.
+// nothing about the stream and must not start the time limit again. A problem of
+// the server (serverProblem) does: until it is repaired nobody looks at the
+// stream, and the job's message has to name the repair.
 func requeuedKind(leased domain.Job, kind string) string {
 	waits := leased.ErrorKind == streamNotStartedKind || leased.ErrorKind == liveNotFinishedKind
 	if waits && leased.State == domain.JobLeased {

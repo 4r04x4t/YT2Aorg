@@ -131,31 +131,38 @@ const (
 // CommentsReport describes the comments in an item.
 type CommentsReport struct {
 	// Count is how many comments the item holds.
-	Count int
+	Count int `json:"count,omitempty"`
 	// Total is how many the page announced, 0 when it did not tell. Sites round
 	// large numbers and count hidden comments, so it can be a little more than
 	// Count although nothing is missing.
-	Total int
-	Cut   CommentCut
+	Total int        `json:"total,omitempty"`
+	Cut   CommentCut `json:"cut,omitempty"`
 }
 
 // ChatReport describes the chat replay in an item.
 type ChatReport struct {
 	// Lines is the number of recorded chat events.
-	Lines int
+	Lines int `json:"lines,omitempty"`
 	// Last is the position of the last event in the video, and Length the length
 	// of the video; 0 when unknown. A site can end a replay early without saying
 	// so, which only these two numbers show.
-	Last, Length time.Duration
-	// Page reports whether the readable replay page is there, too, and Avatars
-	// whether the pictures of the authors are.
-	Page, Avatars bool
-	// Incomplete means that fetching ended early.
-	Incomplete bool
+	Last   time.Duration `json:"last,omitempty"`
+	Length time.Duration `json:"length,omitempty"`
+	// Page reports whether the readable replay page is there, too, and Avatars and
+	// Emotes whether the pictures of the authors and of the emotes are.
+	Page    bool `json:"page,omitempty"`
+	Avatars bool `json:"avatars,omitempty"`
+	Emotes  bool `json:"emotes,omitempty"`
+	// MissingPictures is how many of these pictures could not be fetched.
+	MissingPictures int `json:"missing_pictures,omitempty"`
+	// Incomplete means that messages are missing: fetching ended early or, with Gap,
+	// the site left out some of a second in which very many were written.
+	Incomplete bool `json:"incomplete,omitempty"`
+	Gap        bool `json:"gap,omitempty"`
 }
 
 // ExtrasReport says which extras an item holds; nil fields are not there.
 type ExtrasReport struct {
-	Comments *CommentsReport
-	Chat     *ChatReport
+	Comments *CommentsReport `json:"comments,omitempty"`
+	Chat     *ChatReport     `json:"chat,omitempty"`
 }

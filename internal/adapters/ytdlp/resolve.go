@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -28,13 +29,18 @@ func commonArgs() []string {
 // yt-dlp's flat playlist mode. Playlists nested inline (channel tabs) and
 // playlists referenced by URL (a channel's Playlists tab) are followed up to
 // maxNesting levels; each video is listed once. A single video yields one
-// entry. A video the site lists without an ID gets one derived from its URL;
-// Probe tells the real one.
+// entry, with its metadata. A video the site lists without an ID gets one derived
+// from its URL; Probe tells the real one.
 //
 // A channel section that does not exist fails with domain.ErrSectionMissing,
 // which callers treat as an empty section.
 func (r *Runner) Entries(ctx context.Context, url string, opts domain.FetchOptions) ([]ports.Entry, error) {
-	c := &collector{r: r, opts: opts, seen: map[string]bool{}, visited: map[string]bool{}}
+	return r.EntriesUpTo(ctx, url, opts, 0)
+}
+
+// EntriesUpTo is Entries for the first n videos of each listing; 0 means all.
+func (r *Runner) EntriesUpTo(ctx context.Context, url string, opts domain.FetchOptions, n int) ([]ports.Entry, error) {
+	c := &collector{r: r, opts: opts, limit: n, seen: map[string]bool{}, visited: map[string]bool{}}
 	if err := c.resolve(ctx, url, 0); err != nil {
 		return nil, err
 	}
@@ -117,14 +123,33 @@ type flatEntry struct {
 	WebpageURL  string       `json:"webpage_url"`
 	OriginalURL string       `json:"original_url"`
 	Title       string       `json:"title"`
+	Thumbnail   string       `json:"thumbnail"`
+	Duration    listedLength `json:"duration"`
 	Entries     []*flatEntry `json:"entries"`
 }
+
+// listedLength is a length in seconds. What is no number counts as unknown, because
+// a listing is worth more than the length of one of its videos.
+type listedLength time.Duration
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (l *listedLength) UnmarshalJSON(raw []byte) error {
+	var seconds float64
+	if json.Unmarshal(raw, &seconds) == nil && seconds > 0 && seconds < longestListed.Seconds() {
+		*l = listedLength(seconds * float64(time.Second))
+	}
+	return nil
+}
+
+// longestListed is longer than any video. A longer one is a mistake of the site.
+const longestListed = 10000 * time.Hour
 
 // collector walks listings and gathers unique video entries.
 type collector struct {
 	r       *Runner
 	opts    domain.FetchOptions
-	seen    map[string]bool // extractor + id of listed videos
+	limit   int             // entries per listing; 0 means all
+	seen    map[string]bool // extractor + id (+ URL when the id is a file name) of listed videos
 	visited map[string]bool // playlist URLs already listed
 	out     []ports.Entry
 	// unusable counts entries without a URL.
@@ -139,7 +164,11 @@ func (c *collector) resolve(ctx context.Context, url string, depth int) error {
 		return fmt.Errorf("%w: playlists nested more than %d levels deep at %s", domain.ErrUnsupportedURL, maxNesting, url)
 	}
 	c.visited[url] = true
-	out, err := c.r.extract(ctx, url, c.opts, "--flat-playlist", "-J", "--no-warnings")
+	args := []string{"--flat-playlist", "-J", "--no-warnings"}
+	if c.limit > 0 {
+		args = append(args, "-I", fmt.Sprintf("1:%d", c.limit))
+	}
+	out, err := c.r.extract(ctx, url, c.opts, args...)
 	if err != nil {
 		return err
 	}
@@ -147,7 +176,15 @@ func (c *collector) resolve(ctx context.Context, url string, depth int) error {
 	if err := json.Unmarshal(out, &root); err != nil {
 		return fmt.Errorf("%w: yt-dlp listing of %s: %v", domain.ErrInvalidInfo, url, err)
 	}
-	return c.walk(ctx, &root, depth)
+	if err := c.walk(ctx, &root, depth); err != nil {
+		return err
+	}
+	if depth == 0 && len(c.out) == 1 && root.isVideo() {
+		if info, err := domain.ParseInfo(out); err == nil {
+			c.out[0].Info = &info
+		}
+	}
+	return nil
 }
 
 func (c *collector) walk(ctx context.Context, e *flatEntry, depth int) error {
@@ -185,12 +222,21 @@ func (e *flatEntry) isPlaylistRef() bool {
 		return false
 	}
 	key := strings.ToLower(e.IEKey)
-	return strings.HasSuffix(key, "tab") || strings.Contains(key, "playlist") ||
+	return strings.HasSuffix(key, "tab") || strings.Contains(key, "playlist") || key == "twitchcollection" ||
 		strings.Contains(e.URL, "/playlist?list=")
 }
 
+// isVideo reports whether e is the complete metadata of a video and not a
+// reference to one or a listing.
+func (e *flatEntry) isVideo() bool {
+	return e.Entries == nil && (e.Type == "" || e.Type == "video")
+}
+
 func (c *collector) add(e *flatEntry) {
-	entry := ports.Entry{ID: e.ID, Extractor: e.Extractor, URL: firstNonEmpty(e.WebpageURL, e.URL, e.OriginalURL), Title: e.Title}
+	entry := ports.Entry{
+		ID: e.ID, Extractor: e.Extractor, URL: firstNonEmpty(e.WebpageURL, e.URL, e.OriginalURL), Title: e.Title,
+		Duration: time.Duration(e.Duration),
+	}
 	if entry.Extractor == "" {
 		// Flat entries carry only the extractor key ("Youtube"); its lowercase
 		// form equals the extractor name for the common sites.
@@ -200,10 +246,14 @@ func (c *collector) add(e *flatEntry) {
 		c.unusable++
 		return
 	}
+	entry = twitchEntry(entry, e)
 	if entry.ID == "" {
 		entry.ID = idFromURL(entry.URL)
 	}
 	key := entry.Extractor + "\x00" + entry.ID
+	if domain.NamedByFile(entry.Extractor) {
+		key += "\x00" + entry.URL // many videos are called "video" or "index"
+	}
 	if c.seen[key] {
 		return
 	}

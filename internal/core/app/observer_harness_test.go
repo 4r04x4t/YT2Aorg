@@ -33,7 +33,7 @@ func (s *observerJobs) Enqueue(_ context.Context, job domain.Job) (domain.Job, e
 		if existing.URL != job.URL || !observedJobUnfinished(*existing) {
 			continue
 		}
-		if !observedJobRunning(*existing) {
+		if recorded := existing.Kind == domain.JobLive && s.recorded[existing.ID]; !observedJobRunning(*existing) && !recorded {
 			existing.Kind = job.Kind
 		}
 		found := *existing
@@ -141,6 +141,7 @@ type siteVideo struct {
 	// size is the estimate a probe returns: 1000 bytes when 0, none when negative.
 	// The daily limit counts it twice, for the download and the upload.
 	size   int64
+	length time.Duration // told once the video can be watched
 	phases []sitePhase
 }
 
@@ -170,6 +171,8 @@ type observerSite struct {
 	// inside a request for the feed or a section.
 	during  func(id string)
 	listing func()
+	// title is what the feed calls the channel.
+	title string
 
 	probed, listed []string
 	feedRequests   int
@@ -192,7 +195,7 @@ func (s *observerSite) Fetch(ctx context.Context, _ domain.Channel, etag, _ stri
 	if err := errors.Join(ctx.Err(), s.failing["feed"]); err != nil {
 		return ports.ChannelFeedResult{}, err
 	}
-	var result ports.ChannelFeedResult
+	result := ports.ChannelFeedResult{Title: s.title}
 	for i := len(s.videos) - 1; i >= 0 && len(result.Items) < 15; i-- {
 		video := s.videos[i]
 		if video.published.After(s.now()) {
@@ -274,6 +277,8 @@ func (s *observerSite) Probe(ctx context.Context, url string, _ domain.FetchOpti
 	}
 	if phase.live == "is_live" || phase.live == "is_upcoming" {
 		info.Filesize = 0
+	} else {
+		info.Duration = video.length.Seconds()
 	}
 	return info, nil
 }
@@ -311,7 +316,7 @@ func newObserverHarness(t *testing.T, configure func(*domain.Channel)) *observer
 	}
 	h.channel = mustObserverChannel(t, h.store, channel.ID)
 	h.observer = &Observer{
-		Channels: h.store, Jobs: h.jobs, Feed: h.site, Resolver: h.site, Archive: h.archive, Now: clock,
+		Channels: h.store, Jobs: h.jobs, Feed: h.site, Resolver: h.site, Archive: h.archive, Archived: ArchivedVideos{Items: fakeItems{}}, Now: clock,
 	}
 	return h
 }

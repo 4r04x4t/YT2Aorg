@@ -77,6 +77,7 @@ func Build(info domain.Info, opts BuildOptions) domain.Metadata {
 	if !ok {
 		v = typedFields(info)
 	}
+	completeTwitch(v, info)
 	for _, key := range []string{"webpage_url", "uploader_url", "channel_url"} {
 		if s, ok := v[key].(string); ok {
 			v[key] = publicLink(s)

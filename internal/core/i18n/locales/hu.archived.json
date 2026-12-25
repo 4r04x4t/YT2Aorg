@@ -1,0 +1,15 @@
+{
+  "bot.already_archived": "Ez a videó már fent van az archive.org oldalon, ezért nincs teendő: {url}",
+  "bot.all_archived": "Mind a(z) {count} videó már fent van az archive.org oldalon, ezért nincs teendő.",
+  "bot.preview_archived.one": "A(z) {total} videó közül egy már fent van az archive.org oldalon, ezért kimarad.",
+  "bot.preview_archived.other": "A(z) {total} videó közül {count} már fent van az archive.org oldalon, ezért ezek kimaradnak.",
+  "bot.preview_archived_partly": "Az archive.org nem válaszolt minden videóra, ezért lehet, hogy több is fent van már. Letöltés előtt minden feladat újra megnézi.",
+  "bot.archive_skipped.one": "Egy videó kimaradt, mert már fent van az archive.org oldalon.",
+  "bot.archive_skipped.other": "{count} videó kimaradt, mert már fent van az archive.org oldalon.",
+  "bot.entries_limit_archived": "Ez a hivatkozás {total} videóhoz vezet. Közülük {archived} már fent van az archive.org oldalon, de a többi {left} videó is több annál, amennyit egy hivatkozásból elfogadok ({videos}).",
+  "cli.event.archived": "archivált    {total} videó közül {count} már fent van az archive.org oldalon, ezek kimaradnak",
+  "cli.jobs.archived.one": "Már fent van az archive.org oldalon, ezért nem kell hozzá feladat: egy videó",
+  "cli.jobs.archived.other": "Már fent vannak az archive.org oldalon, ezért nem kell hozzájuk feladat: {count} videó",
+  "cli.jobs.archived_item": "  {url} -> {item}",
+  "cli.jobs.archived_more": "  és még {count}"
+}

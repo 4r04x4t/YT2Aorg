@@ -1,0 +1,15 @@
+{
+  "cli.jobs.reason.item_ownership_unverified": "ezzel az azonosítóval már létezik elem, és semmi sem igazolja, hogy ez a feladat hozta létre: {url} - nyissa meg. Ha az Öné, futtassa: yt2aorg jobs retry --item-is-mine {id} (pótolja, ami hiányzik). Ha nem az Öné, futtassa: yt2aorg jobs cancel {id}",
+  "cli.jobs.reason.upload_pending": "az archive.org még feldolgozza ennek a feladatnak egy korábbi feltöltését; a kiszolgáló magától újra megnézi",
+  "cli.jobs.reason.other_streams": "a(z) {url} elemben olyan fájl van, amelyet az oldal már nem ad: {file}; az új fájlokkal együtt eggyel több videó- vagy hangfájl lenne az elemben. Nyissa meg az elemet. Ha teljes, futtassa: yt2aorg jobs cancel {id}. Ha nem teljes, a feltöltő archive.org-fiókkal törölje az elemből ezt: {file}, majd futtassa: yt2aorg jobs retry {id}",
+  "cli.jobs.exists_unproven_item": "Nem került sorba: a(z) {url} hivatkozáshoz már tartozik a(z) {id} feladat, amely elakadt, és magától nem fut újra.\n  Ok: {reason}",
+  "cli.jobs.own_item": "Elem: {url}",
+  "cli.jobs.own_item_queued": "A(z) {id} feladat újra sorba került. Ezt az elemet az Önének tekinti, és pótolja, ami hiányzik belőle.",
+  "cli.jobs.no_item_question": "A(z) {id} feladat állapota: {state}. Az --item-is-mine csak olyan elakadt feladathoz való, amelynél nem ismert, kié az útban lévő elem.",
+  "bot.reason_unproven_item": "Ezzel az azonosítóval már létezik elem az archive.org oldalon, és semmi sem igazolja, hogy ez a feladat hozta létre: {url}",
+  "bot.step_unproven_item": "Nyissa meg az elemet. Ha az Öné, a rendszergazda a kiszolgálón ezzel a paranccsal engedheti meg a feladatnak, hogy befejezze: yt2aorg jobs retry --item-is-mine {id}. Ha másé, küldje el ezt: /cancel {id}; más elemét a program sosem módosítja.",
+  "bot.reason_other_streams": "A(z) {url} elemben olyan fájl van, amelyet az oldal már nem ad: {file}. Az új fájlokkal együtt eggyel több videó- vagy hangfájl lenne az elemben.",
+  "bot.step_other_streams": "Nyissa meg az elemet. Ha teljes, küldje el ezt: /cancel {id}. Ha nem teljes, a feltöltő archive.org-fiókkal törölje az elemből ezt: {file}, majd próbálja újra a feladatot.",
+  "bot.reason_upload_pending": "Az archive.org még feldolgozza a videó egy korábbi feltöltését.",
+  "bot.step_upload_pending": "Próbálja újra néhány óra múlva. A feltöltött fájlok nem vesztek el."
+}

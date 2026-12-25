@@ -15,7 +15,7 @@ import (
 func TestJobSubmitterNormalizesAndEnqueuesOneVideoPerJob(t *testing.T) {
 	t.Parallel()
 
-	store, err := sqlstore.Open(t.Context(), t.TempDir()+"/jobs.sqlite")
+	store, err := sqlstore.Open(t.Context(), t.TempDir()+"/jobs.sqlite", sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestJobSubmitterNormalizesAndEnqueuesOneVideoPerJob(t *testing.T) {
 func TestJobSubmitterRequiresCollectionAndClassifiesResolution(t *testing.T) {
 	t.Parallel()
 
-	store, err := sqlstore.Open(t.Context(), t.TempDir()+"/jobs.sqlite")
+	store, err := sqlstore.Open(t.Context(), t.TempDir()+"/jobs.sqlite", sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestJobSubmitterTreatsMissingSectionsAsEmpty(t *testing.T) {
 	if len(jobs) != 2 || jobs[1].URL != "https://www.youtube.com/watch?v=bbbbbbbbbbb" {
 		t.Fatalf("jobs = %+v, want two watch links", jobs)
 	}
-	if _, err := submitter.Submit(t.Context(), []string{shorts}, Options{}, 0, 0); !errors.Is(err, domain.ErrSectionMissing) {
+	if _, err := submitter.Submit(t.Context(), []string{shorts}, Options{Collection: "x"}, 0, 0); !errors.Is(err, domain.ErrSectionMissing) {
 		t.Fatalf("only a missing section = %v, want ErrSectionMissing", err)
 	}
 }

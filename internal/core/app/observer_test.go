@@ -68,8 +68,8 @@ func TestObserverKeepsUnfinishedFeedItemsInTheLedger(t *testing.T) {
 			}
 			observer := Observer{
 				Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
-				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-				Now:     func() time.Time { return now },
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+				Now: func() time.Time { return now },
 			}
 			report, err := observer.Scan(t.Context())
 			if (err != nil) != (mode == "probe failure") || report.Queued != 1 {
@@ -118,8 +118,8 @@ func TestObserverBotCheckPausesSiteAcrossChannelsAndRestarts(t *testing.T) {
 	resolver.probeErr = map[string]error{one: domain.ErrBotCheck}
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	_, err := observer.Scan(t.Context())
 	if !errors.Is(err, domain.ErrBotCheck) || len(resolver.probed) != 1 || feed.calls != 1 {
@@ -153,7 +153,7 @@ func TestObserverPersistsFeedBotCheckCooldown(t *testing.T) {
 	}
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: failingChannelFeed{err: domain.ErrBotCheck},
-		Resolver: observerResolver(nil), Archive: &fakeArchive{},
+		Resolver: observerResolver(nil), Archive: &fakeArchive{}, Archived: ArchivedVideos{Items: fakeItems{}},
 		Now: func() time.Time { return now },
 	}
 	if _, err := observer.Scan(t.Context()); !errors.Is(err, domain.ErrBotCheck) {
@@ -204,7 +204,7 @@ func TestObserverStopsWhenCooldownCannotBePersisted(t *testing.T) {
 	storeErr := errors.New("cooldown store failed")
 	observer := Observer{
 		Channels: store, Jobs: failingObserverCooldownStore{JobStore: store, err: storeErr},
-		Feed: feed, Resolver: resolver, Archive: &fakeArchive{},
+		Feed: feed, Resolver: resolver, Archive: &fakeArchive{}, Archived: ArchivedVideos{Items: fakeItems{}},
 		Now: func() time.Time { return now },
 	}
 	_, err := observer.Scan(t.Context())
@@ -228,7 +228,7 @@ func TestObserverSkipsItemWhoseSiteIsCoolingDown(t *testing.T) {
 		channel.URL: {{ID: "video", Extractor: "generic", URL: "https://media.test/video"}},
 	}}
 	observer := Observer{
-		Channels: store, Jobs: store, Resolver: resolver, Archive: &fakeArchive{},
+		Channels: store, Jobs: store, Resolver: resolver, Archive: &fakeArchive{}, Archived: ArchivedVideos{Items: fakeItems{}},
 		Now: func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
@@ -280,9 +280,9 @@ func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 	})
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Fetch:   domain.FetchOptions{Streams: domain.StreamsMux},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Fetch: domain.FetchOptions{Streams: domain.StreamsMux},
+		Now:   func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
 	requireObserverCounts(t, report, 1, 1, 0)
@@ -296,7 +296,7 @@ func TestObserverQueuesNewVideoOnceAcrossRestarts(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+	reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }), sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestYouTubeObserverDoesNotTrustItemOrProbeURLs(t *testing.T) {
 				Feed: &fakeChannelFeed{feeds: map[string]ports.ChannelFeedResult{
 					channel.ID: {Items: []ports.ChannelFeedItem{{ID: tt.itemID, URL: "http://169.254.169.254/"}}},
 				}},
-				Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+				Resolver: resolver, Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
 				Now: func() time.Time { return now },
 			}
 			report, err := observer.Scan(t.Context())
@@ -413,8 +413,8 @@ func TestGenericObserverKeepsNonYouTubeURLs(t *testing.T) {
 	}
 	observer := Observer{
 		Channels: store, Jobs: store, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
 	jobs := mustObserverJobs(t, store)
@@ -446,8 +446,8 @@ func TestObserverHonorsScheduleDelayAndDailyLimits(t *testing.T) {
 	})
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
 	if report.Checked != 0 || feed.calls != 0 {
@@ -506,8 +506,8 @@ func TestObserverDailyByteAccountingDoesNotOverflow(t *testing.T) {
 				Resolver: observerResolver(map[string]domain.Info{
 					videoURL: {ID: "video000001", Extractor: "youtube", WebpageURL: videoURL, Filesize: tt.size},
 				}),
-				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-				Now:     func() time.Time { return now },
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+				Now: func() time.Time { return now },
 			}
 			report, err := observer.Scan(t.Context())
 			if (err != nil) != tt.wantErr || report.Queued != tt.wantQueued {
@@ -537,8 +537,8 @@ func TestObserverDefersUnknownSizeWhenChannelHasByteLimit(t *testing.T) {
 	})
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	report, err := observer.Scan(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "size estimate") || report.Queued != 0 ||
@@ -572,8 +572,8 @@ func TestObserverAllowsUnknownSizeWithoutChannelByteLimit(t *testing.T) {
 		Resolver: observerResolver(map[string]domain.Info{
 			url: {ID: "video000001", Extractor: "youtube", WebpageURL: url, Availability: "public"},
 		}),
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	if report := mustObserverScan(t, &observer); report.Queued != 1 {
 		t.Fatalf("unlimited unknown-size scan = %+v", report)
@@ -610,8 +610,8 @@ func TestObserverSkipsArchiveAndReportsAvailabilityChanges(t *testing.T) {
 	})
 	observer := Observer{
 		Channels: store, Jobs: store, Feed: feed, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	if report := mustObserverScan(t, &observer); report.Skipped != 1 || len(resolver.probed) != 0 {
 		t.Fatalf("a known video was probed again: %+v %v", report, resolver.probed)
@@ -784,8 +784,8 @@ func TestObserverBackfillsEverySelectedSection(t *testing.T) {
 	}
 	observer := Observer{
 		Channels: store, Jobs: store, Resolver: resolver,
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
 	requireObserverCounts(t, report, 1, 2, 0)
@@ -815,8 +815,8 @@ func TestObserverQueuesLiveJobWithChatPolicy(t *testing.T) {
 		Resolver: observerResolver(map[string]domain.Info{
 			url: {ID: "live0000001", Extractor: "youtube", WebpageURL: url, LiveStatus: "is_live"},
 		}),
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Now: func() time.Time { return now },
 	}
 	report := mustObserverScan(t, &observer)
 	requireObserverCounts(t, report, 1, 1, 0)
@@ -860,8 +860,8 @@ func TestObserverPassesExtrasOn(t *testing.T) {
 				Resolver: observerResolver(map[string]domain.Info{
 					url: {ID: "video000001", Extractor: "youtube", WebpageURL: url, Availability: "public"},
 				}),
-				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-				Now:     func() time.Time { return now },
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+				Now: func() time.Time { return now },
 			}
 			mustObserverScan(t, &observer)
 			options := mustObserverJobs(t, store)[0].Options
@@ -884,9 +884,9 @@ func TestObserverRunReportsErrorsAndStopsOnCancellation(t *testing.T) {
 	feedErr := errors.New("feed unavailable")
 	observer := Observer{
 		Channels: store, Jobs: store, Resolver: observerResolver(nil),
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
-		Feed:    failingChannelFeed{err: feedErr},
-		Now:     func() time.Time { return now },
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
+		Feed: failingChannelFeed{err: feedErr},
+		Now:  func() time.Time { return now },
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	observer.OnErr = func(err error) {
@@ -923,7 +923,7 @@ func TestObserverValidationAndScheduleErrors(t *testing.T) {
 	store := openDispatchStore(t, time.Now)
 	valid := Observer{
 		Channels: store, Jobs: store, Resolver: observerResolver(nil),
-		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}},
+		Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}},
 	}
 	tests := []struct {
 		name   string
@@ -1016,7 +1016,7 @@ func observerResolver(infos map[string]domain.Info) *fakeResolver {
 func openObserverStore(t *testing.T, now func() time.Time) (*sqlstore.Store, string) {
 	t.Helper()
 	path := t.TempDir() + "/jobs.sqlite"
-	store, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(now))
+	store, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(now), sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatal(err)
 	}

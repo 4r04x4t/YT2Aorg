@@ -26,17 +26,25 @@ func (s *channelScan) lookAtVideos(ctx context.Context) error {
 	if s.stop {
 		return nil
 	}
+	s.reachable = s.reachableSince(ctx)
+	if s.twitch != nil {
+		return s.lookAtTwitch(ctx)
+	}
 	videos, err := s.observer.Channels.ListOpenObservations(ctx, s.channel.ID,
 		s.observer.now().Add(-observerRecheckFor))
 	if err != nil {
 		return err
 	}
 	sortVideosByUrgency(videos)
-	for _, video := range videos {
+	for i, video := range videos {
 		if s.stop || s.more {
 			break
 		}
 		if s.looked[video.VideoID] || dormantVideo(s.channel, video) {
+			continue
+		}
+		archived, searchErr := s.settleArchived(ctx, videos[i:])
+		if err = errors.Join(err, searchErr); archived || s.stop {
 			continue
 		}
 		if lookErr := s.look(ctx, video); lookErr != nil {
@@ -62,6 +70,9 @@ func (s *channelScan) look(ctx context.Context, video domain.ChannelObservation)
 	}
 	if s.probes == 0 {
 		s.more = true
+		return nil
+	}
+	if !s.pause(ctx, video.URL) {
 		return nil
 	}
 	if ok, err := s.ready(ctx, video.URL); !ok {
@@ -103,7 +114,13 @@ func (s *channelScan) due(video domain.ChannelObservation, job domain.Job) bool 
 		video.UpdatedAt.In(now.Location()).Format(time.DateOnly) != now.Format(time.DateOnly) {
 		return true
 	}
+	if restrictedVideo(video.Availability) && video.UpdatedAt.Before(s.reachable) {
+		return true
+	}
 	at, ok := nextVideoLook(video, job)
+	if s.twitch != nil && video.Availability == ports.ObservationUnavailable {
+		at = video.UpdatedAt.Add(twitchLookAgain)
+	}
 	return ok && !at.After(now)
 }
 
@@ -148,7 +165,7 @@ func (s *channelScan) probe(ctx context.Context, video domain.ChannelObservation
 	}
 	o := s.observer
 	info, err := observerRequest(ctx, o.probeTimeout(), func(ctx context.Context) (domain.Info, error) {
-		return o.Resolver.Probe(ctx, url, o.Fetch)
+		return s.visitVideo(ctx, video.VideoID, url)
 	})
 	if err != nil {
 		return domain.Info{}, s.failed(ctx, url, err)
@@ -169,6 +186,9 @@ func (s *channelScan) probe(ctx context.Context, video domain.ChannelObservation
 	if info.Title == "" || info.LiveStatus == "is_live" && video.Title != "" {
 		info.Title = video.Title
 	}
+	if s.twitch != nil {
+		return twitchAnswer(url, info)
+	}
 	return info, nil
 }
 
@@ -185,9 +205,9 @@ func (s *channelScan) probeFailed(
 	switch {
 	case errors.Is(err, domain.ErrMembersOnly):
 		state = "subscriber_only"
-	case errors.Is(err, domain.ErrAgeRestricted):
+	case errors.Is(err, domain.ErrAgeRestricted), errors.Is(err, domain.ErrLoginRequired):
 		state = "needs_auth"
-	case errors.Is(err, domain.ErrUnavailable):
+	case errors.Is(err, domain.ErrUnavailable), errors.Is(err, domain.ErrNotLive):
 		state = ports.ObservationUnavailable
 	}
 	if state != "" && !observedJobAtWork(job) {
@@ -209,10 +229,10 @@ func (s *channelScan) decide(ctx context.Context, video domain.ChannelObservatio
 	}
 	switch {
 	case !openVideo(video.Availability) && !restrictedVideo(video.Availability),
-		observerUnavailable(info):
+		s.closed(video, info):
 		// Dealt with before, or not public: only its availability is news.
 		s.report.Skipped++
-		return s.record(ctx, video, info.Availability)
+		return s.record(ctx, video, s.dealtWith(video, info))
 	case !known:
 		return s.leaveOpen(ctx, video, ports.ObservationPending)
 	case !selected:
@@ -234,6 +254,9 @@ func (s *channelScan) decide(ctx context.Context, video domain.ChannelObservatio
 	if err != nil {
 		return err
 	}
+	if decided, err := s.decideTwitch(ctx, video, info, job); err != nil || decided {
+		return err
+	}
 	if info.LiveStatus == "is_live" || info.LiveStatus == "is_upcoming" {
 		return s.recordStream(ctx, video, info, job)
 	}
@@ -246,6 +269,9 @@ func (s *channelScan) decide(ctx context.Context, video domain.ChannelObservatio
 // only one of Videos and Live is selected: which of the two it is shows
 // afterwards.
 func (s *channelScan) wanted(video domain.ChannelObservation, info domain.Info) (selected, known bool) {
+	if s.twitch != nil {
+		return twitchSelected(s.channel, video), true
+	}
 	section, _ := listedIn(s.channel, video)
 	switch {
 	case sectionOffers(s.channel, video):
@@ -318,26 +344,20 @@ func (s *channelScan) archive(
 	if observedJobRunning(job) && job.Kind == domain.JobLive {
 		return s.leaveOpen(ctx, video, ports.ObservationLive)
 	}
-	finished, err := s.finishedByJob(ctx, job)
-	if err != nil {
+	finished, settled, err := s.finished(ctx, video, info, job)
+	if err != nil || settled {
 		return err
-	}
-	if !finished {
-		if finished, err = s.archived(ctx, info); err != nil {
-			return errors.Join(err, s.record(ctx, video, video.Availability))
-		}
 	}
 	if finished {
 		s.report.Skipped++
-		return s.record(ctx, video, info.Availability)
+		return s.record(ctx, video, s.dealtWith(video, info))
 	}
 	size, fits, err := s.fitsToday(ctx, video, info, job)
 	if err != nil || !fits {
 		return err
 	}
 	queued, err := s.enqueue(ctx, video, info, job, observedJob{
-		kind: domain.JobVideo, size: size,
-		notBefore: maxTime(s.observer.now(), video.PublishedAt.Add(s.channel.Options.Delay)),
+		kind: domain.JobVideo, size: size, notBefore: s.archiveFrom(video),
 	})
 	switch {
 	case err != nil || s.stop:
@@ -348,8 +368,40 @@ func (s *channelScan) archive(
 		// Another user's job does the work. They may still cancel it.
 		return s.record(ctx, video, ports.ObservationPending)
 	default:
-		return s.record(ctx, video, info.Availability)
+		return s.record(ctx, video, s.queuedState(video, info))
 	}
+}
+
+// finished reports whether a job or archive.org has the video already. settled means
+// that everything was done for it, see resumeRecording.
+func (s *channelScan) finished(
+	ctx context.Context,
+	video domain.ChannelObservation,
+	info domain.Info,
+	job domain.Job,
+) (finished, settled bool, err error) {
+	if finished, err = s.finishedByJob(ctx, job); err != nil || finished {
+		return finished, false, err
+	}
+	if settled, err = s.resumeRecording(ctx, video, info, job); err != nil || settled {
+		return false, settled, err
+	}
+	if s.twitch.missing(video) {
+		return false, false, nil // it was asked a moment ago
+	}
+	if finished, err = s.archived(ctx, info); err != nil {
+		err = errors.Join(err, s.record(ctx, video, video.Availability))
+	}
+	return finished, false, err
+}
+
+// queuedState is the state of a video that has a job now. A stream that the site
+// keeps counts as running until its job has ended.
+func (s *channelScan) queuedState(video domain.ChannelObservation, info domain.Info) string {
+	if info.KeptBySite {
+		return ports.ObservationLive
+	}
+	return s.dealtWith(video, info)
 }
 
 // fitsToday compares the video with the channel's daily limits, unless a job
@@ -392,10 +444,23 @@ func (s *channelScan) fitsToday(
 	return 0, false, s.leaveOpen(ctx, video, ports.ObservationPending)
 }
 
+// archiveFrom returns when the job of a video may start.
+func (s *channelScan) archiveFrom(video domain.ChannelObservation) time.Time {
+	from := video.PublishedAt.Add(s.channel.Options.Delay)
+	if s.twitch != nil && !video.PublishedAt.IsZero() {
+		return from // a time in the past: the queue takes the oldest first
+	}
+	return maxTime(s.observer.now(), from)
+}
+
+// archived looks for a video whose page was just read, by the address that its item
+// would carry. A name that another video took is no answer: the job that the video
+// gets tells the user about it.
 func (s *channelScan) archived(ctx context.Context, info domain.Info) (bool, error) {
+	known := ArchivedVideos{Archive: s.observer.Archive, Items: s.observer.Archived.Items}
 	return observerRequest(ctx, s.observer.probeTimeout(), func(ctx context.Context) (bool, error) {
-		item, found, err := s.observer.Archive.Find(ctx, info)
-		return found && item.HasMedia, err
+		_, archived, err := known.find(ctx, published(known.Items, info, Options{}))
+		return archived, err
 	})
 }
 

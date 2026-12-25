@@ -17,20 +17,21 @@ const (
 	maxShownSource = 200
 )
 
-// namesFiles reports whether yt-dlp's extractor takes the video ID from the
-// file or page name in the link ("video" for https://a.example/x/video.mp4).
-// Such an ID says nothing about which video it is; only the URL does.
-func namesFiles(extractor string) bool {
-	extractor = strings.ToLower(extractor)
-	return extractor == "generic" || extractor == "html5" || extractor == "html5mediaembed" ||
-		strings.HasPrefix(extractor, "generic:")
-}
-
 // sharedIdentifier reports whether different videos can have identifier id:
 // the ID is only a file name, or making the identifier lost characters (it
 // was cut to the archive's limit, or the ID is not ASCII).
 func sharedIdentifier(id string, info domain.Info) bool {
-	return namesFiles(info.Extractor) || len(id) >= maxIdentifierLen || !isASCII(info.ID+info.DisplayID)
+	return domain.NamedByFile(info.Extractor) || len(id) >= maxIdentifierLen || !isASCII(info.ID+info.DisplayID)
+}
+
+// sources returns the originalurl values of an item, or nothing when they are not
+// text: then they prove nothing.
+func (m itemMetadata) sources() []string {
+	urls, err := stringOrList(m.Metadata.OriginalURL)
+	if err != nil {
+		return nil
+	}
+	return urls
 }
 
 // takenByOther returns the source of the item stored under id when it proves
@@ -43,12 +44,8 @@ func (m itemMetadata) takenByOther(id string, info domain.Info) string {
 	if sourceKey(info.WebpageURL) == "" || !sharedIdentifier(id, info) {
 		return ""
 	}
-	urls, err := stringOrList(m.Metadata.OriginalURL)
-	if err != nil {
-		return ""
-	}
 	other := ""
-	for _, u := range urls {
+	for _, u := range m.sources() {
 		if strings.TrimSpace(u) == "" {
 			continue
 		}
@@ -77,7 +74,7 @@ func sameSource(u string, info domain.Info) bool {
 			return true
 		}
 	}
-	if namesFiles(info.Extractor) {
+	if domain.NamedByFile(info.Extractor) {
 		return false
 	}
 	plain, err := url.PathUnescape(u)

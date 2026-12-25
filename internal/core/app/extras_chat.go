@@ -3,16 +3,15 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -37,10 +36,14 @@ func (r *extrasRun) chat(ctx context.Context) {
 		least: chatCopies * minChatRoom, copies: chatCopies}
 	if r.res.Plan.Chat == domain.ChatMessagesAndAvatars {
 		want.other = avatarRoom
+		if r.res.Plan.Twitch {
+			want.other = emoteRoom
+		}
 	}
 	raw, room, err := r.request(ctx, "chat", want, func(ctx context.Context, dir string) (string, error) {
 		return r.a.Extras.Fetcher.ChatReplay(ctx, ports.ChatReplayRequest{
-			Info: r.dl.Info, Dir: dir, Fetch: r.opts.Fetch, Timeout: r.a.Extras.timeout(),
+			Info: r.dl.Info, Dir: dir, VideoDir: r.video, Fetch: r.opts.Fetch, Closed: r.opts.closed,
+			Timeout: r.a.Extras.chatTimeout(r.dl.Info),
 		})
 	})
 	if ctx.Err() != nil {
@@ -65,31 +68,33 @@ func (r *extrasRun) chat(ctx context.Context) {
 		return // nobody wrote anything
 	}
 	if err != nil {
-		report.Incomplete = true
+		report.Incomplete, report.Gap = true, errors.Is(err, ErrChatGap)
 		r.warn(ExtraChat, GapPart, err)
 	}
 	raw.Name = stem + ".live_chat.json"
 	// Now that its size is known, other videos can have the rest of the room.
 	_ = room.resize(ctx, chatCopies*raw.Size+want.other)
 	rendered := r.renderChat(ctx, raw, stem, room)
-	r.dl.Files = append(append(slices.Clone(r.dl.Files), raw), rendered...)
-	report.Page, report.Avatars = len(rendered) > 0, len(rendered) > 1
+	r.dl.Files = append(append(slices.Clone(r.dl.Files), raw), rendered.Files...)
+	report.Page, report.Avatars, report.Emotes = len(rendered.Files) > 0, rendered.Avatars > 0, rendered.Emotes > 0
 }
 
 // renderChat returns the replay page and the pictures. The replay itself is
 // worth archiving without them.
-func (r *extrasRun) renderChat(ctx context.Context, raw domain.File, stem string, room *sideRoom) []domain.File {
+func (r *extrasRun) renderChat(ctx context.Context, raw domain.File, stem string, room *sideRoom) livechat.Result {
 	if r.a.Extras.Chat == nil {
-		return nil
+		return livechat.Result{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.a.Extras.timeout())
 	defer cancel()
-	pictures := &pictureFetcher{}
-	rendered, missing, err := pictures.render(ctx, *r.a.Extras.Chat, raw, stem, r.res.Plan.Chat)
+	page := *r.a.Extras.Chat
+	page.Title = r.dl.Info.Title
+	pictures := &pictureFetcher{emotes: r.res.Plan.Twitch}
+	rendered, missing, err := pictures.render(ctx, page, raw, stem, r.res.Plan.Chat)
 	r.charge(ctx, room, pictures.bytes)
 	if err != nil {
 		r.warn(ExtraChat, GapPage, err)
-		return nil
+		return livechat.Result{}
 	}
 	r.warnAboutPage(rendered.Warnings, missing, pictures.ended)
 	size := 2*raw.Size + pictures.bytes // downloaded, and the replay uploaded, too
@@ -98,9 +103,9 @@ func (r *extrasRun) renderChat(ctx context.Context, raw domain.File, stem string
 	}
 	if err := room.fits(ctx, size); err != nil {
 		r.warn(ExtraChat, GapPage, err)
-		return nil
+		return livechat.Result{}
 	}
-	return rendered.Files
+	return rendered
 }
 
 // warnAboutPage reports what the replay page lacks. problems are one for each of
@@ -117,7 +122,8 @@ func (r *extrasRun) warnAboutPage(problems []error, missing int, ended error) {
 	if reason == nil {
 		reason = problems[len(problems)-1]
 	}
-	r.res.Warnings = append(r.res.Warnings, &ExtraWarning{Extra: ExtraChat, Gap: GapPictures, Pictures: missing, Err: reason})
+	r.res.Extras.Chat.MissingPictures = missing
+	r.res.Warnings = append(r.res.Warnings, &ExtraWarning{Extra: ExtraChat, Gap: GapPictures, Pictures: missing, Emotes: r.res.Plan.Twitch, Err: reason})
 }
 
 // chatReport counts the events of a chat replay and says how far it reaches.
@@ -152,15 +158,8 @@ func lastOffset(lines []byte) time.Duration {
 	for len(lines) > 0 {
 		lines = bytes.TrimSuffix(lines, []byte{'\n'})
 		start := bytes.LastIndexByte(lines, '\n') + 1
-		var event struct {
-			Replay struct {
-				Offset string `json:"videoOffsetTimeMsec"`
-			} `json:"replayChatItemAction"`
-		}
-		if json.Unmarshal(lines[start:], &event) == nil {
-			if at, err := strconv.ParseInt(event.Replay.Offset, 10, 64); err == nil {
-				return time.Duration(max(at, 0)) * time.Millisecond
-			}
+		if at, ok := livechat.Offset(lines[start:]); ok {
+			return max(at, 0)
 		}
 		lines = lines[:start]
 	}

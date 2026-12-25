@@ -1,0 +1,151 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+// Retry makes a non-active job runnable again with a fresh attempt budget. Files
+// that were removed from the job's item since are not waited for. A queued job
+// has a reason to wait and is refused, unless that is the data cap or a refused
+// collection: the user can do something about these, and the job checks them again.
+func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
+	return s.retry(ctx, id, notBefore, nil)
+}
+
+// RetryOwnItem is Retry for a job that is blocked because an item exists already
+// and nothing proves that the job created it. That is also so when the item was
+// there without a video before the job began, for example because the database
+// of the computer that began the upload is gone. The user has looked at the item
+// and declares it their own, so this job may complete it, now and after any
+// further interruption. Other jobs and other items are not affected. The error
+// is domain.ErrNoOwnershipQuestion unless the job is blocked for that reason by
+// exactly this item.
+func (s *Store) RetryOwnItem(ctx context.Context, id, identifier string, notBefore time.Time) error {
+	return s.retry(ctx, id, notBefore, func(tx *sql.Tx) error {
+		var unused int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM jobs WHERE id = ? AND state = 'blocked'
+			AND error_kind IN ('item_ownership_unverified', 'incomplete_item') AND identifier = ? AND identifier <> ''`,
+			id, identifier).Scan(&unused)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %s", domain.ErrNoOwnershipQuestion, id)
+		}
+		if err != nil {
+			return fmt.Errorf("read reason: %w", err)
+		}
+		return changeOptions(ctx, tx, id, func(options *domain.JobOptions) bool {
+			options.OwnItem, options.FillIncomplete = identifier, true
+			return true
+		})
+	})
+}
+
+// retryUpload tells the job's record of its upload that the user wants another
+// attempt.
+func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobState) error {
+	return changeOptions(ctx, tx, id, func(options *domain.JobOptions) bool {
+		if options.Upload == nil {
+			return false
+		}
+		journal := options.Upload.Retried(state == domain.JobDone)
+		options.Upload = &journal
+		return true
+	})
+}
+
+// changeOptions rewrites the stored options of a job when change returns true.
+func changeOptions(ctx context.Context, tx *sql.Tx, id string, change func(*domain.JobOptions) bool) error {
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT options FROM jobs WHERE id = ?`, id).Scan(&raw); err != nil {
+		return fmt.Errorf("read options: %w", err)
+	}
+	var options domain.JobOptions
+	if err := json.Unmarshal([]byte(raw), &options); err != nil {
+		return fmt.Errorf("decode options: %w", err)
+	}
+	if !change(&options) {
+		return nil
+	}
+	encoded, err := json.Marshal(options.Durable())
+	if err != nil {
+		return fmt.Errorf("encode options: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET options = ? WHERE id = ?`, string(encoded), id); err != nil {
+		return fmt.Errorf("store options: %w", err)
+	}
+	return nil
+}
+
+// mayRetry reports a job that does not run, and does not wait for something that a retry
+// cannot change.
+func mayRetry(state domain.JobState, kind string) bool {
+	switch state {
+	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession, domain.JobCancelled:
+		return true
+	case domain.JobQueued:
+		return kind == "data_cap" || kind == "archive_access"
+	default:
+		return false
+	}
+}
+
+// retry queues the job again. prepare, when set, runs first in the same
+// transaction, while the job still has its old state.
+func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepare func(*sql.Tx) error) error {
+	now := s.now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("retry job: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var url, state, kind string
+	if err := tx.QueryRowContext(ctx, `SELECT url, state, error_kind FROM jobs WHERE id = ?`, id).Scan(&url, &state, &kind); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrJobNotFound
+		}
+		return fmt.Errorf("retry job: read: %w", err)
+	}
+	if !mayRetry(domain.JobState(state), kind) {
+		return domain.ErrJobNotFound
+	}
+	var unfinished int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs
+		WHERE url = ? AND id <> ? AND (state IN `+unfinishedStates+`
+			OR state = 'needs_session' AND user_id = (SELECT user_id FROM jobs WHERE id = ?))`,
+		url, id, id).Scan(&unfinished); err != nil {
+		return fmt.Errorf("retry job: conflict: %w", err)
+	}
+	if unfinished > 0 {
+		return fmt.Errorf("%w: %s", domain.ErrJobAlreadyQueued, id)
+	}
+	if err := retryUpload(ctx, tx, id, domain.JobState(state)); err != nil {
+		return fmt.Errorf("retry job: %w", err)
+	}
+	if prepare != nil {
+		if err := prepare(tx); err != nil {
+			return fmt.Errorf("retry job: %w", err)
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE jobs
+		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
+			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
+		WHERE id = ? AND (state IN ('done', 'failed', 'skipped', 'blocked', 'needs_session', 'cancelled')
+		   OR state = 'queued' AND error_kind IN ('data_cap', 'archive_access'))`,
+		timeValue(notBefore.UTC()), timeValue(now), id)
+	if err != nil {
+		return fmt.Errorf("retry job: %w", err)
+	}
+	if err := requireRows("retry job", result, domain.ErrJobNotFound); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("retry job: commit: %w", err)
+	}
+	return nil
+}

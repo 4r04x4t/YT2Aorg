@@ -2,14 +2,19 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/links"
 )
 
 // errCreateRefused marks a permanent refusal while creating a new item. The
@@ -37,7 +42,16 @@ type keyState struct {
 	mu       sync.Mutex
 	accepted bool
 	rejected error
+	// changes counts how often there were new keys.
+	changes int
+	// refusals counts the uploads in a row that were refused for keys the check
+	// had accepted.
+	refusals int
 }
+
+// maxKeyRefusals is how many such uploads prove the check wrong. One refusal may
+// be a mistake of the archive; more would download videos for nothing.
+const maxKeyRefusals = 2
 
 // checkKeys fails when the archive rejects the access keys. While the archive
 // does not say, uploads go on, unless one of them was already rejected.
@@ -49,7 +63,7 @@ func (a *Archiver) checkKeys(ctx context.Context) error {
 		return nil
 	}
 	checker, ok := a.Store.(keyChecker)
-	if !ok {
+	if !ok || k.refusals >= maxKeyRefusals {
 		return k.rejected
 	}
 	err := checker.CheckKeys(ctx)
@@ -64,13 +78,20 @@ func (a *Archiver) checkKeys(ctx context.Context) error {
 	return k.rejected
 }
 
-// noteRefusal records rejected keys and explains a refusal to create an item.
+// noteRefusal records whether an upload was refused for its keys, and explains a
+// refusal to create an item. err is nil when the upload succeeded.
 func (a *Archiver) noteRefusal(err error, creating bool) error {
+	k := &a.keys
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	switch {
+	case err == nil:
+		k.refusals = 0
 	case errors.Is(err, domain.ErrArchiveKeys):
-		a.keys.mu.Lock()
-		defer a.keys.mu.Unlock()
-		a.keys.accepted, a.keys.rejected = false, errKeysRejectedBefore
+		if k.accepted {
+			k.refusals++
+		}
+		k.accepted, k.rejected = false, errKeysRejectedBefore
 	case creating && errors.Is(err, domain.ErrArchiveAccess):
 		return fmt.Errorf("%w: %w", errCreateRefused, err)
 	}
@@ -81,49 +102,109 @@ func (a *Archiver) noteRefusal(err error, creating bool) error {
 // the outcome. The result tells whether there is an item to add to, and which
 // files an unfinished item of ours has.
 func (a *Archiver) lookup(ctx context.Context, res *Result, info domain.Info, opts Options) (item existingState, done bool) {
-	info = a.published(info, opts)
-	identifier, video := a.Items.Identifier(info), originOf(info, opts.link)
+	video := originOf(a.Items, info, opts)
+	info = published(a.Items, info, opts)
+	identifier := a.Items.Identifier(info)
 	last, sent := a.items.last(identifier)
-	existing, found, err := a.Store.Find(ctx, info)
-	if sent && last.same(video) {
+	known := sent && last.same(video)
+	existing, found, err := a.find(ctx, info, opts)
+	if known {
 		// A link may lead to another address at every request, so the item
 		// may carry the one of an earlier upload.
-		for _, source := range last.sources {
+		for _, address := range last.addresses {
 			if !errors.Is(err, domain.ErrIdentifierTaken) {
 				break
 			}
-			info.WebpageURL = source
-			existing, found, err = a.Store.Find(ctx, info)
+			info.WebpageURL = address.source
+			existing, found, err = a.find(ctx, info, opts)
 		}
 	}
 	if err != nil {
 		res.fail(fmt.Errorf("check archive: %w", err))
 		return existingState{}, true
 	}
-	if !found {
-		return existingState{}, false
-	}
-	if sent && !last.same(video) && existing.Identifier == identifier {
-		// The other link may come from another user's job, so it is not named.
-		res.fail(fmt.Errorf("check archive: %w: item %s was uploaded from another link, not %s",
-			domain.ErrIdentifierTaken, identifier, video.source))
+	if opts.Proof != nil && !opts.Proof.sentTo(existing.Identifier) && !known && unproven(video, existing, opts) {
+		// The job sent nothing there, so the question is which video the item
+		// holds. Whose item it is does not answer that.
+		res.fail(uncertain(existing))
 		return existingState{}, true
 	}
-	if err := checkExistingOwnership(existing, opts); err != nil {
+	if item, done, decided := a.lookupOwn(ctx, res, identifier, existing, found, opts); decided {
+		return item, done
+	}
+	if err := a.checkMatch(video, existing, identifier, opts); err != nil {
 		res.fail(err)
 		return existingState{}, true
 	}
 	files, skip := existingItemDecision(existing, opts)
 	if skip {
 		res.skip(existing)
+		if err := wholeVideo(existing, info); err != nil && existing.HasMedia {
+			res.Status, res.Err = StatusBlocked, err
+		}
 		return existingState{}, true
 	}
 	return existingState{found: true, files: files}, false
 }
 
+// checkMatch returns why the existing item does not count as the one of video.
+// identifier is the name that the item of video would get.
+func (a *Archiver) checkMatch(video origin, existing domain.ExistingItem, identifier string, opts Options) error {
+	last, sent := a.items.last(identifier)
+	known := sent && last.same(video)
+	if sent && !known && existing.Identifier == identifier {
+		if last.hasSource(video.source) {
+			return uncertain(existing)
+		}
+		// The other link may come from another user's job, so it is not named.
+		return fmt.Errorf("check archive: %w: item %s was uploaded from another link, not %s",
+			domain.ErrIdentifierTaken, identifier, video.source)
+	}
+	if err := checkExistingOwnership(existing, opts); err != nil {
+		return err
+	}
+	if !known && unproven(video, existing, opts) {
+		return uncertain(existing)
+	}
+	return nil
+}
+
+func uncertain(existing domain.ExistingItem) error {
+	return fmt.Errorf("check archive: %w: %s", domain.ErrItemUncertain, itemURL(existing.Identifier))
+}
+
+// unproven reports whether existing was found only by an address that several
+// videos can share, because the part that tells them apart is not published. A
+// source set by the user settles it when the item carries that source. An item
+// without a video cannot be mistaken for the archived one.
+func unproven(video origin, existing domain.ExistingItem, opts Options) bool {
+	if video.private == "" || !existing.HasMedia || existing.Identifier == opts.ResumeIdentifier {
+		return false
+	}
+	custom := domain.Metadata(opts.Meta).Get("originalurl")
+	return custom == "" || !slices.Contains(existing.Sources, custom)
+}
+
+// checkName refuses a video whose ID, which names the public item and its
+// files, repeats a secret of its link. It comes before the archive is asked for
+// that name and before anything is downloaded.
+func checkName(items ItemFactory, info domain.Info) error {
+	names, err := json.Marshal(map[string]string{
+		"id": info.ID, "display_id": info.DisplayID, "webpage_url": info.WebpageURL,
+	})
+	if err != nil {
+		return fmt.Errorf("check item name: %w", err)
+	}
+	if _, err := items.Scrub(names); errors.Is(err, domain.ErrPrivateLink) {
+		return err
+	}
+	return nil // any other problem shows when the real document is cleaned
+}
+
 func checkExistingOwnership(existing domain.ExistingItem, opts Options) error {
-	if opts.UnverifiedItemIdentifier != "" && existing.Identifier == opts.UnverifiedItemIdentifier {
-		return domain.ErrItemOwnershipUnverified
+	unverified := opts.UnverifiedItemIdentifier != "" && existing.Identifier == opts.UnverifiedItemIdentifier
+	if unverified && !opts.Proof.claims(existing.Identifier) {
+		return fmt.Errorf("%w: %s", domain.ErrItemOwnershipUnverified, itemURL(existing.Identifier))
 	}
 	return nil
 }
@@ -139,6 +220,8 @@ func existingItemDecision(existing domain.ExistingItem, opts Options) ([]string,
 type existingState struct {
 	found bool
 	files []string
+	// own is set when the item is known to be this job's.
+	own *ownItem
 }
 
 // firstLook is what the archive said about a video before its full metadata
@@ -150,13 +233,16 @@ type firstLook struct {
 	uploads uint64
 	// conflict means that the item seemed to belong to another video.
 	conflict bool
+	// stream is the stream that the video was known to be a copy of. The archive may
+	// have a recording of it.
+	stream string
 }
 
 // takeItem reserves the item for this video and looks again where the first
 // look may be wrong or outdated. ok is false when res holds the outcome.
 // Otherwise free must be called when the video is finished.
 func (a *Archiver) takeItem(
-	ctx context.Context, res *Result, info domain.Info, opts Options, first firstLook,
+	ctx context.Context, res *Result, info domain.Info, opts *Options, first firstLook,
 ) (item existingState, free func(), ok bool) {
 	free = func() {}
 	if !opts.DryRun {
@@ -166,18 +252,31 @@ func (a *Archiver) takeItem(
 			return existingState{}, free, false
 		}
 		free = unlock
+		if opts.claimed, err = a.claimItem(res.Identifier, *opts); err != nil {
+			free()
+			res.fail(err)
+			return existingState{}, func() {}, false
+		}
+		if claim := opts.claimed; claim != nil {
+			free = func() { claim.Release(); unlock() }
+		}
 	}
 	item = first.item
-	if first.conflict || res.Identifier != first.identifier || a.items.count() != first.uploads {
+	if first.conflict || res.Identifier != first.identifier || info.StreamID != first.stream || a.items.count() != first.uploads {
 		var done bool
-		if item, done = a.lookup(ctx, res, info, opts); done {
+		if item, done = a.lookup(ctx, res, info, *opts); done {
 			free()
 			return existingState{}, func() {}, false
 		}
 	}
+	if err := sentByOthers(opts.claimed, *opts, time.Now()); err != nil && !item.found {
+		free()
+		res.fail(err)
+		return existingState{}, func() {}, false
+	}
 	// The archive may take hours to list a new item. Until then only this
 	// process knows that another video may already be there.
-	video := originOf(a.published(info, opts), opts.link)
+	video := originOf(a.Items, info, *opts)
 	if last, sent := a.items.last(res.Identifier); sent && !last.same(video) {
 		free()
 		res.fail(fmt.Errorf("%w: item %s was started for another link, not %s", ErrItemPending, res.Identifier, video.source))
@@ -191,8 +290,8 @@ func (a *Archiver) takeItem(
 // what the archive lists, and the only form to send there or to quote. The
 // other address an item of this video may carry is in OriginalURL: the one
 // set with custom metadata, or else the full one.
-func (a *Archiver) published(info domain.Info, opts Options) domain.Info {
-	source := a.Items.Metadata(info, "", nil).Get("originalurl")
+func published(items ItemFactory, info domain.Info, opts Options) domain.Info {
+	source := items.Metadata(info, "", nil).Get("originalurl")
 	if source != "" && source != info.WebpageURL {
 		info.OriginalURL, info.WebpageURL = info.WebpageURL, source
 	}
@@ -204,25 +303,58 @@ func (a *Archiver) published(info domain.Info, opts Options) domain.Info {
 
 // origin says which video was sent to an item.
 type origin struct {
-	// link is the address that was requested, "" when it does not matter, and
-	// source the one the item carries. They differ when the link redirects.
-	link, source string
+	// link is the address that was requested, "" when it does not matter. It
+	// differs from the video's own address when it redirects.
+	link string
+	address
 	// id is the video ID. byFile means that it is only a file name.
 	id     string
 	byFile bool
 }
 
-// originOf describes a video by its published info and the requested link.
-func originOf(info domain.Info, link string) origin {
-	return origin{link: link, source: info.WebpageURL, id: info.ID, byFile: namedByFile(info.Extractor)}
+// address is where a video came from.
+type address struct {
+	// source is the address the item carries.
+	source string
+	// private is the address with the parts that source lacks when one of them
+	// may name the video, as in player.php?token=film1. It is never sent or
+	// quoted.
+	private string
+}
+
+// originOf describes the video of info, as the site tells it, by the address
+// its item will carry and the requested link.
+func originOf(items ItemFactory, info domain.Info, opts Options) origin {
+	video := origin{link: opts.link, id: info.ID, byFile: domain.NamedByFile(info.Extractor)}
+	video.source = published(items, info, opts).WebpageURL
+	if full := links.WithoutPersonalParts(info.WebpageURL); video.byFile && full != video.source && !namesMediaFile(full) {
+		video.private = full
+	}
+	return video
+}
+
+// namesMediaFile reports whether the path of link is a video or audio file. The
+// path then names the video, and what follows it only opens the file. A page or
+// a manifest such as index.m3u8 can serve many videos.
+func namesMediaFile(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".3gp", ".ts", ".mpg", ".mpeg", ".ogv",
+		".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac":
+		return true
+	}
+	return false
 }
 
 // sentVideo is a video that was sent to an item, perhaps several times.
 type sentVideo struct {
 	origin
-	// sources are the addresses of all uploads. The item carries the one of
-	// the upload that created it.
-	sources []string
+	// addresses are those of all uploads. The item carries the one of the
+	// upload that created it.
+	addresses []address
 }
 
 // same reports whether video, which has the same item identifier, is the one
@@ -232,7 +364,12 @@ func (s sentVideo) same(video origin) bool {
 	if s.id != video.id {
 		return false
 	}
-	return !s.byFile || s.link != "" && s.link == video.link || slices.Contains(s.sources, video.source)
+	return !s.byFile || s.link != "" && s.link == video.link || slices.Contains(s.addresses, video.address)
+}
+
+// hasSource reports whether one of the uploads came from the address source.
+func (s sentVideo) hasSource(source string) bool {
+	return slices.ContainsFunc(s.addresses, func(sent address) bool { return sent.source == source })
 }
 
 // itemLocks lets only one video at a time write to an archive item. The zero
@@ -265,6 +402,14 @@ func (l *itemLocks) lock(ctx context.Context, identifier string) (func(), error)
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// inUse reports that a video of this process has the item.
+func (l *itemLocks) inUse(identifier string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, busy := l.busy[identifier]
+	return busy
 }
 
 // occupy marks the item as in use; l.mu must be held.
@@ -318,11 +463,11 @@ func (l *itemLocks) finished(identifier string, video origin, err error) {
 		if l.sent == nil {
 			l.sent = map[string]sentVideo{}
 		}
-		sources := slices.Clone(l.sent[identifier].sources)
-		if !slices.Contains(sources, video.source) {
-			sources = append(sources, video.source)
+		addresses := slices.Clone(l.sent[identifier].addresses)
+		if !slices.Contains(addresses, video.address) {
+			addresses = append(addresses, video.address)
 		}
-		l.sent[identifier] = sentVideo{origin: video, sources: sources}
+		l.sent[identifier] = sentVideo{origin: video, addresses: addresses}
 	}
 }
 

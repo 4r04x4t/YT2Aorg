@@ -28,6 +28,11 @@ type fakeChannelService struct {
 
 	states    app.ChannelVideoStates
 	statesErr error
+	pauses    []domain.SitePause
+}
+
+func (f *fakeChannelService) SitePauses(context.Context) ([]domain.SitePause, error) {
+	return f.pauses, nil
 }
 
 func (f *fakeChannelService) VideoStates(context.Context, string) (app.ChannelVideoStates, error) {
@@ -345,5 +350,20 @@ func TestChannelsSurfacesEmptyAndServiceErrors(t *testing.T) {
 	}, "channels", "list")
 	if code != ExitError || !strings.Contains(errOut, "list failed") {
 		t.Fatalf("list error: code=%d stderr=%q", code, errOut)
+	}
+}
+
+// Nothing of a paused site is archived meanwhile, so the list of its channels says it.
+func TestChannelsListShowsPauses(t *testing.T) {
+	t.Parallel()
+
+	service, deps := channelServiceHarness()
+	service.channels = []domain.Channel{{ID: "twitch-examplestreamer", URL: "https://www.twitch.tv/examplestreamer", Collection: "x", Auto: true}}
+	service.pauses = []domain.SitePause{
+		{Site: "twitch.tv", Until: time.Now().Add(5 * time.Minute)}, {Site: "youtube.com", Until: time.Now().Add(time.Hour)},
+	}
+	code, out, errOut := runWith(t, deps, "channels", "list")
+	if code != ExitOK || !strings.Contains(out, "Paused until ") || !strings.Contains(out, "all jobs of twitch.tv") || strings.Contains(out, "youtube.com") {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
 	}
 }

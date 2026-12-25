@@ -31,14 +31,39 @@ const (
 // JobOptions is the durable archiving-options snapshot captured at enqueue
 // time. Machine-local proxy and cookie settings are injected at runtime instead.
 type JobOptions struct {
-	Collection         string              `json:"collection,omitempty"`
-	Fetch              FetchOptions        `json:"fetch,omitempty"`
-	Meta               map[string][]string `json:"meta,omitempty"`
-	Chat               ChatMode            `json:"chat,omitempty"`
-	Comments           CommentOptions      `json:"comments,omitzero"`
-	FillIncomplete     bool                `json:"fill_incomplete,omitempty"`
-	IncludeMembersOnly bool                `json:"include_members_only,omitempty"`
-	DryRun             bool                `json:"dry_run,omitempty"`
+	// Title is the video's title as the preview, the channel or the first look
+	// at the video told it. It is only shown to the user.
+	Title          string              `json:"title,omitempty"`
+	Collection     string              `json:"collection,omitempty"`
+	Fetch          FetchOptions        `json:"fetch,omitempty"`
+	Meta           map[string][]string `json:"meta,omitempty"`
+	Chat           ChatMode            `json:"chat,omitempty"`
+	Comments       CommentOptions      `json:"comments,omitzero"`
+	FillIncomplete bool                `json:"fill_incomplete,omitempty"`
+	DryRun         bool                `json:"dry_run,omitempty"`
+	// Source is the ID of the watched channel that led to the video.
+	Source string `json:"channel_id,omitempty"`
+	// Session is the ID of the login session that the last attempt used, and
+	// BotChecked says that a bot check was already answered with a session.
+	Session    string `json:"session,omitempty"`
+	BotChecked bool   `json:"bot_checked,omitempty"`
+	// SeenAudience and SeenAge are the strictest that the site has said about who
+	// may see the video, in yt-dlp's words. The refusal of an earlier attempt can
+	// be the only sign that the video is not for everybody.
+	SeenAudience string `json:"seen_audience,omitempty"`
+	SeenAge      int    `json:"seen_age,omitempty"`
+	// Place is the time that decides when a job for a video that its site deletes has
+	// its turn: the beginning of the stream, so that the oldest comes first, also after
+	// a pause or a failure. It is zero for the others, which are taken in the order in
+	// which they became due. The job store sets it.
+	Place time.Time `json:"place,omitzero"`
+	// Upload is the job's evidence of the item it creates. An empty one means that
+	// the job has sent nothing yet. It is nil for a live job, and for one that an
+	// older version began, about which nobody knows that.
+	Upload *UploadJournal `json:"upload,omitempty"`
+	// OwnItem is the identifier of an existing item that the user declared their
+	// own, so that this job may complete it; "" when there is none.
+	OwnItem string `json:"own_item,omitempty"`
 }
 
 // Durable returns a job snapshot without machine-local credentials.
@@ -67,8 +92,10 @@ type Job struct {
 	MessageID    int64
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
-	StartedAt    time.Time
-	FinishedAt   time.Time
+	// StartedAt is when the job first ran or, for a job that waits for a
+	// stream, when that wait began.
+	StartedAt  time.Time
+	FinishedAt time.Time
 	// LiveFromStart reports whether a live recording includes its beginning.
 	LiveFromStart bool
 	// FirstCapturedAt is the first timestamp present in a live recording.
@@ -76,9 +103,14 @@ type Job struct {
 	// Existing is set by JobStore.Enqueue when the link already had an
 	// unfinished job, which was returned instead of a new one. Not persisted.
 	Existing bool
-	// Extras is what was archived next to the video. The dispatcher sets it for
-	// Notifier.Complete. Not persisted.
-	Extras ExtrasReport
+	// AwaitsEnd is set by the submitter for a video that is still being
+	// streamed: the job archives all of it after the end. Not persisted.
+	AwaitsEnd bool
+	// Extras is what was archived next to the video of a job that is done. ExtrasNoted
+	// is false for the others, and for those that an older version finished: it did not
+	// note the extras. The job store keeps both with the options.
+	Extras      ExtrasReport
+	ExtrasNoted bool
 }
 
 // JobFilter selects jobs for List.
@@ -87,12 +119,19 @@ type JobFilter struct {
 	UserID int64
 	ChatID int64
 	Query  string
+	// LastEnded puts the jobs that ended last first, instead of those that were
+	// added last.
+	LastEnded bool
 }
 
 // JobPage requests one bounded page of jobs.
 type JobPage struct {
 	Limit  int
 	Offset int
+	// NextFirst sorts the jobs by what happens next: the running ones, the waiting
+	// ones in the order in which they will run, those that need the user, and then
+	// those that have ended. Without it the newest job comes first.
+	NextFirst bool
 }
 
 // JobStats summarizes jobs by persisted state.
@@ -117,4 +156,12 @@ type LiveSegment struct {
 	// LiveFromStart and CapturedAt describe verified recorder coverage.
 	LiveFromStart bool
 	CapturedAt    time.Time
+}
+
+// CollectionChange selects jobs that get another collection.
+type CollectionChange struct {
+	From, To string
+	// Source, when it is not empty, is the watched channel that led to the videos, and
+	// Job the only job to change.
+	Source, Job string
 }

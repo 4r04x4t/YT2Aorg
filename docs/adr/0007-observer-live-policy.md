@@ -1,6 +1,7 @@
 # ADR-0007: Channel observer, live recording, chat and restricted content
 
-- Status: Accepted
+- Status: Accepted; [ADR-0018](0018-login-sessions-and-access.md) says how restricted content is handled, and
+  [ADR-0019](0019-twitch.md) proposes to archive Twitch streams after their end
 - Date: 2026-12-10
 - Plan decisions: D16, D20, D21, D22, D23, D26, D27, D35
 

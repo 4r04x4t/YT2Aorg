@@ -2,8 +2,10 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"strings"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -48,11 +50,12 @@ func (b *Bot) buttonPreview(
 	update ports.TelegramUpdate,
 	token string,
 	lang string,
-) (preview *telegramPreview, ok bool, err error) {
-	if preview, ok = b.previewFor(user.ID, token); ok {
+) (preview *app.Preview, ok bool, err error) {
+	preview, err = b.intake.Preview(user.actor(), token)
+	if err == nil {
 		return preview, true, nil
 	}
-	if b.previewFinished(token) {
+	if errors.Is(err, app.ErrPreviewFinished) {
 		// A second tap on Archive or Cancel; the message already shows the result.
 		return nil, false, nil
 	}
@@ -77,24 +80,23 @@ func (b *Bot) callbackArchive(
 	if !ok {
 		return err
 	}
-	if len(preview.Entries) > 1 && preview.Options.Collection == "" {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.collection_required"))
-	}
-	if !b.claimArchiving(token) {
+	result, err := b.intake.Archive(ctx, user.actor(), token, app.ArchiveChoice{
+		Collection: preview.Options.Collection, Streams: preview.Options.Fetch.Streams,
+	}, update.ChatID)
+	switch {
+	case errors.Is(err, app.ErrCollectionRequired):
+		return b.sendText(ctx, update.ChatID, b.collectionAdvice(lang, "bot.collection_required"))
+	case errors.Is(err, app.ErrPreviewBusy), errors.Is(err, app.ErrPreviewFinished):
 		return nil // the first tap answers
-	}
-	result, err := b.enqueuePreview(ctx, user.ID, update.ChatID, preview)
-	if err != nil {
-		b.releaseArchiving(token)
+	case errors.Is(err, app.ErrQueueLimit):
+		return b.sendText(ctx, update.ChatID, b.queueLimitText(lang))
+	case err != nil:
 		return err
 	}
-	if len(result.queued)+len(result.existing) == 0 {
-		b.releaseArchiving(token)
-		return b.sendText(ctx, update.ChatID, b.queueLimitText(lang))
-	}
-	b.finishPreview(token)
-	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID,
-		b.archiveReply(lang, user, result))
+	b.prunePreviews()
+	reply := b.archiveReply(ctx, lang, result)
+	reply.Text = b.withPauses(ctx, lang, reply.Text, result.Queued...)
+	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID, reply)
 }
 
 func (b *Bot) callbackRetry(
@@ -144,13 +146,11 @@ func (b *Bot) callbackStreams(
 	if !ok {
 		return err
 	}
-	b.mu.Lock()
-	stored := b.previews[token]
-	if stored != nil {
-		stored.Options.Fetch.Streams = mode
+	if changed, err := b.intake.ChangePreview(user.actor(), token, func(options *domain.JobOptions) {
+		options.Fetch.Streams = mode
+	}); err == nil {
+		preview = changed
 	}
-	b.mu.Unlock()
-	preview.Options.Fetch.Streams = mode
 	return b.editMessage(ctx, update.ChatID, update.CallbackMessageID, b.previewMessage(lang, preview))
 }
 
@@ -168,7 +168,13 @@ func (b *Bot) callbackCollection(
 	b.mu.Lock()
 	b.awaiting[telegramUserChat(user.ID, update.ChatID)] = preview.Token
 	b.mu.Unlock()
-	return b.sendText(ctx, update.ChatID, b.t(lang, "bot.collection_prompt"))
+	return b.sendText(ctx, update.ChatID, b.collectionAdvice(lang, "bot.collection_prompt"))
+}
+
+// collectionAdvice is the message key together with the collections that the user
+// can choose from.
+func (b *Bot) collectionAdvice(lang, key string) string {
+	return b.t(lang, key, map[string]string{"choices": b.t(lang, "bot.collection_choices")})
 }
 
 func (b *Bot) callbackCancel(
@@ -182,9 +188,24 @@ func (b *Bot) callbackCancel(
 	if !ok {
 		return err
 	}
-	b.finishPreview(preview.Token)
+	_ = b.intake.Discard(user.actor(), preview.Token) // it may have ended in between
+	b.prunePreviews()
 	return b.replaceMessage(ctx, update.ChatID, update.CallbackMessageID,
 		ports.TelegramMessage{Text: b.t(lang, "bot.cancelled")})
+}
+
+// collectionOf reads the name of a collection, or its address on archive.org; it is "" for
+// any other text.
+func collectionOf(text string) string {
+	name := strings.TrimSpace(text)
+	if address, found := strings.CutPrefix(name, "https://archive.org/details/"); found {
+		name, _, _ = strings.Cut(address, "?")
+		name = strings.TrimRight(name, "/")
+	}
+	if !app.ValidCollection(name) {
+		return ""
+	}
+	return name
 }
 
 func (b *Bot) handleCollectionReply(
@@ -194,21 +215,22 @@ func (b *Bot) handleCollectionReply(
 	token string,
 	lang string,
 ) error {
-	collection := strings.TrimSpace(update.Text)
-	preview, ok := b.previewFor(user.ID, token)
-	if !ok {
+	collection := collectionOf(update.Text)
+	if _, err := b.intake.Preview(user.actor(), token); err != nil {
 		return b.previewExpired(ctx, update, lang)
 	}
-	if !validTelegramCollection(collection) {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.collection_invalid"))
+	if collection == "" {
+		return b.sendText(ctx, update.ChatID, b.collectionAdvice(lang, "bot.collection_invalid"))
 	}
+	preview, err := b.intake.ChangePreview(user.actor(), token, func(options *domain.JobOptions) {
+		options.Collection = collection
+	})
 	b.mu.Lock()
-	stored := b.previews[token]
-	if stored != nil {
-		stored.Options.Collection = collection
-	}
+	messageID := b.messages[token]
 	delete(b.awaiting, telegramUserChat(user.ID, update.ChatID))
 	b.mu.Unlock()
-	preview.Options.Collection = collection
-	return b.replaceMessage(ctx, update.ChatID, preview.MessageID, b.previewMessage(lang, preview))
+	if err != nil {
+		return b.previewExpired(ctx, update, lang)
+	}
+	return b.replaceMessage(ctx, update.ChatID, messageID, b.previewMessage(lang, preview))
 }

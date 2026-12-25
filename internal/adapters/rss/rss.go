@@ -117,6 +117,7 @@ func (c *Client) Fetch(
 	if len(data) > maxFeedBytes {
 		return ports.ChannelFeedResult{}, ErrFeedTooLarge
 	}
+	result.Title = feedTitle(data)
 	result.Items, err = parseFeed(data)
 	return result, err
 }
@@ -170,6 +171,18 @@ type atomEntry struct {
 type atomLink struct {
 	Rel  string `xml:"rel,attr"`
 	Href string `xml:"href,attr"`
+}
+
+// feedTitle is what the channel calls itself, or "" when the feed cannot be
+// read; parseFeed reports why.
+func feedTitle(data []byte) string {
+	var feed struct {
+		Title string `xml:"title"`
+	}
+	if err := xml.Unmarshal(data, &feed); err != nil {
+		return ""
+	}
+	return feed.Title
 }
 
 func parseFeed(data []byte) ([]ports.ChannelFeedItem, error) {

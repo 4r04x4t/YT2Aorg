@@ -2,198 +2,92 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 
-	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/links"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
-// aroundLinks are characters that people put around a link in a text.
-const aroundLinks = "<>()[]{}.,!?;:'\"\ufeff"
-
-// linkList holds the different links of one message or text file and what was
-// refused, so that no link disappears without a word.
-type linkList struct {
-	links   []links.Target
-	seen    map[string]bool
-	refused []refusedLink
-	// refusedCount also counts refusals beyond the ones kept for the reply.
-	refusedCount int
-	// stopped holds the sites that asked for a bot check. They get no further
-	// request for this list.
-	stopped map[string]bool
-}
-
-// refusedLink is one link or line and the message key of the reason.
-type refusedLink struct {
-	text   string
-	reason string
-}
-
-func (l *linkList) empty() bool { return len(l.links) == 0 && l.refusedCount == 0 }
-
-func (l *linkList) refuse(text, reason string) {
-	l.refusedCount++
-	if len(l.refused) < maxListedLinks {
-		l.refused = append(l.refused, refusedLink{text: text, reason: reason})
-	}
-}
-
-// refuseLookup refuses target after its lookup failed with err.
-func (l *linkList) refuseLookup(target links.Target, err error) {
-	if errors.Is(err, domain.ErrBotCheck) {
-		if l.stopped == nil {
-			l.stopped = make(map[string]bool)
-		}
-		l.stopped[telegramSite(target.Canonical, "")] = true
-	}
-	l.refuse(target.Canonical, refusalKey(err))
-}
-
-// siteStopped refuses target and returns true when its site asked for a bot
-// check before.
-func (l *linkList) siteStopped(target links.Target) bool {
-	if !l.stopped[telegramSite(target.Canonical, "")] {
-		return false
-	}
-	l.refuse(target.Canonical, refusalKey(domain.ErrBotCheck))
-	return true
-}
-
-func (l *linkList) add(target links.Target) {
-	switch {
-	case l.seen[target.Canonical]:
-		return
-	case len(l.links) >= maxTelegramLinks:
-		l.refuse(target.Canonical, "bot.links_limit")
-		return
-	case l.seen == nil:
-		l.seen = make(map[string]bool)
-	}
-	l.seen[target.Canonical] = true
-	l.links = append(l.links, target)
-}
-
-// messageLinks finds the links in ordinary text. A word counts as a link when it
-// has a web scheme, is an @handle, or names a YouTube host without a scheme.
-func messageLinks(text string) *linkList {
-	list := &linkList{}
-	for _, word := range strings.Fields(text) {
-		list.addWord(word)
-	}
-	return list
-}
-
-// addWord adds word when it is a link and reports whether it was one.
-func (l *linkList) addWord(word string) bool {
-	word = strings.Trim(word, aroundLinks)
-	target, err := links.Parse(word)
-	switch {
-	case hasWebScheme(word):
-		if err != nil {
-			l.refuse(word, "bot.link_unreadable")
-			return true
-		}
-	case err != nil:
-		return false
-	case !strings.HasPrefix(word, "@") && (target.Kind == links.KindOther || !strings.Contains(word, ".")):
-		return false
-	}
-	l.add(target)
-	return true
-}
-
-// bareLink reads a link without its scheme from the start of a line. It needs a
-// dot, and also a path when more words follow; otherwise plain text such as
-// "Description" would be looked up as a video ID.
-func bareLink(words []string) (links.Target, bool) {
-	word := strings.Trim(words[0], aroundLinks)
-	if !strings.Contains(word, ".") || (len(words) > 1 && !strings.Contains(word, "/")) {
-		return links.Target{}, false
-	}
-	target, err := links.Parse(word)
-	return target, err == nil
-}
-
-func hasWebScheme(word string) bool {
-	scheme, _, found := strings.Cut(word, "://")
-	return found && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
-}
-
-// documentLinks reads a text file with one link per line. Every line must be a
-// link, a comment or empty, so a link may omit its scheme.
-func documentLinks(data []byte) *linkList {
-	list := &linkList{}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(strings.Trim(line, "\ufeff\r"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		found := false
-		words := strings.Fields(line)
-		for _, word := range words {
-			found = list.addWord(word) || found
-		}
-		if found {
-			continue
-		}
-		if target, ok := bareLink(words); ok {
-			list.add(target)
-		} else {
-			list.refuse(line, "bot.link_unreadable")
-		}
-	}
-	return list
-}
+// refusedPreviewLimit marks a link that got no preview of its own because the
+// user has too many of them.
+const refusedPreviewLimit app.RefusalCode = "preview_limit"
 
 // openLinks sends one preview per link, or one for all when there are more
 // links than a user may have previews.
-func (b *Bot) openLinks(ctx context.Context, user User, chatID int64, lang string, list *linkList) error {
-	if len(list.links) > b.maxPreviews {
+func (b *Bot) openLinks(ctx context.Context, user User, chatID int64, lang string, list *app.LinkList) error {
+	if len(list.Links) > b.intake.Bounds().Previews {
 		return b.openList(ctx, user, chatID, lang, list)
 	}
-	for _, target := range list.links {
-		if list.siteStopped(target) {
+	archived, err := b.intake.ArchivedLinks(ctx, user.actor(), list.Links)
+	if err != nil {
+		return err
+	}
+	for _, target := range list.Links {
+		if job, cut := archived.Parts[target.Canonical]; cut && user.actor().MayManage(job.UserID) {
+			if err := b.sendCutOff(ctx, chatID, lang, job); err != nil {
+				return err
+			}
 			continue
 		}
-		if !b.reservePreview(user.ID) {
-			list.refuse(target.Canonical, "bot.preview_limit")
+		if page := archived.Pages[target.Canonical]; page != "" {
+			this := app.ArchivedEntries{Pages: map[string]string{target.Canonical: page}}
+			if err := b.sendText(ctx, chatID, b.archivedText(lang, this, 1)); err != nil {
+				return err
+			}
 			continue
 		}
-		preview, err := b.preview(ctx, user, chatID, target.Canonical, lang)
-		if err != nil {
-			b.releasePreviewReservation(user.ID)
-			list.refuseLookup(target, err)
+		if b.intake.Reserve(user.actor()) != nil {
+			list.Refuse(target.Canonical, refusedPreviewLimit)
 			continue
 		}
-		if err := b.showPreview(ctx, preview, 0); err != nil {
+		if err := b.openLink(ctx, user, chatID, lang, list, target); err != nil {
 			return err
 		}
 	}
-	return b.reportRefused(ctx, chatID, lang, list)
+	return b.reportRefused(ctx, user, chatID, lang, list)
+}
+
+// openLink looks one link up and shows its preview. The caller has reserved one.
+func (b *Bot) openLink(ctx context.Context, user User, chatID int64, lang string, list *app.LinkList, target links.Target) error {
+	endNotice := b.announceListing(ctx, chatID, lang, target)
+	preview, err := b.intake.Lookup(ctx, user.actor(), target)
+	notice := endNotice()
+	switch {
+	case err != nil:
+		b.intake.Release(user.actor())
+		list.RefuseLookup(target, err)
+		if notice != 0 && len(list.Refused) == list.RefusedCount {
+			return b.replaceMessage(ctx, chatID, notice, ports.TelegramMessage{Text: b.refusedText(lang, user, list.TakeLast())})
+		}
+		return nil
+	case preview.Open() == 0:
+		b.intake.Release(user.actor())
+		text := b.archivedText(lang, preview.Archived, len(preview.Entries))
+		return b.replaceMessage(ctx, chatID, notice, ports.TelegramMessage{Text: text})
+	}
+	return b.showPreview(ctx, chatID, lang, preview, notice)
 }
 
 // openList checks every link and offers all of them behind one confirmation.
-func (b *Bot) openList(ctx context.Context, user User, chatID int64, lang string, list *linkList) error {
-	if !b.reservePreview(user.ID) {
+func (b *Bot) openList(ctx context.Context, user User, chatID int64, lang string, list *app.LinkList) error {
+	if b.intake.Reserve(user.actor()) != nil {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.preview_limit"))
 	}
 	reserved := true
 	defer func() {
 		if reserved {
-			b.releasePreviewReservation(user.ID)
+			b.intake.Release(user.actor())
 		}
 	}()
 	messageID, err := b.client.Send(ctx, chatID, ports.TelegramMessage{
-		Text: b.t(lang, "bot.list_checking", map[string]string{"count": strconv.Itoa(len(list.links))}),
+		Text: b.t(lang, "bot.list_checking", map[string]string{"count": strconv.Itoa(len(list.Links))}),
 	})
 	if err != nil {
 		return err
 	}
-	preview, err := b.previewList(ctx, user, chatID, lang, list)
+	preview, err := b.intake.LookupList(ctx, user.actor(), list, nil)
 	if err != nil {
 		// The server is stopping; do not leave a message that promises a preview.
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopMessageTimeout)
@@ -202,70 +96,36 @@ func (b *Bot) openList(ctx context.Context, user User, chatID int64, lang string
 			ports.TelegramMessage{Text: b.t(lang, "bot.list_interrupted")})
 		return err
 	}
-	if preview.LinksAccepted == 0 {
-		if err := b.replaceMessage(ctx, chatID, messageID,
-			ports.TelegramMessage{Text: b.t(lang, "bot.list_none")}); err != nil {
+	if preview.Open() == 0 {
+		text := b.t(lang, "bot.list_none")
+		if preview.LinksAccepted > 0 {
+			text = b.archivedText(lang, preview.Archived, len(preview.Entries))
+		}
+		if err := b.replaceMessage(ctx, chatID, messageID, ports.TelegramMessage{Text: text}); err != nil {
 			return err
 		}
-		return b.reportRefused(ctx, chatID, lang, list)
+		return b.reportRefused(ctx, user, chatID, lang, list)
 	}
 	reserved = false
-	if err := b.showPreview(ctx, preview, messageID); err != nil {
+	if err := b.showPreview(ctx, chatID, lang, preview, messageID); err != nil {
 		return err
 	}
-	return b.reportRefused(ctx, chatID, lang, list)
-}
-
-// previewList looks up the links one after another, so that a long list does
-// not flood a site, and moves the ones that cannot be archived to list.refused.
-func (b *Bot) previewList(
-	ctx context.Context,
-	user User,
-	chatID int64,
-	lang string,
-	list *linkList,
-) (*telegramPreview, error) {
-	preview, err := b.newPreview(user, chatID, lang)
-	if err != nil {
-		return nil, err
-	}
-	preview.Links = len(list.links) + list.refusedCount
-	listCtx, cancel := context.WithTimeout(ctx, listTimeoutLinks*b.resolveTimeout)
-	defer cancel()
-	for _, target := range list.links {
-		if list.siteStopped(target) {
-			continue
-		}
-		found, err := b.resolveLink(listCtx, user, target)
-		if err == nil {
-			err = preview.add(found)
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			list.refuseLookup(target, err)
-			continue
-		}
-		preview.LinksAccepted++
-	}
-	preview.CreatedAt = b.now()
-	return preview, nil
+	return b.reportRefused(ctx, user, chatID, lang, list)
 }
 
 // showPreview makes the buttons work and then shows them, in place of an
 // existing message when messageID is set. It uses up the caller's reservation.
-func (b *Bot) showPreview(ctx context.Context, preview *telegramPreview, messageID int64) error {
-	b.addPreview(preview)
-	b.releasePreviewReservation(preview.UserID)
-	message := telegramBoundedMessage(b.previewMessage(preview.Language, preview))
-	if messageID != 0 && b.client.Edit(ctx, preview.ChatID, messageID, message) == nil {
+func (b *Bot) showPreview(ctx context.Context, chatID int64, lang string, preview *app.Preview, messageID int64) error {
+	message := telegramBoundedMessage(b.previewMessage(lang, preview))
+	// Even an immediate tap must find the preview.
+	b.intake.Keep(preview)
+	if messageID != 0 && b.client.Edit(ctx, chatID, messageID, message) == nil {
 		b.setPreviewMessage(preview.Token, messageID)
 		return nil
 	}
-	messageID, err := b.client.Send(ctx, preview.ChatID, message)
+	messageID, err := b.client.Send(ctx, chatID, message)
 	if err != nil {
-		b.dropPreview(preview.Token)
+		b.intake.Drop(preview.Token)
 		return err
 	}
 	b.setPreviewMessage(preview.Token, messageID)
@@ -273,45 +133,99 @@ func (b *Bot) showPreview(ctx context.Context, preview *telegramPreview, message
 }
 
 // reportRefused names every link that was not accepted and the reason.
-func (b *Bot) reportRefused(ctx context.Context, chatID int64, lang string, list *linkList) error {
-	if list.refusedCount == 0 {
+func (b *Bot) reportRefused(ctx context.Context, user User, chatID int64, lang string, list *app.LinkList) error {
+	if list.RefusedCount == 0 {
 		return nil
 	}
-	lines := []string{b.t(lang, "bot.refused", map[string]string{"count": strconv.Itoa(list.refusedCount)})}
-	for _, refused := range list.refused {
-		lines = append(lines, b.t(lang, "bot.refused_line", map[string]string{
-			"link": botURL(refused.text),
-			"reason": b.t(lang, refused.reason, map[string]string{
-				"links": strconv.Itoa(maxTelegramLinks), "videos": strconv.Itoa(b.maxEntries),
-			}),
-		}))
+	return b.sendText(ctx, chatID, b.refusedText(lang, user, list))
+}
+
+func (b *Bot) refusedText(lang string, user User, list *app.LinkList) string {
+	lines := []string{b.t(lang, "bot.refused", map[string]string{"count": strconv.Itoa(list.RefusedCount)})}
+	for _, refused := range list.Refused {
+		args := b.refusalArgs(lang, refused)
+		reason := b.t(lang, refusalKey(refused), args)
+		for _, step := range refusalSteps(refused.Code, user) {
+			reason += "\n\n" + b.t(lang, step, args)
+		}
+		lines = append(lines, b.t(lang, "bot.refused_line", map[string]string{"link": botURL(refused.Text), "reason": reason}))
 	}
-	if more := list.refusedCount - len(list.refused); more > 0 {
+	if more := list.RefusedCount - len(list.Refused); more > 0 {
 		lines = append(lines, b.moreText(lang, more))
 	}
-	return b.sendText(ctx, chatID, strings.Join(lines, "\n\n"))
+	return strings.Join(lines, "\n\n")
+}
+
+func (b *Bot) refusalArgs(lang string, refused app.RefusedLink) map[string]string {
+	return map[string]string{
+		"links": strconv.Itoa(app.MaxLinks), "videos": strconv.Itoa(b.intake.Bounds().EntriesPerLink), "url": botURL(refused.Text),
+		"collection": firstNonempty(b.intake.Defaults.Collection, b.t(lang, "bot.collection_placeholder")),
+		// A command must work as it is, so it has a collection that everybody may use.
+		"server_collection": firstNonempty(b.intake.Defaults.Collection, "opensource_movies"),
+		"total":             strconv.Itoa(refused.Total), "archived": strconv.Itoa(refused.Archived),
+		"left": strconv.Itoa(refused.Total - refused.Archived),
+		"site": botURL(refused.Site), "time": b.timeLeft(lang, refused.Until),
+	}
 }
 
 // refusalKey is the message that explains why a link has no preview.
-func refusalKey(err error) string {
-	reasons := []struct {
-		cause error
-		key   string
-	}{
-		{domain.ErrBotCheck, "bot.preview_blocked"},
-		{errTelegramEntriesLimit, "bot.entries_limit"},
-		{context.DeadlineExceeded, "bot.preview_timeout"},
-		{domain.ErrLinkNotAllowed, "bot.link_not_allowed"},
-		{domain.ErrUnsafeLink, "bot.link_unsafe"},
-		{domain.ErrMembersOnly, "bot.reason_members_only"},
-		{domain.ErrAgeRestricted, "bot.reason_age"},
-		{domain.ErrUnavailable, "bot.reason_unavailable"},
-		{domain.ErrUnsupportedURL, "bot.reason_unsupported_url"},
+func refusalKey(refused app.RefusedLink) string {
+	keys := map[app.RefusalCode]string{
+		refusedPreviewLimit:        "bot.preview_limit",
+		app.RefusedUnreadable:      "bot.link_unreadable",
+		app.RefusedLinksLimit:      "bot.links_limit",
+		app.RefusedEntriesLimit:    "bot.entries_limit",
+		app.RefusedListingTimeout:  "bot.listing_timeout",
+		app.RefusedListingBusy:     "bot.listing_busy",
+		app.RefusedBotCheck:        "bot.preview_blocked",
+		app.RefusedSitePaused:      "bot.preview_site_paused",
+		app.RefusedUnreachable:     "bot.preview_unreachable",
+		app.RefusedTimeout:         "bot.preview_timeout",
+		app.RefusedNotAllowed:      "bot.link_not_allowed",
+		app.RefusedUnsafe:          "bot.link_unsafe",
+		app.RefusedMembersOnly:     "bot.reason_members_only",
+		app.RefusedSubscribersOnly: "bot.reason_subscribers_only",
+		app.RefusedAge:             "bot.reason_age",
+		app.RefusedUnavailable:     "bot.reason_unavailable",
+		app.RefusedChannelUnknown:  "bot.twitch_channel_unknown",
+		app.RefusedNotLive:         "bot.preview_not_live",
+		app.RefusedSectionMissing:  "bot.section_missing",
+		app.RefusedCookiesFile:     "bot.reason_cookies_file",
+		app.RefusedUnsupportedURL:  "bot.reason_unsupported_url",
+		app.RefusedNotReady:        "bot.not_ready",
 	}
-	for _, reason := range reasons {
-		if errors.Is(err, reason.cause) {
-			return reason.key
-		}
+	if refused.Code == app.RefusedEntriesLimit && refused.Archived > 0 {
+		return "bot.entries_limit_archived"
+	}
+	if key, known := keys[refused.Code]; known {
+		return key
 	}
 	return "bot.preview_failed"
+}
+
+// refusalSteps are the messages that tell what the user can do instead. A channel that
+// is too large for a preview gets the commands that archive it all the same.
+func refusalSteps(code app.RefusalCode, user User) []string {
+	admin := ""
+	switch code {
+	case app.RefusedEntriesLimit:
+		admin = "bot.entries_limit_admin"
+	case app.RefusedListingTimeout:
+		admin = "bot.listing_timeout_admin"
+	default:
+		return nil
+	}
+	if user.Role != RoleAdmin {
+		return []string{"bot.entries_limit_watch"}
+	}
+	return []string{"bot.entries_limit_watch", admin}
+}
+
+// notReady answers when links cannot be looked up yet, and reports whether it
+// did.
+func (b *Bot) notReady(ctx context.Context, chatID int64, lang string) (bool, error) {
+	if b.intake.Ready() {
+		return false, nil
+	}
+	return true, b.sendText(ctx, chatID, b.t(lang, "bot.not_ready"))
 }

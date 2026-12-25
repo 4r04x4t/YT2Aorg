@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
@@ -14,10 +15,14 @@ import (
 
 type channelService struct {
 	*app.ChannelManager
-	close func() error
+	store *sqlstore.Store
 }
 
-func (s *channelService) Close() error { return s.close() }
+func (s *channelService) Close() error { return s.store.Close() }
+
+func (s *channelService) SitePauses(ctx context.Context) ([]domain.SitePause, error) {
+	return s.store.SitePauses(ctx)
+}
 
 func (w *wiring) newChannelService(
 	ctx context.Context,
@@ -29,7 +34,7 @@ func (w *wiring) newChannelService(
 		return nil, err
 	}
 	resolver := &lazyResolver{new: func(ctx context.Context) (ports.Resolver, error) {
-		return w.newYtDlp(ctx, cfg, paths)
+		return w.newLookup(ctx, cfg, paths, nil)
 	}}
 	return &channelService{
 		ChannelManager: &app.ChannelManager{
@@ -43,7 +48,7 @@ func (w *wiring) newChannelService(
 			},
 			Now: w.sys.Now,
 		},
-		close: store.Close,
+		store: store,
 	}, nil
 }
 

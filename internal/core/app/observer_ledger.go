@@ -18,6 +18,9 @@ const (
 	// observerRecordedState is stored for a recorded stream. Live jobs publish
 	// public streams only.
 	observerRecordedState = "public"
+	// observerLoginState is stored for an archived video that only signed-in
+	// users see.
+	observerLoginState = "login"
 	// observerOlderMark precedes the section of a video that only a backfill
 	// asked for.
 	observerOlderMark = "older-"
@@ -74,6 +77,9 @@ func sectionOffers(channel domain.Channel, video domain.ChannelObservation) bool
 // settings: a backfill was switched off or its section is no longer selected.
 // It keeps its place in the ledger and costs no request.
 func dormantVideo(channel domain.Channel, video domain.ChannelObservation) bool {
+	if _, ok := TwitchLogin(channel); ok {
+		return !twitchSelected(channel, video)
+	}
 	section, _ := listedIn(channel, video)
 	return section != "" && video.PublishedAt.IsZero() && !sectionOffers(channel, video)
 }
@@ -129,7 +135,7 @@ func observedJobRunning(job domain.Job) bool {
 }
 
 func observedJobUnfinished(job domain.Job) bool {
-	return observedJobAtWork(job) || job.State == domain.JobBlocked
+	return observedJobAtWork(job) || job.State == domain.JobBlocked || job.State == domain.JobNeedsSession
 }
 
 // observedJobAtWork reports a job that runs or will run by itself.

@@ -67,7 +67,7 @@ func TestExtrasBoundThePictureRequests(t *testing.T) {
 			if len(res.Warnings) != 1 || !errors.As(res.Warnings[0], &warning) || !strings.HasPrefix(warning.Error(), test.warning) || warning.minor() != test.minor {
 				t.Fatalf("warnings = %v", res.Warnings)
 			}
-			if res.Extras.Chat == nil || res.Extras.Chat.Incomplete || !res.Extras.Chat.Page {
+			if res.Extras.Chat == nil || res.Extras.Chat.Incomplete || !res.Extras.Chat.Page || res.Extras.Chat.MissingPictures != warning.Pictures {
 				t.Errorf("chat = %+v", res.Extras.Chat)
 			}
 		})
@@ -87,7 +87,7 @@ func TestExtrasPicturesNeedAFetcherAndTime(t *testing.T) {
 	a = e.archiver()
 	a.Extras.Timeout = 50 * time.Millisecond
 	e.chat.content = chatOf(3)
-	e.avatarDuring = func() { time.Sleep(60 * time.Millisecond) }
+	e.avatarDuring = func(ctx context.Context) { <-ctx.Done() } // the time is over
 	var warning *ExtraWarning
 	if res := e.run(a, opts); len(res.Warnings) != 1 || !errors.As(res.Warnings[0], &warning) || warning.Pictures != 2 || warning.minor() {
 		t.Errorf("without time: %v", res.Warnings)

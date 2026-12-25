@@ -121,7 +121,9 @@ Python launcher.
   and the home-worker option from PLAN profile B.
 - **Free tiers change.** The store and worker launcher are ports, so switching provider is an
   adapter change. Re-check this page before each release.
-- **Archive.org etiquette** applies regardless of hosting: whole channels need their own collection.
+- **Archive.org etiquette** applies regardless of hosting: whole channels need a collection that the
+  user names. Archive.org creates own collections only for users with at least 50 items, so the first
+  videos go to a public one.
 
 ## 8. Sources
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/links"
@@ -19,62 +18,107 @@ var (
 	ErrListedElsewhere = errors.New("every video of this link is already listed by an earlier link")
 )
 
+// linkList is what the links of a run lead to.
+type linkList struct {
+	jobs []job
+	// videos counts the jobs that are still to be done.
+	videos int
+	// lists counts the links that lead to several videos.
+	lists  int
+	unseen Unseen
+	// blocked is the bot check that a site asked for meanwhile, or nil.
+	blocked error
+}
+
 // resolveAll lists the videos behind every link in order, without duplicates,
 // and counts them. Links that add no video become finished jobs that say why,
-// so every link appears in the report.
-func (a *Archiver) resolveAll(ctx context.Context, urls []string, opts Options) ([]job, int, error) {
-	var (
-		jobs    []job
-		videos  int
-		blocked bool
-		seen    = map[string]bool{}
-		empty   = emptyLinks{}
-	)
+// so every link appears in the report. With a limit, videos that the archive
+// has already become finished jobs too, and nothing is opened any more once
+// there are enough others.
+func (a *Archiver) resolveAll(ctx context.Context, urls []string, opts Options) (linkList, error) {
+	var list linkList
+	seen, empty := map[string]bool{}, emptyLinks{}
 	for _, url := range urls {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return linkList{}, err
 		}
-		if blocked {
-			jobs = append(jobs, job{done: notAttempted(url, domain.ErrBotCheck)})
+		if opts.Limit > 0 && list.videos >= opts.Limit {
+			list.unseen.Links++
+			continue // whether it is a list is counted when it is opened
+		}
+		// After a bot check the sites are left alone, but links that name their video are
+		// still worth a look at the archive.
+		if _, known := KnownLink(url); list.blocked != nil && !known {
+			list.finish(notAttempted(url, list.blocked))
 			continue
 		}
-		entries, err := a.Resolver.Entries(ctx, url, opts.Fetch)
+		entries, login, err := a.list(ctx, url, opts)
 		switch {
 		case err != nil && ctx.Err() != nil:
-			return nil, 0, ctx.Err()
+			return linkList{}, ctx.Err()
 		case errors.Is(err, domain.ErrSectionMissing):
-			jobs = append(jobs, job{done: empty.add(url, domain.ErrSectionMissing)})
-			continue
+			list.finish(empty.add(url, domain.ErrSectionMissing))
 		case err != nil:
-			res := ResultFor(url, fmt.Errorf("resolve %s: %w", url, err))
-			jobs = append(jobs, job{done: &res})
-			blocked = errors.Is(err, domain.ErrBotCheck)
+			list.failed(url, err)
 			empty.found(url)
-			continue
 		case len(entries) == 0:
-			jobs = append(jobs, job{done: empty.add(url, ErrNoVideos)})
-			continue
+			list.finish(empty.add(url, ErrNoVideos))
+		default:
+			empty.found(url)
+			a.addVideos(ctx, &list, url, entries, newVideos(url, entries, login, seen), opts)
 		}
-		empty.found(url)
-		added := newVideos(url, entries, seen)
-		if len(added) == 0 {
-			jobs = append(jobs, job{done: &Result{URL: url, Status: StatusSkipped, Err: ErrListedElsewhere}})
-		}
-		jobs = append(jobs, added...)
-		videos += len(added)
 	}
 	empty.settle()
-	return jobs, videos, nil
+	return list, nil
+}
+
+func (l *linkList) finish(res *Result) { l.jobs = append(l.jobs, job{done: res}) }
+
+// failed notes a link that could not be opened.
+func (l *linkList) failed(url string, err error) {
+	res := ResultFor(url, fmt.Errorf("resolve %s: %w", url, err))
+	l.finish(&res)
+	if errors.Is(err, domain.ErrBotCheck) {
+		l.blocked = domain.ErrBotCheck
+	}
+}
+
+// addVideos adds the entries behind url. added are the jobs for those that no earlier
+// link has named.
+func (a *Archiver) addVideos(ctx context.Context, list *linkList, url string, entries []ports.Entry, added []job, opts Options) {
+	if len(entries) > 1 || namesList(url) {
+		list.lists++
+	}
+	if len(added) == 0 {
+		list.finish(&Result{URL: url, Status: StatusSkipped, Err: ErrListedElsewhere})
+	}
+	videos, left := len(added), 0
+	if opts.Limit > 0 {
+		added, videos, left = a.withoutArchived(ctx, added, opts.Limit-list.videos, opts)
+	}
+	list.jobs = append(list.jobs, added...)
+	list.videos += videos
+	list.unseen.Videos += left
+}
+
+// namesList reports whether url is the address of a channel or a playlist, which
+// may have more videos one day.
+func namesList(url string) bool {
+	if target, ok := links.Twitch(url); ok {
+		return target.Kind == links.TwitchChannel || target.Kind == links.TwitchCollection
+	}
+	target, err := links.Parse(url)
+	return err == nil && (target.Kind == links.KindChannel || target.Kind == links.KindPlaylist)
 }
 
 // newVideos returns jobs for the entries behind url that are not in seen, and
-// adds them.
-func newVideos(url string, entries []ports.Entry, seen map[string]bool) []job {
+// adds them. login is what the site was asked with.
+func newVideos(url string, entries []ports.Entry, login domain.FetchOptions, seen map[string]bool) []job {
 	var jobs []job
 	for _, e := range entries {
 		if key := entryKey(e); !seen[key] {
 			seen[key] = true
-			jobs = append(jobs, job{entry: e, link: linkOf(url, e, len(entries))})
+			jobs = append(jobs, newJob(url, e, login, len(entries)))
 		}
 	}
 	return jobs
@@ -135,6 +179,9 @@ func (l emptyLinks) settle() {
 // channelKey returns the same value for all section links of one channel, and
 // the link itself for everything else.
 func channelKey(url string) string {
+	if channel, ok := twitchChannelLink(url); ok {
+		return links.TwitchSectionURL(channel.Login, links.TwitchBroadcasts)
+	}
 	t, err := links.Parse(url)
 	if err != nil || t.Kind != links.KindChannel {
 		return url
@@ -147,18 +194,8 @@ func entryKey(e ports.Entry) string {
 	switch {
 	case e.ID == "":
 		return e.URL
-	case namedByFile(e.Extractor):
+	case domain.NamedByFile(e.Extractor):
 		return e.Extractor + "\x00" + e.ID + "\x00" + e.URL
 	}
 	return e.Extractor + "\x00" + e.ID
-}
-
-// namedByFile reports whether yt-dlp's extractor takes the video ID from the
-// file or page name in the link, as it does for direct links and unknown
-// sites. Many different videos are then called "video" or "index", so only
-// the URL tells them apart.
-func namedByFile(extractor string) bool {
-	extractor = strings.ToLower(extractor)
-	return extractor == "generic" || extractor == "html5" || extractor == "html5mediaembed" ||
-		strings.HasPrefix(extractor, "generic:")
 }

@@ -130,13 +130,12 @@ func TestDownloadLostFragment(t *testing.T) {
 // TestDownloadWithoutSubtitle: a subtitle that cannot be fetched is left out
 // with a warning, whether yt-dlp only warns or fails because of it.
 func TestDownloadWithoutSubtitle(t *testing.T) {
-	const proxy = "http://bob:hunter2@proxy.example:1"
 	tests := []struct {
 		name string
 		resp fakeResponse
 		want string
 	}{
-		{"warning", fakeResponse{Stderr: "WARNING: Unable to download video subtitles for 'en': HTTP Error 404: Not Found via " + proxy + "\n"}, "subtitles for 'en'"},
+		{"warning", fakeResponse{Stderr: "WARNING: Unable to download video subtitles for 'en': HTTP Error 404: Not Found via " + secretProxy + "\n"}, "subtitles for 'en'"},
 		{"fragment of a subtitle", fakeResponse{Exit: 1, Stderr: gonePiece + "ERROR: fragment 2 not found, unable to continue\n"}, "fragment 2 not found"},
 		{"rate-limited fragment of a subtitle", fakeResponse{Exit: 1, Stderr: limitedPiece + "ERROR: fragment 2 not found, unable to continue\n"}, "HTTP Error 429"},
 	}
@@ -150,7 +149,7 @@ func TestDownloadWithoutSubtitle(t *testing.T) {
 			var log warningLog
 			dir := t.TempDir()
 			r, _ := newFake(t, fakeConfig{Default: resp}, Options{OnWarning: log.add})
-			dl, err := r.Download(t.Context(), videoURL, dir, domain.FetchOptions{Proxy: proxy})
+			dl, err := r.Download(t.Context(), videoURL, dir, domain.FetchOptions{Proxy: secretProxy})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +163,7 @@ func TestDownloadWithoutSubtitle(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "jNQXAC9IVRw.en.vtt.part")); !os.IsNotExist(err) {
 				t.Errorf("unfinished subtitle still there (err %v)", err)
 			}
-			if got := log.joined(); !strings.Contains(got, tt.want) || strings.Contains(got, "hunter2") {
+			if got := log.joined(); !strings.Contains(got, tt.want) || strings.Contains(got, secretPassword) {
 				t.Errorf("warnings = %q, want %q without the proxy password", got, tt.want)
 			}
 		})
@@ -249,6 +248,26 @@ func TestLimitIgnoresJoinedCopy(t *testing.T) {
 	}
 }
 
+// On Windows the size in the directory listing lags behind for a file that
+// another process still writes to.
+func TestLimitCountsOpenFiles(t *testing.T) {
+	dir := t.TempDir()
+	file, err := os.Create(filepath.Join(dir, "x.mp4.part")) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	tr := &transfer{dir: dir, opts: &Options{}, media: []mediaFile{{name: "x.mp4"}}}
+	for _, want := range []int64{4096, 8192} {
+		if _, err := file.Write(make([]byte, 4096)); err != nil {
+			t.Fatal(err)
+		}
+		if got := tr.downloaded(); got != want {
+			t.Errorf("downloaded() = %d while the file is open, want %d", got, want)
+		}
+	}
+}
+
 // A download that ends between two measurements is checked once more.
 func TestDownloadOverLimitAtTheEnd(t *testing.T) {
 	resp := downloadedVideo()
@@ -271,5 +290,22 @@ func TestDownloadDottedNames(t *testing.T) {
 				t.Errorf("Download = %+v, %v", dl.Files, err)
 			}
 		})
+	}
+}
+
+// The piece that an earlier attempt could not get is the first one of the next. It
+// is still lost, and the site does not take this server for a robot.
+func TestLostPieceOfAContinuedDownload(t *testing.T) {
+	for name, want := range map[string]error{"x.mp4.part": domain.ErrIncompleteDownload, "x.mp4": domain.ErrBotCheck} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("pieces 1 to 12"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := newFake(t, fakeConfig{Default: fakeResponse{
+			Stdout: selectedReport("x.mp4"), Stderr: forbiddenPiece + "ERROR: fragment 13 not found, unable to continue\n", Exit: 1,
+		}}, Options{})
+		if _, err := r.Download(t.Context(), videoURL, dir, domain.FetchOptions{}); !errors.Is(err, want) {
+			t.Errorf("with %s: %v, want %v", name, err, want)
+		}
 	}
 }

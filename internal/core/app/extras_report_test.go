@@ -87,16 +87,16 @@ func TestExtrasResultsHaveTexts(t *testing.T) {
 func TestExtrasPlansHaveTexts(t *testing.T) {
 	eachLanguage(t, func(text ExtrasText, check func(string)) {
 		for _, mode := range []domain.CommentMode{domain.CommentsTop, domain.CommentsAll} {
-			check(text.Settings(domain.JobVideo, domain.CommentOptions{Mode: mode, Limit: 4}, ""))
+			check(text.Job(extrasJob(domain.JobVideo, domain.CommentOptions{Mode: mode, Limit: 4}, "")))
 			check(text.Plan(ExtrasPlan{Comments: domain.CommentOptions{Mode: mode, Limit: 4}, CommentCount: 8, Chat: domain.ChatMessages}))
 		}
 		for _, kind := range []domain.JobKind{"", domain.JobLive} {
-			check(text.Settings(kind, domain.CommentOptions{}, domain.ChatMessages))
-			check(text.Settings(kind, domain.CommentOptions{}, domain.ChatMessagesAndAvatars))
+			check(text.Job(extrasJob(kind, domain.CommentOptions{}, domain.ChatMessages)))
+			check(text.Job(extrasJob(kind, domain.CommentOptions{}, domain.ChatMessagesAndAvatars)))
 		}
-		nothing := text.Settings(domain.JobVideo, domain.CommentOptions{Mode: domain.CommentsOff}, domain.ChatOff)
+		nothing := text.Job(extrasJob(domain.JobVideo, domain.CommentOptions{Mode: domain.CommentsOff}, domain.ChatOff))
 		// A recording gets no comments.
-		nothing += text.Settings(domain.JobLive, domain.CommentOptions{Mode: domain.CommentsAll}, domain.ChatOff)
+		nothing += text.Job(extrasJob(domain.JobLive, domain.CommentOptions{Mode: domain.CommentsAll}, domain.ChatOff))
 		if nothing != "" {
 			t.Errorf("%s: nothing is described as %q", text.Lang, nothing)
 		}

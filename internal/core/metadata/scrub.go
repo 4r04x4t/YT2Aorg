@@ -80,8 +80,8 @@ var (
 //
 // The video's ID names the item and its files, where nothing can be removed.
 // When it repeats a secret of the link, which happens with direct links to
-// signed media files, Scrub fails with domain.ErrUnsupportedURL and the video
-// must not be uploaded.
+// signed media files, Scrub fails with domain.ErrPrivateLink and the video must
+// not be uploaded.
 func Scrub(raw []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -115,8 +115,7 @@ func checkNames(doc map[string]any) error {
 	page, _ := doc["webpage_url"].(string)
 	for _, key := range []string{"id", "display_id"} {
 		if id, ok := doc[key].(string); ok && repeatsSecret(id, page) {
-			return fmt.Errorf("%w: a direct link to a media file whose name would publish a signature, token or address;"+
-				" use the address of the page that shows the video", domain.ErrUnsupportedURL)
+			return domain.ErrPrivateLink
 		}
 	}
 	if doc["webpage_url_basename"] == pathBase(page) {

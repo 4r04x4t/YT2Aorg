@@ -35,7 +35,7 @@ var errKeyCheck = errors.New("internet archive did not say whether the access ke
 // error, such as an answer that does not mention the keys, means that the
 // question was not answered, not that the keys are bad.
 func (c *Client) CheckKeys(ctx context.Context) error {
-	if c.creds.AccessKey == "" || c.creds.SecretKey == "" {
+	if creds := c.keys.get(); creds.AccessKey == "" || creds.SecretKey == "" {
 		return fmt.Errorf("%w: %w", domain.ErrArchiveKeys, ErrNoCredentials)
 	}
 	once := *c
@@ -96,7 +96,8 @@ func (c *Client) serverText(text string) string {
 
 // authorize adds the IA-S3 keys to req.
 func (c *Client) authorize(req *http.Request) {
-	req.Header.Set("Authorization", "LOW "+c.creds.AccessKey+":"+c.creds.SecretKey)
+	creds := c.keys.get()
+	req.Header.Set("Authorization", "LOW "+creds.AccessKey+":"+creds.SecretKey)
 }
 
 // refusal marks a failed IA-S3 request as permanent when S3 itself refused

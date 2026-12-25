@@ -1,0 +1,37 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/channel-requests",
+    "body": {
+      "url": "https://www.youtube.com/@example",
+      "collection": "test_collection",
+      "auto": true,
+      "sections": [
+        "videos",
+        "shorts",
+        "streams"
+      ],
+      "interval_seconds": null,
+      "cron": "every day",
+      "quiet_from": null,
+      "quiet_to": null,
+      "delay_seconds": 0,
+      "daily_videos": 20,
+      "daily_bytes": 0,
+      "backfill": false,
+      "chat": "off"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "channel_cron",
+        "field": "cron",
+        "params": {}
+      }
+    }
+  }
+}

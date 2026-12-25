@@ -53,6 +53,22 @@ type ExistingItem struct {
 	URL string
 	// HasMedia reports whether the item contains at least one video or audio file.
 	HasMedia bool
+	// Sources are the addresses that the item names as its origin (originalurl).
+	Sources []string
+	// Collections are the collections the item is in.
+	Collections []string
 	// Files lists filenames already present in the item.
 	Files []string
+	// Originals lists the files that somebody uploaded, without the records and
+	// derived files that the archive adds to every item.
+	Originals []ArchivedFile
+}
+
+// ArchivedFile is one file as the Internet Archive lists it.
+type ArchivedFile struct {
+	Name string
+	Size int64
+	// MD5 is the checksum in hexadecimal form. It is empty while the archive has
+	// not finished measuring the file; Size means nothing then either.
+	MD5 string
 }

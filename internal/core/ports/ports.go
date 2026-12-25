@@ -13,7 +13,8 @@ import (
 
 // Entry is one video found when resolving a link.
 type Entry struct {
-	// ID is the site's video ID.
+	// ID is the site's video ID. It may be derived from the URL ("url-<hash>")
+	// when the site lists none; Probe tells the real ID.
 	ID string
 	// Extractor is yt-dlp's extractor name, e.g. "youtube".
 	Extractor string
@@ -21,6 +22,22 @@ type Entry struct {
 	URL string
 	// Title is the title if the listing provided it.
 	Title string
+	// Duration is the length of the video, or zero when the listing does not tell.
+	Duration time.Duration
+	// Info is what Probe would return, when the link led to a single video and its
+	// page was read anyway. It ages, because it holds media links.
+	Info *domain.Info
+	// Kind is domain.JobLive for a stream that has to be recorded while it runs,
+	// because the site keeps no video of it. Otherwise it is empty.
+	Kind domain.JobKind
+	// Running reports that the stream behind the video has not ended yet.
+	Running bool
+	// StartedAt is when the stream began, and StreamID the number it had; both are
+	// empty when the listing does not tell.
+	StartedAt time.Time
+	StreamID  string
+	// Expires reports that the site deletes the video by itself after some time.
+	Expires bool
 }
 
 // Resolver turns a link (video, playlist, channel section) into videos.
@@ -98,6 +115,8 @@ type LeaseFilter struct {
 	// are skipped even when their lease looks expired, for example after the
 	// machine slept.
 	Except []string
+	// Only, when it is not empty, names the jobs that the worker accepts.
+	Only []string
 }
 
 // JobStore persists the durable queue. Implementations must make enqueue and
@@ -113,6 +132,9 @@ type JobStore interface {
 	// and keeps its owner and options. A live job that already recorded a
 	// segment stays live, uploaded or not. An empty Kind means a video for a
 	// new job and leaves an existing job as it is.
+	//
+	// A new video job with a NotBefore in the past keeps that time as its place in the
+	// queue (domain.JobOptions.Place), whatever it has to wait for later.
 	//
 	// When both jobs are live and the existing one only waits for its stream to
 	// start, an earlier NotBefore replaces the planned one; a zero NotBefore
@@ -135,16 +157,49 @@ type JobStore interface {
 	// Defer releases an owned job without counting the lease as an attempt. It
 	// persists job.StartedAt, which tells how long the job has been waiting.
 	Defer(ctx context.Context, job domain.Job, notBefore time.Time) error
-	// Retry makes a terminal or blocked job runnable at notBefore.
+	// Retry makes a terminal or blocked job runnable at notBefore, or one that
+	// waits for the next period of the data cap.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
 	// Cancel marks a job cancelled and invalidates its lease.
 	Cancel(ctx context.Context, id string) error
 	// Get returns one job by ID.
 	Get(ctx context.Context, id string) (domain.Job, error)
-	// List returns a bounded, newest-first page matching filter.
+	// List returns a bounded page matching filter in the order that page asks for.
 	List(ctx context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error)
 	// Stats returns totals grouped by state.
 	Stats(ctx context.Context) (domain.JobStats, error)
+}
+
+// ItemClaims lets the programs of this computer take turns with an item: the server and a
+// command may be asked for the same video.
+type ItemClaims interface {
+	// Claim reserves an item for holder, the ID of a job or "" for a command. While
+	// somebody else has it, claim is nil and by is that holder.
+	Claim(identifier, holder string) (claim ItemClaim, by string, err error)
+}
+
+// ItemClaim is a reserved item.
+type ItemClaim interface {
+	// Sent is what was last sent there without being listed since; zero when nothing was.
+	Sent() domain.SentItem
+	SetSent(sent domain.SentItem) error
+	Release()
+}
+
+// JobStateReader is implemented by a job store that can look up many links at once.
+type JobStateReader interface {
+	// JobStates returns the state of the latest job of each link that has one.
+	JobStates(ctx context.Context, urls []string) (map[string]domain.JobState, error)
+}
+
+// CollectionChanger is implemented by a job store that can move jobs to another
+// collection.
+type CollectionChanger interface {
+	// ChangeCollection gives every job that change applies to the new collection and
+	// returns how many there were. Those that archive.org had refused for the old one run
+	// again. Jobs that run, that are done or of which archive.org holds something stay as
+	// they are.
+	ChangeCollection(ctx context.Context, change domain.CollectionChange) (int, error)
 }
 
 // ErrChannelExists reports that a channel is already watched. Adding it again
@@ -243,6 +298,8 @@ type ChannelFeedItem struct {
 
 // ChannelFeedResult is one conditional feed response.
 type ChannelFeedResult struct {
+	// Title is what the channel calls itself.
+	Title        string
 	Items        []ChannelFeedItem
 	ETag         string
 	LastModified string
@@ -258,12 +315,23 @@ type ChannelFeed interface {
 	) (ChannelFeedResult, error)
 }
 
-// LiveSegmentStore persists upload checkpoints for segmented live jobs.
+// LiveSegmentStore persists upload checkpoints for segmented live jobs. An
+// uploaded segment proves that the job created its Internet Archive item or
+// was allowed to fill it.
 type LiveSegmentStore interface {
+	// SaveLiveSegment records or updates a segment that is not uploaded yet.
+	// An uploaded segment is left as it is, without an error, so callers look
+	// at the stored one before they delete a file.
 	SaveLiveSegment(ctx context.Context, segment domain.LiveSegment) error
+	// GetLiveSegment returns one segment or domain.ErrLiveSegmentNotFound.
 	GetLiveSegment(ctx context.Context, jobID string, sequence int) (domain.LiveSegment, error)
+	// ListLiveSegments returns the segments of a job in stream order.
 	ListLiveSegments(ctx context.Context, jobID string) ([]domain.LiveSegment, error)
+	// MarkLiveSegmentUploaded records that the archive holds the segment.
 	MarkLiveSegmentUploaded(ctx context.Context, jobID string, sequence int, uploadedAt time.Time) error
+	// NextLiveSegmentSequence returns the lowest number that is not uploaded:
+	// that of a waiting segment, or a new one when none waits. A recording
+	// must not continue with it while segments wait.
 	NextLiveSegmentSequence(ctx context.Context, jobID string) (int, error)
 }
 
@@ -278,6 +346,9 @@ type LiveRecordRequest struct {
 	SegmentDuration time.Duration
 	ResumeSequence  int
 	Chat            domain.ChatMode
+	// Over reports that the stream ended while nobody recorded it: Record is only
+	// called for what an earlier call left.
+	Over bool
 }
 
 // LiveRecordResult describes the coverage achieved by one recording run.
@@ -289,10 +360,42 @@ type LiveRecordResult struct {
 	Files           []domain.File
 }
 
-// LiveRecorder records a stream and calls onSegment for each closed fragment.
-// The callback must finish upload/delete work before the recorder exposes the
-// next closed fragment.
+// LiveRecorder records a stream and calls onSegment for each closed segment.
 type LiveRecorder interface {
+	// Record first delivers the complete segments that an earlier call left in
+	// the request's directory, in stream order, and then records. A sequence
+	// number that was delivered is never used again.
+	//
+	// onSegment may run in another goroutine, but never concurrently, and has
+	// returned when Record returns. It may take as long as one segment lasts,
+	// because it waits for the archive. When it returns nil it has removed the
+	// segment's file or moved it away. When it fails, Record stops recording,
+	// keeps the file, returns that error, and delivers the segment again in
+	// the next call. StartedAt and EndedAt of a segment are the times of the
+	// broadcast, not of the recording.
+	//
+	// Ended is true only when the stream is really over and every segment was
+	// accepted. An interruption gives an error or Ended false. Ended is false
+	// without an error when the site still reports the stream as live but has
+	// served nothing new for half an hour; call Record again later. Files are
+	// returned only when Ended is true. CoverageKnown is false once anything may
+	// be missing or repeated.
+	//
+	// Record waits at most about 10 minutes for a scheduled stream that is due.
+	// One that has not begun gives a *domain.StreamNotStartedError, whose
+	// StartsAt can lie in the past, so the caller needs a minimum delay of its
+	// own. Streams that can be rewound are recorded only after all segments of
+	// earlier calls were taken; others are recorded at once while those are
+	// handed over.
+	//
+	// When the site stops serving the stream, Record delivers every complete
+	// segment and returns the site's error (domain.ErrUnavailable,
+	// ErrMembersOnly or ErrAgeRestricted); a captured chat stays in the
+	// request's directory as <ID>.live_chat.json.
+	//
+	// A call for a stream that is over may only be meant to deliver what an
+	// earlier call left. Then ctx ends after the last of these files, so they
+	// must all be delivered before anything new is recorded.
 	Record(
 		ctx context.Context,
 		request LiveRecordRequest,
@@ -319,6 +422,26 @@ type BotCheckRecovery interface {
 type Notifier interface {
 	Progress(ctx context.Context, job *domain.Job) error
 	Complete(ctx context.Context, job *domain.Job) error
+}
+
+// PauseNotifier tells a chat about all of its jobs at once that they wait
+// because a site asked for a bot check, and that they go on.
+type PauseNotifier interface {
+	// QueuePaused tells the chat until when the site is paused. It is called
+	// again when the same pause becomes longer.
+	QueuePaused(ctx context.Context, pause domain.QueuePause) error
+	// QueueResumed tells the chat that the site answers again.
+	QueueResumed(ctx context.Context, pause domain.QueuePause) error
+}
+
+// SitePauseStore knows the pauses of all servers that share a queue, also after
+// a restart.
+type SitePauseStore interface {
+	// SitePauses returns the pauses that have not ended, the next to end first.
+	SitePauses(ctx context.Context) ([]domain.SitePause, error)
+	// EndSitePause removes the pause of a site when its time is over. ended is
+	// true for one caller only, which can then tell the users.
+	EndSitePause(ctx context.Context, site string) (pause domain.SitePause, ended bool, err error)
 }
 
 // TelegramDocument is one uploaded text file attached to a bot update.

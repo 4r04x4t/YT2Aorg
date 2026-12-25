@@ -1,0 +1,41 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/previews",
+    "body": {
+      "text": "https://www.youtube.com/watch?v=EXAMPLE0009\nhttps://www.youtube.com/watch?v=EXAMPLE0010\nhttps://www.youtube.com/watch?v=EXAMPLE0011\n"
+    }
+  },
+  "response": {
+    "status": 202,
+    "headers": {
+      "Location": "/api/v1/previews/9b1f0c2d4e6a8b0c1d2e3f4a5b6c7d8e"
+    },
+    "body": {
+      "id": "9b1f0c2d4e6a8b0c1d2e3f4a5b6c7d8e",
+      "state": "checking",
+      "links_total": 3,
+      "links_checked": 0,
+      "links_accepted": 0,
+      "video_count": 0,
+      "open_count": 0,
+      "archived_count": 0,
+      "archived_unsure": false,
+      "size_bytes": null,
+      "duration_seconds": null,
+      "videos": [],
+      "videos_more": 0,
+      "refused": [],
+      "refused_more": 0,
+      "collection": null,
+      "collection_required": false,
+      "streams": "mux",
+      "extras": null,
+      "deletion": null,
+      "site_deletes": false,
+      "pauses": [],
+      "expires_at": null
+    }
+  }
+}

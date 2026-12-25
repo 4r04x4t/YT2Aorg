@@ -1,0 +1,149 @@
+[
+ {
+  "data": {
+   "video": {
+    "id": "invented-id-26",
+    "creator": {
+     "id": "invented-id-27",
+     "channel": {
+      "id": "invented-id-28",
+      "__typename": "Channel"
+     },
+     "__typename": "User"
+    },
+    "__typename": "Video",
+    "comments": {
+     "edges": [
+      {
+       "cursor": "invented-cursor-1",
+       "node": {
+        "id": "invented-id-2",
+        "commenter": {
+         "id": "invented-id-3",
+         "login": "invented-login-4",
+         "displayName": "invented-displayName-5",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 565,
+        "createdAt": "2026-12-16T19:04:45.862Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": {
+            "id": "invented-id-6",
+            "emoteID": "invented-emoteID-7",
+            "from": 0,
+            "__typename": "EmbeddedEmote"
+           },
+           "text": "invented-text-8",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "invented-id-9",
+           "setID": "mod-founder",
+           "version": "1",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": "#00FF7F",
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      },
+      {
+       "cursor": "invented-cursor-10",
+       "node": {
+        "id": "invented-id-11",
+        "commenter": {
+         "id": "invented-id-12",
+         "login": "invented-login-13",
+         "displayName": "invented-displayName-14",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 565,
+        "createdAt": "2026-12-16T19:04:45.862Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": {
+            "id": "invented-id-15",
+            "emoteID": "invented-emoteID-16",
+            "from": 0,
+            "__typename": "EmbeddedEmote"
+           },
+           "text": "invented-text-17",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "invented-id-18",
+           "setID": "mod-founder",
+           "version": "1",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": "#00FF7F",
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      },
+      {
+       "cursor": "invented-cursor-19",
+       "node": {
+        "id": "invented-id-20",
+        "commenter": {
+         "id": "invented-id-21",
+         "login": "invented-login-22",
+         "displayName": "invented-displayName-23",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 671,
+        "createdAt": "2026-12-16T19:06:31.725Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": null,
+           "text": "invented-text-24",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "invented-id-25",
+           "setID": "2026-worlds-costumed-pikachu",
+           "version": "1",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": "#DAA520",
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      }
+     ],
+     "pageInfo": {
+      "hasNextPage": true,
+      "hasPreviousPage": true,
+      "__typename": "PageInfo"
+     },
+     "__typename": "VideoCommentConnection"
+    }
+   }
+  },
+  "extensions": {
+   "v": 1,
+   "durationMilliseconds": 84,
+   "requestID": "01MAHMVPBKF1DGRAQ8YGRW32R5",
+   "operationName": "VideoCommentsByOffsetOrCursor"
+  }
+ }
+]

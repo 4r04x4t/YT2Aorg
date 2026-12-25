@@ -69,7 +69,7 @@ func (p RetryPolicy) backoff(attempt int) time.Duration {
 // Client talks to archive.org. It implements ports.Archive. A Client is safe
 // for concurrent use.
 type Client struct {
-	creds         Credentials
+	keys          *keyring
 	archiveURL    string
 	s3URL         string
 	http          *http.Client
@@ -184,7 +184,7 @@ func WithVerifyPolling(interval, timeout time.Duration) Option {
 // New returns a Client that authenticates with creds.
 func New(creds Credentials, opts ...Option) (*Client, error) {
 	c := &Client{
-		creds:         creds,
+		keys:          newKeyring(creds),
 		archiveURL:    DefaultArchiveURL,
 		s3URL:         DefaultS3URL,
 		retry:         DefaultRetryPolicy(),
@@ -244,7 +244,7 @@ func withRedirectPolicy(h *http.Client) *http.Client {
 
 // String describes the client without its credentials.
 func (c *Client) String() string {
-	return "iarchive.Client{archive: " + c.archiveURL + ", s3: " + c.s3URL + ", credentials: " + c.creds.String() + "}"
+	return "iarchive.Client{archive: " + c.archiveURL + ", s3: " + c.s3URL + ", credentials: " + c.keys.get().String() + "}"
 }
 
 // GoString is the %#v form; it is redacted like String.
@@ -308,7 +308,7 @@ func (c *Client) readHTTPError(resp *http.Response) *httpError {
 
 // redact removes the client's keys from s.
 func (c *Client) redact(s string) string {
-	for _, secret := range []string{c.creds.SecretKey, c.creds.AccessKey} {
+	for _, secret := range c.keys.secrets() {
 		if secret != "" {
 			s = strings.ReplaceAll(s, secret, redacted)
 		}

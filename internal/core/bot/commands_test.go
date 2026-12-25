@@ -206,3 +206,14 @@ func TestNotificationDoesNotFixTheLanguage(t *testing.T) {
 	}
 	wantText(t, lastSent(t, client).message.Text, "Nincs feladat")
 }
+
+func TestCheckAnswersInTheLanguageOfTheChat(t *testing.T) {
+	t.Parallel()
+
+	bot, client, _ := newTestBot(t)
+	for _, lang := range []string{"en", "hu"} {
+		send(t, bot, 1, "/lang "+lang)
+		send(t, bot, 1, "/check")
+		wantText(t, lastSent(t, client).message.Text, "("+lang+")")
+	}
+}

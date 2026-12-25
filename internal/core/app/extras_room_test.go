@@ -253,7 +253,7 @@ func TestExtrasLeaveRoomForOtherVideos(t *testing.T) {
 		}
 		return os.Remove(filepath.Join(dir, "growing"))
 	}
-	e.avatarDuring = func() {
+	e.avatarDuring = func(context.Context) {
 		select {
 		case err := <-waiting:
 			if err != nil {

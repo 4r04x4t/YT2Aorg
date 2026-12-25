@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -43,14 +45,18 @@ func (r *Runner) Comments(ctx context.Context, request ports.CommentsRequest) (s
 	if err != nil {
 		return "", err
 	}
-	loss := ""
+	loss, refusal := "", ""
+	runCtx, stop := limitTime(ctx, request.Timeout, r.grace)
+	defer stop()
 	call := runCall{dir: dir, args: commentsArgs(request.Comments), onErrLine: func(line string) {
-		if loss == "" && losesComments(line) {
+		switch {
+		case refusal == "" && warnsOfBotCheck(line):
+			refusal = message(strings.TrimPrefix(line, "WARNING:"), newRedactor(request.Fetch))
+			stop() // no more requests to a site that asks for a bot check
+		case loss == "" && losesComments(line):
 			loss = newRedactor(request.Fetch).redact(line)
 		}
 	}}
-	runCtx, stop := limitTime(ctx, request.Timeout, r.grace)
-	defer stop()
 	var timer *time.Timer
 	if request.Timeout > 0 {
 		call.onStart = func(process *os.Process) {
@@ -62,6 +68,8 @@ func (r *Runner) Comments(ctx context.Context, request ports.CommentsRequest) (s
 	err = extraError(ctx, err, interrupted, request.Timeout)
 	path := existingFile(filepath.Join(dir, commentsFile))
 	switch {
+	case refusal != "" && ctx.Err() == nil:
+		err = &Error{Kind: domain.ErrBotCheck, Message: refusal, ExitCode: -1}
 	case err != nil:
 	case path == "":
 		err = fmt.Errorf("%w: yt-dlp wrote no comments", domain.ErrIncompleteDownload)
@@ -79,6 +87,22 @@ func losesComments(line string) bool {
 	return containsAny(line, []string{"comments looping", "for a comment reply thread", "incomplete data received. giving up"})
 }
 
+// warnsOfBotCheck recognises the warning that YouTube's page asks for a bot
+// check. It is only a warning because of --ignore-no-formats-error. A refused
+// request that yt-dlp is going to repeat is none.
+func warnsOfBotCheck(line string) bool {
+	line = normalize(line)
+	return strings.HasPrefix(line, "warning:") && containsAny(line, pageRefusals())
+}
+
+// commentsOnly makes yt-dlp's YouTube code read the page of the video and nothing
+// else before the comments. It would also ask the player of several apps for the
+// media, which takes six more requests; without them it finds no formats, which
+// must not count as an error then.
+func commentsOnly() []string {
+	return []string{"player_client=web,-web_embedded,-web_creator", "player_skip=js,configs", "skip=hls,dash,translated_subs"}
+}
+
 // commentsArgs returns the arguments of a run that fetches only comments. The
 // limits are YouTube's; other sites send what they have.
 func commentsArgs(comments domain.CommentOptions) []string {
@@ -91,8 +115,9 @@ func commentsArgs(comments domain.CommentOptions) []string {
 		// An info.json, which yt-dlp otherwise adds, would hold them a second time.
 		"--write-comments", "--no-write-info-json", "--print-to-file", commentsTemplate, commentsFile,
 		// A page of comments without its data is an error and not the end of them.
-		"--extractor-args", "youtube:raise_incomplete_data=1;comment_sort="+order+
-			";max_comments="+strconv.Itoa(comments.Limit)+",all,all,"+replies,
+		"--extractor-args", "youtube:"+strings.Join(slices.Concat([]string{"raise_incomplete_data=1", "comment_sort=" + order,
+			"max_comments=" + strconv.Itoa(comments.Limit) + ",all,all," + replies}, commentsOnly()), ";"),
+		"--ignore-no-formats-error",
 		// An error in the middle keeps the comments before it.
 		"--ignore-errors")
 }
@@ -104,9 +129,9 @@ func (r *Runner) ChatReplay(ctx context.Context, request ports.ChatReplayRequest
 	if err != nil {
 		return "", err
 	}
-	// The metadata was not downloaded for the chat, so it does not belong into the
-	// directory, whose size is what the chat costs.
-	info, err := r.writePrivate(infoPattern, bytes.NewReader(request.Info.Raw))
+	// The metadata was not downloaded for the chat, so it does not belong into Dir,
+	// whose size is what the chat costs.
+	info, err := r.writeInfo(request.VideoDir, request.Info.Raw)
 	if err != nil {
 		return "", err
 	}

@@ -65,52 +65,74 @@ func (d *Dispatcher) logStoreFailure(message string, err error, args ...any) {
 	}
 }
 
+// ErrorKind is the name of the reason behind err, as jobs store it, or "unknown".
+func ErrorKind(err error) string { return jobErrorKind(err) }
+
+// jobErrorKind names the reason why a job failed, stopped or waits. The bot and
+// the command line have a text for each name.
 func jobErrorKind(err error) string {
-	switch {
-	case err == nil:
+	if err == nil {
 		return ""
-	case errors.Is(err, domain.ErrAlreadyArchived):
-		return "already_archived"
-	case errors.Is(err, domain.ErrBotCheck):
-		return "bot_check"
-	case errors.Is(err, domain.ErrAgeRestricted):
-		return "age_restricted"
-	case errors.Is(err, domain.ErrAccessUnverified):
-		return "access_unverified"
-	case errors.Is(err, domain.ErrMembersOnly):
-		return "members_only"
-	case errors.Is(err, domain.ErrUnavailable):
-		return "unavailable"
-	case errors.Is(err, domain.ErrNeedsSpace):
-		return "needs_space"
-	case errors.Is(err, domain.ErrDataCap):
-		return "data_cap"
-	default:
-		return jobTransferErrorKind(err)
 	}
+	if kind := accessErrorKind(err); kind != "" {
+		return kind
+	}
+	var notStarted *domain.StreamNotStartedError
+	if errors.As(err, &notStarted) {
+		return streamNotStartedKind
+	}
+	if errors.As(err, new(*ItemBusyError)) {
+		return itemBusyKind
+	}
+	for _, known := range jobErrorKinds() {
+		if errors.Is(err, known.err) {
+			return known.kind
+		}
+	}
+	return "unknown"
 }
 
-func jobTransferErrorKind(err error) string {
-	var notStarted *domain.StreamNotStartedError
-	switch {
-	case errors.As(err, &notStarted):
-		return streamNotStartedKind
-	case errors.Is(err, ErrLiveNotFinished):
-		return liveNotFinishedKind
-	case errors.Is(err, domain.ErrIncompleteDownload):
-		return "incomplete_download"
-	case errors.Is(err, domain.ErrIncompleteItem):
-		return "incomplete_item"
-	case errors.Is(err, domain.ErrItemOwnershipUnverified):
-		return "item_ownership_unverified"
-	case errors.Is(err, domain.ErrInvalidInfo):
-		return "invalid_info"
-	case errors.Is(err, domain.ErrUnsupportedURL):
-		return "unsupported_url"
-	case errors.Is(err, context.Canceled):
-		return "cancelled"
-	default:
-		return "unknown"
+type jobErrorName struct {
+	err  error
+	kind string
+}
+
+// jobErrorKinds lists the known reasons. The first match counts, so an error
+// comes before the one it wraps.
+func jobErrorKinds() []jobErrorName {
+	return []jobErrorName{
+		{domain.ErrAlreadyArchived, "already_archived"},
+		{domain.ErrBotCheck, "bot_check"},
+		{errTwitchBusy, "bot_check"},
+		{domain.ErrAgeRestricted, "age_restricted"},
+		{domain.ErrAccessUnverified, "access_unverified"},
+		{domain.ErrMembersOnly, "members_only"},
+		{domain.ErrUploadLost, "upload_lost"},
+		{domain.ErrUnavailable, "unavailable"},
+		{domain.ErrDiskFull, diskFullKind},
+		{domain.ErrNeedsSpace, "needs_space"},
+		{domain.ErrDataCap, dataCapKind},
+		{domain.ErrArchiveKeys, archiveKeysKind},
+		{domain.ErrArchiveAccess, "archive_access"},
+		{domain.ErrIdentifierTaken, "identifier_taken"},
+		{domain.ErrItemUncertain, "item_uncertain"},
+		{domain.ErrRemoteFileDiffers, "remote_file_differs"},
+		{ErrItemPending, "item_pending"},
+		{domain.ErrCookiesFile, cookiesFileKind},
+		{ErrLiveNotFinished, liveNotFinishedKind},
+		{domain.ErrNotLive, notLiveKind},
+		{ErrLiveHandedOver, handedOverKind},
+		{ErrLiveInterrupted, "live_interrupted"},
+		{domain.ErrIncompleteDownload, "incomplete_download"},
+		{domain.ErrIncompleteItem, "incomplete_item"},
+		{domain.ErrPartialItem, "partial_item"},
+		{domain.ErrItemOwnershipUnverified, "item_ownership_unverified"},
+		{domain.ErrOtherStreams, "other_streams"},
+		{domain.ErrInvalidInfo, "invalid_info"},
+		{domain.ErrPrivateLink, "private_link"},
+		{domain.ErrUnsupportedURL, "unsupported_url"},
+		{domain.ErrSiteUnreachable, "site_unreachable"},
+		{context.Canceled, "cancelled"},
 	}
 }
 

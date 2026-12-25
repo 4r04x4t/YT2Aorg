@@ -1,0 +1,15 @@
+{
+  "pause.time_hours": "{time} (in {hours} h {minutes} min)",
+  "pause.time_minutes": "{time} (in {minutes} min)",
+  "bot.pause.begin": "{site} asked for a bot check, so this server does not contact it before {time}. {jobs}",
+  "bot.pause.again": "{site} asked for a bot check again, so the pause goes on until {time}. {jobs}",
+  "bot.pause.jobs.one": "One of your videos waits for that.",
+  "bot.pause.jobs.other": "{count} of your videos wait for that.",
+  "bot.pause.advice": "Nothing is lost. The videos continue by themselves, and I tell you when they do. Until then it does not help to retry them or to send them again.\n\nIf this happens often, the site wants to see a login. Save one here with /sessions, or the administrator does so on the server: yt2aorg sessions add cookies.txt --site {site}\nA longer pause between videos also helps (rate_limit.sleep_min and sleep_max in config.yaml).",
+  "bot.pause.end": "The queue goes on: {site} answers again. {jobs}",
+  "bot.pause.left.one": "One of your videos is still to be archived.",
+  "bot.pause.left.other": "{count} of your videos are still to be archived.",
+  "bot.pause.queue": "All videos from {site} are paused until {time}. The site asked for a bot check. They continue by themselves.",
+  "cli.jobs.paused": "Paused until {time}: all jobs of {site}. The site asked for a bot check. The jobs continue by themselves, and retrying does not help before then. If this happens often, save a login for the site: yt2aorg sessions add cookies.txt --site {site}\nA longer pause between videos also helps: rate_limit.sleep_min and sleep_max in config.yaml.",
+  "cli.jobs.reason.bot_check": "the site asked for a bot check, so the server does not contact it before {time}; the job then continues by itself"
+}

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -50,13 +52,29 @@ type Dispatcher struct {
 	// RuntimeFetch supplies machine-local proxy and cookie settings. They are
 	// intentionally absent from persisted jobs.
 	RuntimeFetch domain.FetchOptions
+	// Access finds the login sessions of the owner of a job; nil means that there
+	// are none.
+	Access *access.Guard
 	// Cooldown shares a site-wide bot-check pause across a worker pool.
 	Cooldown *SiteCooldown
 	// Pacer shares inter-job pauses across a worker pool.
 	Pacer *SitePacer
+	// Pauses tells users that a site is paused, and is shared by the dispatchers
+	// and the observer of the process.
+	Pauses *PauseNotices
+	// Sweep deals with the waiting videos of a paused site at once, and is shared by
+	// the dispatchers of the process.
+	Sweep *PauseSweep
 	// Running is shared by every dispatcher of the process, so that a job never
 	// runs twice at the same time and a cancellation stops its worker.
 	Running *RunningJobs
+	// Hold is shared by every dispatcher of the process: a problem of the
+	// server itself, such as rejected access keys, stops all video workers.
+	Hold *QueueHold
+	// Downloaded, when set, returns the IDs of the jobs whose video is on the disk
+	// already, see KeptDownloads. They go on while a full disk holds the queue: they
+	// need no room, and give some back.
+	Downloaded func() []string
 	// Kinds are the job kinds this dispatcher takes; empty takes every kind.
 	Kinds []domain.JobKind
 	// DataCap is the whole transfer budget of one period in bytes; 0 means
@@ -81,6 +99,7 @@ type Dispatcher struct {
 	siteMu     sync.Mutex
 	sitePaused map[string]time.Time
 	lastSite   string
+	ownHold    QueueHold // used when Hold is nil
 }
 
 // Run dispatches jobs until ctx is cancelled. A cancelled serve process
@@ -128,18 +147,35 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 	if err := d.validate(); err != nil {
 		return false, err
 	}
-	job, ok, err := d.Store.Lease(ctx, d.Owner, d.leaseTTL(),
-		ports.LeaseFilter{Kinds: d.Kinds, Except: d.Running.ids()})
-	if err != nil {
-		if ctx.Err() != nil {
-			return false, nil
-		}
-		return false, fmt.Errorf("lease job: %w", err)
+	if err := d.reviewCollections(ctx); err != nil {
+		return false, err
 	}
-	if !ok {
+	filters, try := d.admit()
+	if len(filters) == 0 {
 		return false, nil
 	}
-	err = d.dispatch(ctx, job)
+	defer func() { d.queueHold().leave(try, d.now()) }()
+	var (
+		job    domain.Job
+		leased bool
+	)
+	for _, filter := range filters {
+		var err error
+		filter.Except = d.Running.ids()
+		if job, leased, err = d.Store.Lease(ctx, d.Owner, d.leaseTTL(), filter); err != nil {
+			if ctx.Err() != nil {
+				return false, nil
+			}
+			return false, fmt.Errorf("lease job: %w", err)
+		}
+		if leased {
+			break
+		}
+	}
+	if !leased {
+		return false, nil
+	}
+	err := d.dispatch(ctx, job)
 	if err != nil {
 		d.logJobFailure(job, err)
 	}
@@ -147,30 +183,36 @@ func (d *Dispatcher) DispatchNext(ctx context.Context) (bool, error) {
 }
 
 func (d *Dispatcher) dispatch(ctx context.Context, job domain.Job) error {
-	if job.Attempts > d.maxAttempts() {
+	if job.Attempts > d.cutOffLimit(job) && !uploadDelivered(job) {
 		job.State = domain.JobFailed
 		job.ErrorKind = "attempts_exhausted"
-		job.ErrorMessage = "job exhausted its lease attempts"
+		job.ErrorMessage = "the server stopped during every attempt"
 		return d.complete(ctx, &job)
+	}
+	if waits, err := d.awaitCollection(ctx, job); waits {
+		return err
 	}
 	d.logJobState(job, domain.JobLeased)
 	until, paused, err := d.durablePausedUntil(ctx, job.URL)
 	if err != nil {
 		return d.handleCooldownReadError(ctx, job, err)
 	}
-	if paused && until.After(d.now()) {
-		job.ErrorKind = requeuedKind(job, "bot_check")
-		job.ErrorMessage = "site requests are paused"
-		if err := d.deferJob(ctx, job, until); err != nil {
-			return fmt.Errorf("defer paused job: %w", err)
-		}
-		return nil
+	if !paused || !until.After(d.now()) {
+		until = time.Time{}
 	}
-	site := siteKey(job.URL)
-	d.siteMu.Lock()
-	shouldPause := d.lastSite == site
-	d.siteMu.Unlock()
-	return d.process(ctx, job, shouldPause)
+	return d.process(ctx, job, until)
+}
+
+// cutOffLimit is how many runs in a row may end without an outcome, because the
+// server was killed or lost its power. A stream gets twice as many as a video: what
+// is not recorded is lost, and footage may wait on the disk. So does a video that is on
+// the disk already: only its upload is missing, and the site may have deleted it.
+func (d *Dispatcher) cutOffLimit(job domain.Job) int {
+	limit := d.maxAttempts()
+	if job.Kind == domain.JobLive || job.Attempts > limit && d.Downloaded != nil && slices.Contains(d.Downloaded(), job.ID) {
+		return 2 * limit
+	}
+	return limit
 }
 
 func (d *Dispatcher) handleCooldownReadError(ctx context.Context, job domain.Job, err error) error {
@@ -194,14 +236,9 @@ func (d *Dispatcher) handleCooldownReadError(ctx context.Context, job domain.Job
 	return readErr
 }
 
-// jobRun is what one execution of a runner left behind.
-type jobRun struct {
-	report      Report
-	err         error
-	progressErr error
-}
-
-func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bool) error {
+// process runs one job. paused is when its site may be contacted again, or zero.
+// What archive.org alone can settle needs no contact and does not wait for that.
+func (d *Dispatcher) process(ctx context.Context, job domain.Job, paused time.Time) error {
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	if !d.Running.start(job, stop) {
@@ -210,7 +247,26 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bo
 	}
 	defer d.Running.finish(job.ID)
 	renewal := d.keepLease(runCtx, stop, job)
-	until, waitErr := d.waitBeforeJob(runCtx, job.URL, shouldPause)
+	if !paused.IsZero() && d.postpone(runCtx, job, paused) {
+		stop(nil)
+		<-renewal
+		return d.abortBeforeJob(ctx, job, leaseFailure(ctx, runCtx), paused, nil)
+	}
+	if run, settled := d.settle(runCtx, stop, &job); settled {
+		stop(nil)
+		<-renewal
+		return d.finishRun(ctx, job, run, leaseFailure(ctx, runCtx))
+	}
+	until, waitErr := paused, error(nil)
+	switch {
+	case !until.IsZero():
+	case job.Kind == domain.JobLive && d.Pacer != nil:
+		// What is not recorded now can be lost, and the pauses of a long backlog
+		// would add up.
+		d.Pacer.pass(siteKey(job.URL))
+	default:
+		until, waitErr = d.waitBeforeJob(runCtx, job.URL)
+	}
 	if waitErr != nil || !until.IsZero() {
 		stop(nil)
 		<-renewal
@@ -225,41 +281,10 @@ func (d *Dispatcher) process(ctx context.Context, job domain.Job, shouldPause bo
 	return d.finishRun(ctx, job, run, leaseFailure(ctx, runCtx))
 }
 
-func (d *Dispatcher) execute(ctx context.Context, stop context.CancelCauseFunc, job *domain.Job) jobRun {
-	var (
-		run     jobRun
-		eventMu sync.Mutex
-	)
-	onEvent := func(event Event) {
-		eventMu.Lock()
-		defer eventMu.Unlock()
-		if err := d.recordProgress(ctx, job, event); err != nil {
-			run.progressErr = errors.Join(run.progressErr, err)
-			stop(nil)
-		}
-	}
-	runner, err := d.RunnerFactory(ctx, *job, onEvent)
-	if err == nil && runner == nil {
-		err = errors.New("dispatcher runner factory returned nil")
-	}
-	var report Report
-	if err == nil {
-		options := jobOptions(job.Options)
-		options.Fetch.Proxy = d.RuntimeFetch.Proxy
-		options.Fetch.CookiesFile = d.RuntimeFetch.CookiesFile
-		options.IncludeMembersOnly = false
-		options.RequirePublicAvailability = true
-		options.UnverifiedItemIdentifier = job.Identifier
-		options.OnEvent = onEvent
-		report, err = runner.ArchiveMany(ctx, []string{job.URL}, options)
-	}
-	eventMu.Lock()
-	defer eventMu.Unlock()
-	run.report, run.err = report, err
-	return run
-}
-
-func (d *Dispatcher) waitBeforeJob(ctx context.Context, rawURL string, shouldPause bool) (time.Time, error) {
+func (d *Dispatcher) waitBeforeJob(ctx context.Context, rawURL string) (time.Time, error) {
+	d.siteMu.Lock()
+	shouldPause := d.lastSite == siteKey(rawURL)
+	d.siteMu.Unlock()
 	if d.Pause == nil || (!shouldPause && d.Pacer == nil) {
 		return time.Time{}, nil
 	}
@@ -299,12 +324,13 @@ func (d *Dispatcher) abortBeforeJob(
 		return d.releaseCancelled(ctx, job)
 	}
 	if until.IsZero() {
-		until = d.now().Add(d.pollInterval())
-	} else {
-		job.ErrorKind = requeuedKind(job, "bot_check")
-		job.ErrorMessage = "site requests are paused"
+		return errors.Join(leaseErr, cause, ignoreLeaseLost(d.deferJob(ctx, job, d.now().Add(d.pollInterval()))))
 	}
-	return errors.Join(leaseErr, cause, ignoreLeaseLost(d.deferJob(ctx, job, until)))
+	job.ErrorKind = requeuedKind(job, pausedKind)
+	job.ErrorMessage = pausedMessage
+	err := errors.Join(leaseErr, cause, ignoreLeaseLost(d.deferJob(ctx, job, until)))
+	d.Pauses.remind(ctx, siteKey(job.URL))
+	return err
 }
 
 func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event Event) error {
@@ -321,9 +347,14 @@ func (d *Dispatcher) recordProgress(ctx context.Context, job *domain.Job, event 
 	}
 	previousState := job.State
 	job.State = state
+	d.endHold(*job, event.Kind)
+	if event.Kind == EventDownloading {
+		d.Pauses.resumed(ctx, siteKey(job.URL))
+	}
 	if event.Identifier != "" {
 		job.Identifier = event.Identifier
 	}
+	job.Options.Title = first(job.Options.Title, event.Title)
 	var notifyErr error
 	if d.Notifier != nil {
 		notifyErr = d.Notifier.Progress(ctx, job)
@@ -426,14 +457,13 @@ func positiveOr(value, fallback time.Duration) time.Duration {
 
 func jobOptions(snapshot domain.JobOptions) Options {
 	return Options{
-		Collection:         snapshot.Collection,
-		Fetch:              snapshot.Fetch,
-		DryRun:             snapshot.DryRun,
-		Meta:               snapshot.Meta,
-		Chat:               snapshot.Chat,
-		Comments:           snapshot.Comments,
-		FillIncomplete:     snapshot.FillIncomplete,
-		IncludeMembersOnly: snapshot.IncludeMembersOnly,
+		Collection:     snapshot.Collection,
+		Fetch:          snapshot.Fetch,
+		DryRun:         snapshot.DryRun,
+		Meta:           snapshot.Meta,
+		Chat:           snapshot.Chat,
+		Comments:       snapshot.Comments,
+		FillIncomplete: snapshot.FillIncomplete,
 	}
 }
 

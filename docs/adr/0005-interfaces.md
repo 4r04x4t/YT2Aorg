@@ -1,6 +1,6 @@
 # ADR-0005: Telegram bot, web dashboard, auth and languages
 
-- Status: Accepted
+- Status: Accepted; changed by [ADR-0015](0015-web-interface.md) (login without Telegram)
 - Date: 2026-12-10
 - Plan decisions: D9, D10, D11, D14
 

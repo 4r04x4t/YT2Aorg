@@ -282,7 +282,7 @@ func TestObserverAppliesTheAddressPolicyToBotSources(t *testing.T) {
 			policy := &refusingPolicy{}
 			observer := Observer{
 				Channels: store, Jobs: store, Resolver: resolver, URLPolicy: policy,
-				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Now: func() time.Time { return now },
+				Archive: &fakeArchive{existing: map[string]domain.ExistingItem{}}, Archived: ArchivedVideos{Items: fakeItems{}}, Now: func() time.Time { return now },
 			}
 			_, err := observer.Scan(t.Context())
 			if errors.Is(err, domain.ErrUnsafeLink) != (tt.userID != 0) || !reflect.DeepEqual(resolver.probed, tt.probed) {

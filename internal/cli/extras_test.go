@@ -102,17 +102,40 @@ func TestJobsAddAndShowExtras(t *testing.T) {
 	if code != ExitOK {
 		t.Fatal(errOut)
 	}
-	wantLines(t, out, "Also archives: the comments (at most 20)",
-		"Error: the video is archived, but not everything next to it (chat replay not archived: [1mreason)")
+	service.jobs[0].State = domain.JobFailed
+	_, unfinished, _ := runWith(t, jobsDeps("en", service), "jobs", "show", service.jobs[0].ID)
+	wantLines(t, unfinished, "Also archives: the comments (at most 20)")
+	wantLines(t, out,
+		"Error: the video is archived, but not everything next to it (The chat replay was not archived: [1mreason)")
 
 	// A recording gets no comments, although its job keeps the settings: it can
 	// still become an ordinary job when the stream is over.
-	service.jobs[0].Kind, service.jobs[0].Options.Chat = domain.JobLive, domain.ChatMessages
+	service.jobs[0].Kind, service.jobs[0].Options.Chat, service.jobs[0].State = domain.JobLive, domain.ChatMessages, domain.JobQueued
 	code, out, errOut = runWith(t, jobsDeps("en", service), "jobs", "show", service.jobs[0].ID)
 	if code != ExitOK || strings.Contains(out, "the comments") {
 		t.Fatalf("code %d: %s%s", code, out, errOut)
 	}
 	wantLines(t, out, "Also archives: the live chat")
+}
+
+// A finished job names what is in its item, not what was asked for.
+func TestJobsShowNamesWhatWasSaved(t *testing.T) {
+	service := blockedJobService(time.Now())
+	job := &service.jobs[0]
+	job.State, job.ErrorKind, job.ErrorMessage, job.ExtrasNoted = domain.JobDone, "", "", true
+	job.Options.Comments, job.Options.Chat = domain.CommentOptions{Mode: domain.CommentsTop, Limit: 500}, domain.ChatMessages
+	show := func() string {
+		_, out, _ := runWith(t, jobsDeps("en", service), "jobs", "show", job.ID)
+		if strings.Contains(out, "Also archives") {
+			t.Errorf("a finished job still wants something:\n%s", out)
+		}
+		return out
+	}
+	wantLines(t, show(), "No comments or chat were archived with it.")
+	job.Extras.Comments = &domain.CommentsReport{Count: 10, Total: 30}
+	if out := show(); !strings.Contains(out, "Archived with it: ") || !strings.Contains(out, "10") {
+		t.Errorf("the comments are missing:\n%s", out)
+	}
 }
 
 func TestChannelsTakeExtras(t *testing.T) {

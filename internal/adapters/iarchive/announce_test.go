@@ -1,0 +1,95 @@
+package iarchive
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+)
+
+func announcedItem(t *testing.T) domain.Item {
+	return testItem(t, map[string]string{"a.info.json": "{}", "a.webp": "image", "a.webm": "video"},
+		"a.info.json", "a.webp", "a.webm")
+}
+
+func TestUploadAnnouncedNamesEveryFileBeforeItIsSent(t *testing.T) {
+	for _, create := range []bool{true, false} {
+		item := announcedItem(t)
+		fake := newFakeIA(t)
+		c, _ := newTestClient(t, fake)
+		var announced []domain.SentFile
+		err := c.UploadAnnounced(t.Context(), item, create, func(_ context.Context, file domain.SentFile) error {
+			if sent := len(fake.recordedPuts()); sent != len(announced) {
+				t.Errorf("%s was announced after %d uploads, want %d", file.Name, sent, len(announced))
+			}
+			announced = append(announced, file)
+			return nil
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []domain.SentFile{
+			{Name: "a.info.json", Size: 2, MD5: md5hex("{}")},
+			{Name: "a.webp", Size: 5, MD5: md5hex("image")},
+			{Name: "a.webm", Size: 5, MD5: md5hex("video")},
+		}
+		if !slices.Equal(announced, want) {
+			t.Errorf("announced %+v, want %+v", announced, want)
+		}
+		for i, put := range fake.recordedPuts() {
+			first, last := create && i == 0, i == len(want)-1
+			checkHeader(t, put.header, "X-Amz-Auto-Make-Bucket", first, "1")
+			checkHeader(t, put.header, "X-Archive-Meta-Mediatype", first, "movies")
+			checkHeader(t, put.header, "X-Archive-Queue-Derive", !last, "0")
+		}
+	}
+}
+
+func TestUploadAnnouncedStopsWhenTheAnnouncementFails(t *testing.T) {
+	lost := errors.New("job belongs to another worker")
+	for allowed, nothingSent := range map[int]bool{0: true, 1: false} {
+		fake := newFakeIA(t)
+		c, _ := newTestClient(t, fake)
+		calls := 0
+		err := c.UploadAnnounced(t.Context(), announcedItem(t), true, func(context.Context, domain.SentFile) error {
+			if calls++; calls > allowed {
+				return lost
+			}
+			return nil
+		}, nil)
+		if !errors.Is(err, lost) || errors.Is(err, domain.ErrNothingUploaded) != nothingSent {
+			t.Errorf("after %d files: %v", allowed, err)
+		}
+		if sent := len(fake.recordedPuts()); sent != allowed || calls != allowed+1 {
+			t.Errorf("%d files sent, %d announced, want %d and %d", sent, calls, allowed, allowed+1)
+		}
+	}
+	c, _ := newTestClient(t, newFakeIA(t))
+	if err := c.UploadAnnounced(t.Context(), announcedItem(t), true, nil, nil); err == nil {
+		t.Error("an upload without announcements was accepted")
+	}
+}
+
+// A repeated request is still the same file, so it is charged but not
+// announced again.
+func TestUploadAnnouncedChargesRetries(t *testing.T) {
+	fake := newFakeIA(t)
+	fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+		if attempt == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return attempt == 1
+	}
+	c, _ := newTestClient(t, fake)
+	var charged int64
+	announced := 0
+	err := c.UploadAnnounced(t.Context(), announcedItem(t), true,
+		func(context.Context, domain.SentFile) error { announced++; return nil },
+		func(_ context.Context, n int64) error { charged += n; return nil })
+	if err != nil || announced != 3 || charged != 12 {
+		t.Fatalf("announced=%d charged=%d err=%v", announced, charged, err)
+	}
+}

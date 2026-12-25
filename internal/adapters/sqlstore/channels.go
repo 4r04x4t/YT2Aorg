@@ -389,7 +389,7 @@ func boolValue(value bool) int {
 }
 
 func normalizeChannelPage(page domain.ChannelPage) (int, int, error) {
-	return normalizePage(domain.JobPage(page))
+	return normalizePage(domain.JobPage{Limit: page.Limit, Offset: page.Offset})
 }
 
 var _ ports.ChannelStore = (*Store)(nil)

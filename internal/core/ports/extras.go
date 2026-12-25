@@ -24,9 +24,17 @@ type CommentsRequest struct {
 type ChatReplayRequest struct {
 	// Info is the metadata that the download of the video returned. The replay is
 	// fetched with it, so that the video need not be looked up again.
-	Info  domain.Info
-	Dir   string
-	Fetch domain.FetchOptions
+	Info domain.Info
+	Dir  string
+	// VideoDir is the directory of the video, which is deleted with everything in
+	// it, also after this program was killed. The metadata, which can hold cookies
+	// of the site, is written there while the request runs.
+	VideoDir string
+	Fetch    domain.FetchOptions
+	// Closed says that the video is not for everybody. A site that keeps the chat
+	// apart from the video may be asked for it with the login of Fetch only then:
+	// otherwise it could hand out a chat that is not public next to a public video.
+	Closed bool
 	// Timeout ends the request with what has arrived; 0 means no limit.
 	Timeout time.Duration
 }

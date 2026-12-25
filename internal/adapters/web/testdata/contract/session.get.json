@@ -1,0 +1,48 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/session",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "user": {
+        "id": 0,
+        "local": true,
+        "role": "admin"
+      },
+      "csrf": "EXAMPLE-csrf-value-EXAMPLE-csrf-value-00000",
+      "language": "hu",
+      "languages": [
+        "en",
+        "hu"
+      ],
+      "expires_at": "2027-01-22T12:00:00Z",
+      "sessions": 2,
+      "version": "0.3.0",
+      "build": "5eed5eed5eed5eed",
+      "time_zone": "Europe/Budapest",
+      "default_collection": null,
+      "default_extras": {
+        "comments": "top",
+        "comment_limits": {
+          "top": 500,
+          "all": 5000
+        },
+        "chat": "messages"
+      },
+      "retention_days": 30,
+      "limits": {
+        "links": 50,
+        "list_bytes": 1048576,
+        "entries_per_link": 50,
+        "queued_jobs": 100,
+        "previews": 5,
+        "channel_interval_seconds": 0
+      }
+    }
+  }
+}

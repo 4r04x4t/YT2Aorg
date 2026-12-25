@@ -58,7 +58,7 @@ Every file whose name starts with the video basename (`<id>.*`): the video, `.in
 
 | IA field | Value |
 |---|---|
-| `mediatype` | `audio` if collection is `opensource_audio`, else `movies` |
+| `mediatype` | `audio` if the URL leads to the default collection `opensource_audio` (soundcloud.com), else `movies`; another collection given with `--metadata` does not change it |
 | `collection` | `opensource_audio` for `soundcloud.com`, else `opensource_movies`; overridable with `--metadata=collection:…` |
 | `title` | `title` |
 | `creator` | TwitchClips: `creator`; else `uploader`; else `uploader_url`; else `tubeup.py` |

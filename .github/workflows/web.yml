@@ -1,0 +1,68 @@
+name: Web interface
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install the pinned packages without their scripts
+        run: npm ci --ignore-scripts
+      - name: Lint and format
+        run: npm run lint
+      - name: Types
+        run: npm run check
+      - name: Outdated browser patterns
+        run: npm run legacy
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: The committed page is the one that the sources give
+        run: |
+          changes=$(git status --porcelain -- ../internal/adapters/web/dist)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            echo "Run 'make web' and commit internal/adapters/web/dist." >&2
+            exit 1
+          fi
+      - name: Size
+        run: npm run size
+      - name: Browser for the tests
+        run: npx playwright install --with-deps chromium
+      - name: Tests in the browser with the fake server
+        run: npm run e2e
+      - name: Tests in the browser with the real program
+        run: npm run e2e:server
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7

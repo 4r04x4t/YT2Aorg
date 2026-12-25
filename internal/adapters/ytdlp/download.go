@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -29,37 +31,53 @@ import (
 // thumbnail or subtitle that cannot be fetched is left out and reported to
 // Options.OnWarning. Empty .description and .annotations.xml files are deleted.
 func (r *Runner) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
+	dl, _, err := r.download(ctx, url, dir, opts)
+	return dl, err
+}
+
+// download is Download with more arguments for yt-dlp. started reports whether
+// media had arrived.
+func (r *Runner) download(
+	ctx context.Context, url, dir string, opts domain.FetchOptions, more ...string,
+) (dl ports.Download, started bool, err error) {
 	// yt-dlp runs in dir and resolves -P against its own working directory,
 	// so a relative dir would be applied twice (dir/dir).
-	dir, err := filepath.Abs(dir)
+	dir, err = filepath.Abs(dir)
 	if err != nil {
-		return ports.Download{}, fmt.Errorf("resolve download directory: %w", err)
+		return dl, false, fmt.Errorf("resolve download directory: %w", err)
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return ports.Download{}, fmt.Errorf("create download directory: %w", err)
+		return dl, false, fmt.Errorf("create download directory: %w", err)
 	}
-	running, stop := context.WithCancel(ctx)
-	t := &transfer{dir: dir, limit: opts.MaxFilesize, redactor: newRedactor(opts), opts: &r.opts, stop: stop}
-	wait := t.watchLimit(running)
-	_, err = r.runSession(running, runCall{
-		dir: dir, args: downloadArgs(dir, opts), onLine: t.outputLine, onErrLine: t.errorLine,
+	ctx, stop := context.WithCancel(ctx)
+	t := &transfer{
+		dir: dir, limit: opts.MaxFilesize, redactor: newRedactor(opts), opts: &r.opts, login: hasLogin(opts), stop: stop, started: hasParts(dir),
+	}
+	t.report = func(p Progress) { t.passOn(ctx, p) }
+	wait := t.watchLimit(ctx)
+	_, err = r.runSession(ctx, runCall{
+		dir: dir, args: append(downloadArgs(dir, opts), more...), onLine: t.outputLine, onErrLine: t.errorLine,
 	}, url, opts)
 	stop()
 	wait()
+	started, _ = t.state()
 	if halted := t.haltError(); halted != nil {
-		return ports.Download{}, halted
+		return dl, started, halted
 	}
 	if err := t.lostPieces(err); err != nil {
-		return ports.Download{}, err
+		return dl, started, err
 	}
-	dl, err := t.collect()
-	if err != nil {
-		return ports.Download{}, err
-	}
-	if err := r.repackage(ctx, dl, opts.Mode(), t.warn); err != nil {
-		return ports.Download{}, err
-	}
-	return dl, nil
+	dl, err = t.collect()
+	return dl, started, err
+}
+
+func hasLogin(opts domain.FetchOptions) bool { return !opts.Session.IsZero() || opts.CookiesFile != "" }
+
+// hasParts reports whether an earlier attempt has left media that yt-dlp continues.
+// The first piece that this attempt asks for can then be the one that is lost.
+func hasParts(dir string) bool {
+	names, err := regularFiles(dir)
+	return err == nil && slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".part") })
 }
 
 // lostPieces looks again at a run that failed only because parts of a file
@@ -119,6 +137,11 @@ func downloadArgs(dir string, opts domain.FetchOptions) []string {
 		// --print alone would silence yt-dlp's other output.
 		"--no-quiet", "--print", selectedTemplate, "--print", finishedTemplate,
 		"--no-playlist", "--newline", "--progress-template", "download:"+progressTemplate)
+	if hasLogin(opts) {
+		// Some extractors hand HLS straight to ffmpeg, which gets the cookies as an
+		// argument that every local user can read.
+		args = append(args, "--downloader", "m3u8:native")
+	}
 	if opts.MaxFilesize > 0 {
 		args = append(args, "--max-filesize", strconv.FormatInt(opts.MaxFilesize, 10))
 	}

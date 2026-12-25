@@ -2,6 +2,7 @@ package ytdlp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -384,6 +385,10 @@ func TestCookiesFileProblems(t *testing.T) {
 			_, err := r.Probe(t.Context(), videoURL, domain.FetchOptions{CookiesFile: tt.path})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want text %q", err, tt.want)
+			}
+			// Only a problem of the user's file waits for the user to repair it.
+			if usersFile := tt.tempDir == ""; errors.Is(err, domain.ErrCookiesFile) != usersFile {
+				t.Errorf("err = %v, want ErrCookiesFile: %t", err, usersFile)
 			}
 			if len(f.calls()) != 0 {
 				t.Error("yt-dlp ran without the cookies the user asked for")

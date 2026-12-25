@@ -41,11 +41,20 @@ type Options struct {
 	// FFmpegEnv holds extra environment entries only for the live ffmpeg
 	// process. It is primarily useful to isolate process tests.
 	FFmpegEnv []string
+	// SleepRequests is the shortest pause between two runs for one site when the
+	// call sets none in FetchOptions. ExtraArgs hold the same pause for the
+	// requests within a run.
+	SleepRequests time.Duration
+	// Pace keeps the runs for one site apart. Runners with the same one take turns; nil
+	// gives this runner one of its own.
+	Pace *Pace
 	// TempDir is where the private yt-dlp config file that carries the proxy
 	// and the private copy of the cookies file are written for the length of
 	// one call. It is created when missing, and such files that a killed
 	// process left there are removed. Empty means os.TempDir().
 	TempDir string
+	// Sessions opens the login session named by domain.FetchOptions.Session.
+	Sessions ports.SessionFiles
 	// OnProgress, when set, receives download progress. It is called from
 	// the goroutine that reads yt-dlp's output and must not block for long.
 	OnProgress func(Progress)
@@ -65,8 +74,9 @@ type Runner struct {
 }
 
 var (
-	_ ports.Resolver   = (*Runner)(nil)
-	_ ports.Downloader = (*Runner)(nil)
+	_ ports.Resolver         = (*Runner)(nil)
+	_ ports.ProbedDownloader = (*Runner)(nil)
+	_ ports.Downloader       = (*Runner)(nil)
 )
 
 // New returns a Runner for opts.
@@ -76,6 +86,9 @@ func New(opts Options) *Runner {
 	}
 	if opts.FFmpegBinary == "" {
 		opts.FFmpegBinary = "ffmpeg"
+	}
+	if opts.Pace == nil {
+		opts.Pace = &Pace{}
 	}
 	opts.ExtraArgs = append([]string(nil), opts.ExtraArgs...)
 	opts.Env = append([]string(nil), opts.Env...)

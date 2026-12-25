@@ -1,6 +1,7 @@
 package ytdlp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,15 +31,21 @@ const (
 
 // runSession runs one yt-dlp call for url: it appends the session options of
 // opts, the configured extra arguments, "--" and url to c.args, and removes
-// the private session files once yt-dlp has exited.
+// the private session files once yt-dlp has exited. It first keeps the pause since
+// the last run for the same site.
 func (r *Runner) runSession(ctx context.Context, c runCall, url string, opts domain.FetchOptions) ([]byte, error) {
-	args, cleanup, err := r.finishArgs(c.args, url, opts)
+	end, err := r.opts.Pace.begin(ctx, url, r.gap(opts.SleepRequests))
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp: %w", err)
+	}
+	defer end()
+	args, cleanup, err := r.finishArgs(ctx, c.args, url, opts)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 	c.args = args
-	c.redactor = newRedactor(opts)
+	c.redactor = newRedactor(opts).withCookies(args)
 	return r.run(ctx, c)
 }
 
@@ -49,16 +56,28 @@ func (r *Runner) runSession(ctx context.Context, c runCall, url string, opts dom
 // yt-dlp loads such files even with --ignore-config. yt-dlp rewrites the file
 // given with --cookies when it exits, so it gets a private copy: the user's
 // file may be read-only, and a newer export must not be overwritten by a long
-// download. The caller must call cleanup once yt-dlp has exited.
-func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions) (_ []string, cleanup func(), _ error) {
+// download. A stored login session takes the place of that file; its private
+// file is given back instead. The caller must call cleanup once yt-dlp has
+// exited.
+func (r *Runner) finishArgs(ctx context.Context, args []string, url string, opts domain.FetchOptions) (_ []string, cleanup func(), _ error) {
 	r.removeLeftovers()
 	var private []string
+	giveBack := func() {}
 	cleanup = func() {
+		giveBack()
 		for _, path := range private {
 			_ = os.Remove(path)
 		}
 	}
-	if opts.CookiesFile != "" {
+	switch {
+	case !opts.Session.IsZero():
+		path, done, err := r.openSession(ctx, opts.Session)
+		if err != nil {
+			return nil, nil, err
+		}
+		giveBack = done
+		args = append(args, "--cookies", path)
+	case opts.CookiesFile != "":
 		path, err := r.copyCookies(opts.CookiesFile)
 		if err != nil {
 			return nil, nil, err
@@ -82,25 +101,45 @@ func (r *Runner) finishArgs(args []string, url string, opts domain.FetchOptions)
 	return append(args, "--", url), cleanup, nil
 }
 
-// copyCookies copies the user's cookies file into a private file. A missing
-// file is an error: yt-dlp itself would silently go on without the session.
+// copyCookies copies the user's cookies file into a private file. A file that
+// cannot be used fails with domain.ErrCookiesFile: yt-dlp itself would silently
+// go on without the session.
 func (r *Runner) copyCookies(path string) (string, error) {
-	st, err := os.Stat(path)
+	src, err := openCookies(path)
 	if err != nil {
-		return "", fmt.Errorf("cookies file: %w", err)
-	}
-	if !st.Mode().IsRegular() {
-		return "", fmt.Errorf("cookies file %s is not a regular file", path)
-	}
-	if st.Size() > maxCookiesFile {
-		return "", fmt.Errorf("cookies file %s is larger than %d bytes", path, maxCookiesFile)
-	}
-	src, err := os.Open(path) //nolint:gosec // G304: the cookies file the user configured
-	if err != nil {
-		return "", fmt.Errorf("cookies file: %w", err)
+		return "", err
 	}
 	defer func() { _ = src.Close() }()
 	return r.writePrivate(cookiesPattern, io.LimitReader(src, maxCookiesFile))
+}
+
+// CheckCookies reports with domain.ErrCookiesFile why the cookies file at path
+// cannot be used, or nil. It does not look at the content.
+func CheckCookies(path string) error {
+	file, err := openCookies(path)
+	if err != nil {
+		return err
+	}
+	_ = file.Close()
+	return nil
+}
+
+func openCookies(path string) (*os.File, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrCookiesFile, err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", domain.ErrCookiesFile, path)
+	}
+	if st.Size() > maxCookiesFile {
+		return nil, fmt.Errorf("%w: %s is larger than %d bytes", domain.ErrCookiesFile, path, maxCookiesFile)
+	}
+	file, err := os.Open(path) //nolint:gosec // G304: the cookies file the user configured
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrCookiesFile, err)
+	}
+	return file, nil
 }
 
 // removeLeftovers deletes private files that a killed process or a power loss
@@ -133,16 +172,33 @@ func isPrivateFile(name string) bool {
 	return false
 }
 
-// writePrivate writes content to a new file that only the current user can
-// read (os.CreateTemp creates it with mode 0600) and returns its absolute path.
-// It creates TempDir when a command runs before anything else has made it.
+// writePrivate writes content to a new private file in TempDir.
 func (r *Runner) writePrivate(pattern string, content io.Reader) (string, error) {
-	if r.opts.TempDir != "" {
-		if err := os.MkdirAll(r.opts.TempDir, 0o700); err != nil {
+	return privateFile(r.opts.TempDir, pattern, content)
+}
+
+// writeInfo writes the metadata of a video to a private file for --load-info-json.
+// It can hold cookies of the site and addresses with signatures. In the directory of
+// the video it goes with it when this process is killed, and its name is hidden, so
+// that it is no file of the item. Without such a directory it lies in TempDir.
+func (r *Runner) writeInfo(videoDir string, raw []byte) (string, error) {
+	if videoDir == "" {
+		return r.writePrivate(infoPattern, bytes.NewReader(raw))
+	}
+	return privateFile(videoDir, "."+infoPattern, bytes.NewReader(raw))
+}
+
+// privateFile writes content to a new file in dir that only the current user can
+// read (os.CreateTemp creates it with mode 0600) and returns its absolute path.
+// It creates dir when a command runs before anything else has made it. An empty
+// dir is the system's directory for temporary files.
+func privateFile(dir, pattern string, content io.Reader) (string, error) {
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", fmt.Errorf("create directory for private files for yt-dlp: %w", err)
 		}
 	}
-	f, err := os.CreateTemp(r.opts.TempDir, pattern)
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("create private file for yt-dlp: %w", err)
 	}

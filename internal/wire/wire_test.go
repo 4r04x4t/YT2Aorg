@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +20,6 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	telegramadapter "github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
-	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
@@ -41,6 +41,16 @@ func testSystem(t *testing.T) (System, string) {
 		Home:   func() (string, error) { return home, nil },
 		Now:    func() time.Time { return time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC) },
 		Exists: func(string) bool { return false },
+		Host: Host{
+			// No test takes a fixed port or finds a service of this computer.
+			Listen:      func(network, _ string) (net.Listener, error) { return net.Listen(network, "127.0.0.1:0") },
+			ServiceDirs: []string{},
+		},
+		// No test may reach the real archive.org, whatever link it uses.
+		ArchiveOptions: []iarchive.Option{
+			iarchive.WithArchiveURL("https://127.0.0.1:9"), iarchive.WithS3URL("https://127.0.0.1:9"),
+			iarchive.WithRetry(iarchive.RetryPolicy{MaxAttempts: 1}),
+		},
 	}
 	t.Setenv("PATH", t.TempDir()) // nothing installed
 	return sys, home
@@ -125,7 +135,7 @@ func TestSaveAndHaveCredentials(t *testing.T) {
 			t.Errorf("mode = %v %v", st.Mode(), err)
 		}
 	}
-	item := w.keysItem()
+	item := w.keysItem(config.Default())
 	if !item.OK || strings.Contains(item.Detail, "SECRET") {
 		t.Errorf("keys item = %+v", item)
 	}
@@ -400,7 +410,7 @@ func TestTelegramCheckFormatsReadinessSafely(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := w.telegramCheck(t.Context(), paths)
+	text, err := w.telegramCheck(t.Context(), "en", paths)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +440,7 @@ func TestSystemAndCredentialReadinessBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	item := w.keysItem()
+	item := w.keysItem(config.Default())
 	if !item.OK || runtime.GOOS != "windows" && !strings.Contains(item.Detail, "chmod 600") {
 		t.Fatalf("insecure key item = %+v", item)
 	}
@@ -448,7 +458,7 @@ func TestSystemAndCredentialReadinessBranches(t *testing.T) {
 		return original(key)
 	}
 	w.sys = sys
-	item = w.keysItem()
+	item = w.keysItem(config.Default())
 	if item.OK || item.Hint == "" {
 		t.Fatalf("partial credential item = %+v", item)
 	}
@@ -526,6 +536,12 @@ func TestReadinessItemBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if missing := configItem(paths, "", nil); !missing.OK || !strings.Contains(missing.Detail, "does not exist") {
+		t.Fatalf("config that does not exist = %+v", missing)
+	}
+	if err := errors.Join(ensureDirs(paths.Config), os.WriteFile(paths.ConfigFile(), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
 	valid := configItem(paths, "", nil)
 	if !valid.OK || valid.Detail != paths.ConfigFile() {
 		t.Fatalf("valid config = %+v", valid)
@@ -539,8 +555,11 @@ func TestReadinessItemBranches(t *testing.T) {
 		t.Fatalf("invalid config = %+v", invalid)
 	}
 	for _, goos := range []string{"linux", "darwin", "windows", "plan9"} {
-		if ffmpegHint(goos) == "" {
-			t.Fatalf("empty ffmpeg hint for %s", goos)
+		other := sys
+		other.GOOS = goos
+		w := &wiring{sys: other}
+		if item := w.ffmpegItem(t.Context(), w.tools(paths), config.Default()); item.Hint == "" || item.HintKey == "" {
+			t.Fatalf("ffmpeg on %s = %+v", goos, item)
 		}
 	}
 
@@ -794,8 +813,8 @@ func TestDefaultServerUsesConfiguredWorkerCount(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = closer.Close() })
-			if want := threads.Downloads + threads.Live + 1; len(components) != want {
-				t.Fatalf("got %d components; want %+v workers and one observer", len(components), threads)
+			if want := threads.Downloads + threads.Live + 2; len(components) != want {
+				t.Fatalf("got %d components; want %+v workers, one observer and one that deletes old downloads", len(components), threads)
 			}
 		})
 	}
@@ -949,7 +968,9 @@ func TestServeStatusRefusesMissingRuntime(t *testing.T) {
 	if status.Ready {
 		t.Fatalf("missing runtime status = %+v", status)
 	}
-	if err := w.serve(t.Context(), config.Default(), paths); err == nil {
+	cfg := config.Default()
+	cfg.Web.Enabled = false // nobody could complete the setup
+	if err := w.serve(t.Context(), cfg, paths); err == nil {
 		t.Fatal("serve started without yt-dlp and keys")
 	}
 }
@@ -1035,7 +1056,7 @@ func TestJobRunnerBuildsUploadArchiver(t *testing.T) {
 	if _, err := w.SaveCredentials(t.Context(), "ACCESS", "SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	runner, err := w.jobRunner(config.Default(), paths)(
+	runner, err := (&sharedArchiver{w: w, cfg: config.Default(), paths: paths}).runner(
 		t.Context(), domain.Job{URL: "https://example.test/video"}, nil)
 	if err != nil {
 		t.Fatalf("job runner: %v", err)
@@ -1056,7 +1077,7 @@ func TestJobRunnerRetriesAfterConstructionFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	factory := w.jobRunner(config.Default(), paths)
+	factory := (&sharedArchiver{w: w, cfg: config.Default(), paths: paths}).runner
 	if _, err := factory(t.Context(), domain.Job{}, nil); err == nil {
 		t.Fatal("runner built without yt-dlp")
 	}
@@ -1142,7 +1163,7 @@ func TestTelegramWiringUsesAllowlistAndBotAPI(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	service, transport, err := w.telegram(
 		t.Context(), cfg, paths, store, store,
-		&sharedArchiver{w: w, cfg: cfg, paths: paths}, nil)
+		w.newLookupResolver(cfg, paths, nil), nil, nil)
 	if err != nil {
 		t.Fatalf("telegram wiring: %v", err)
 	}
@@ -1172,7 +1193,7 @@ func TestTelegramWiringRequiresToken(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	service, transport, err := w.telegram(
 		t.Context(), cfg, paths, store, store,
-		&sharedArchiver{w: w, cfg: cfg, paths: paths}, nil)
+		w.newLookupResolver(cfg, paths, nil), nil, nil)
 	if err != nil || service != nil || transport != nil {
 		t.Fatalf("disabled Telegram bot = service %v transport %v err %v",
 			service != nil, transport != nil, err)
@@ -1193,24 +1214,10 @@ func TestServeRejectsEscapingRelativeDatabase(t *testing.T) {
 	}
 }
 
+// fakeYtDlp installs what the server needs to be ready: yt-dlp and ffmpeg.
 func fakeYtDlp(t *testing.T, w *wiring, paths config.Paths) {
 	t.Helper()
-	name := "yt-dlp"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	fake := filepath.Join(w.tools(paths).BinDir(), name)
-	if err := ensureDirs(filepath.Dir(fake)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 2026.12.06\n"), 0o700); err != nil { //nolint:gosec // test executable
-		t.Fatal(err)
-	}
-	w.sys.ToolOptions = append(w.sys.ToolOptions, tools.WithRunner(
-		func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("2026.12.06\n"), nil
-		},
-	))
+	fakeTools(t, w, paths, "yt-dlp", "ffmpeg")
 }
 
 func TestNewRunnerUploadNeedsKeysAndUsesAbsoluteDirs(t *testing.T) {

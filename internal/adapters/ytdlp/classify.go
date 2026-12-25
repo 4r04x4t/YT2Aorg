@@ -51,34 +51,37 @@ type rule struct {
 	fragments []string
 }
 
-// rules are checked in order; the first match wins. The bot check comes
-// first because YouTube's rate-limit text starts with "Video unavailable",
-// and members-only comes before unavailable for the same reason.
+// rules are checked in order; the first match wins. They come after the bot
+// check, because YouTube's rate-limit text starts with "Video unavailable", and
+// after refusal, because a members-only text can do so, too.
 func rules() []rule {
 	return []rule{
-		{domain.ErrBotCheck, botFragments()},
-		{domain.ErrAgeRestricted, []string{
-			"sign in to confirm your age", "age-restricted", "inappropriate for some users",
-		}},
-		{domain.ErrMembersOnly, []string{
-			"members-only", "join this channel", "available to this channel's members",
-			"subscriber_only", "premium", "requires payment",
-		}},
 		{domain.ErrUnavailable, []string{
-			"video unavailable", "video is unavailable", "this video is private", "account associated with this video has been terminated", "private video", "has been removed", "available in your country",
+			"video unavailable", "video is unavailable", "account associated with this video has been terminated", "has been removed", "available in your country",
 			"not available from your location", "this live event will begin", "premieres in",
 			"no longer available", "this video is not available",
+			"this live stream recording is not available", "this live event has ended",
 		}},
+		{domain.ErrNotLive, []string{"is not currently live"}},
 		{domain.ErrUnsupportedURL, []string{"unsupported url", "is not a valid url"}},
+		{domain.ErrSiteUnreachable, []string{
+			"timed out", "connection refused", "connection reset", "network is unreachable", "no route to host",
+			"failed to resolve", "name or service not known", "temporary failure in name resolution",
+			"getaddrinfo failed", "nodename nor servname provided", "no address associated with hostname",
+		}},
 	}
 }
 
 // botFragments leave out the apostrophe of "you're not a bot": it is a curly
 // one, which is lost or garbled when the text went through an old code page.
 func botFragments() []string {
+	return append([]string{"http error 429", "http error 403"}, pageRefusals()...)
+}
+
+// pageRefusals are the texts with which YouTube's page itself asks for a bot check.
+func pageRefusals() []string {
 	return []string{
-		"re not a bot", "http error 429", "http error 403",
-		"rate-limited", "try again later", "captcha challenge", "ip is likely being blocked",
+		"re not a bot", "rate-limited", "exceeded the rate-limit", "try again later", "captcha challenge", "ip is likely being blocked",
 	}
 }
 
@@ -94,7 +97,17 @@ func botFragments() []string {
 func Classify(stderr string) error {
 	normalized := urlPattern.ReplaceAllString(normalize(stderr), "")
 	var errLines, crashLines, otherLines []string
+	site := ""
 	for _, line := range strings.Split(normalized, "\n") {
+		if site == "" {
+			site = siteName(line)
+		}
+		if twitchPreviewWarning.MatchString(line) {
+			continue
+		}
+		if twitchGone.MatchString(line) {
+			return domain.ErrUnavailable
+		}
 		line = sourcePrefix.ReplaceAllString(line, "$1 ")
 		trimmed := strings.TrimSpace(line)
 		switch {
@@ -115,6 +128,12 @@ func Classify(stderr string) error {
 	errText := strings.Join(errLines, "\n")
 	if missingTab.MatchString(errText) {
 		return domain.ErrSectionMissing
+	}
+	if containsAny(errText, botFragments()) {
+		return domain.ErrBotCheck
+	}
+	if kind := refusal(site, errText); kind != nil {
+		return kind
 	}
 	for _, r := range rules() {
 		if containsAny(errText, r.fragments) {

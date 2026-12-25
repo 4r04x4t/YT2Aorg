@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
@@ -21,30 +22,14 @@ const (
 
 	defaultTelegramEditInterval = time.Second
 	maxTelegramDocumentBytes    = 1 << 20
-	maxTelegramLinks            = 50
 	maxTelegramTextRunes        = 200
 	maxTelegramMessageUTF16     = 4_096
-	defaultPendingPreviews      = 5
-	defaultQueuedJobs           = 100
-	defaultEntriesPerLink       = 50
-	defaultConcurrentResolves   = 2
-	defaultResolveTimeout       = 30 * time.Second
-	defaultPreviewTTL           = 15 * time.Minute
 
-	// listTimeoutLinks bounds the time one list may take to check: as long as
-	// this many links that each use their whole lookup timeout.
-	listTimeoutLinks = 20
 	// stopMessageTimeout bounds the last message while the server stops.
 	stopMessageTimeout = 5 * time.Second
-	// maxListedLinks bounds how many links or jobs one reply names.
-	maxListedLinks = 20
-	// jobPageSize is one page when a user's unfinished jobs are counted.
-	jobPageSize = 100
-	// streamLeadTime is how long before its scheduled start a stream job runs.
-	streamLeadTime = 2 * time.Minute
+	// maxListedLinks bounds how many jobs one reply names.
+	maxListedLinks = app.MaxListedLinks
 )
-
-var errTelegramEntriesLimit = errors.New("telegram link has too many entries")
 
 // User is one configured Telegram identity.
 type User struct {
@@ -54,9 +39,20 @@ type User struct {
 }
 
 // URLPolicy validates one resolved web link before yt-dlp sees it.
-type URLPolicy interface {
-	Validate(context.Context, string, bool) error
+type URLPolicy = app.LinkPolicy
+
+// WebLink is a login link for the web interface.
+type WebLink struct {
+	URL string
+	// Minutes is how long the link works.
+	Minutes int
+	// Tunnel is the command that makes the link reachable from another computer;
+	// empty when the link works everywhere.
+	Tunnel string
 }
+
+// ErrWebOff reports a server without a web interface.
+var ErrWebOff = errors.New("the web interface is off")
 
 // Options configures the transport-independent bot use case.
 type Options struct {
@@ -66,9 +62,15 @@ type Options struct {
 	Users          []User
 	Channels       *app.ChannelManager
 	DefaultOptions domain.JobOptions
-	// Check runs the existing system readiness checks. Empty means /check is
-	// not configured.
-	Check func(context.Context) (string, error)
+	// Archived finds the videos that archive.org has already.
+	Archived app.ArchivedVideos
+	// Logins manages the login sessions; nil switches /sessions off. Access uses
+	// them for previews and tells what a job will do with a video.
+	Logins *access.Sessions
+	Access *access.Guard
+	// Check runs the existing system readiness checks and reports them in the
+	// language of the chat. Empty means /check is not configured.
+	Check func(ctx context.Context, lang string) (string, error)
 	// Bundle is optional; nil loads the embedded English and Hungarian
 	// catalogs.
 	Bundle *i18n.Bundle
@@ -82,82 +84,49 @@ type Options struct {
 	ResolveTimeout        time.Duration
 	PreviewTTL            time.Duration
 	URLPolicy             URLPolicy
+	// Intake is shared with the web interface, so that both stay within the
+	// limits together. nil makes one from the options above.
+	Intake *app.Intake
+	// WebLink creates a login link for the web interface. nil or ErrWebOff means
+	// that there is none.
+	WebLink func(ctx context.Context, userID int64) (WebLink, error)
+	// Pauses is optional; without it, replies do not mention paused sites.
+	Pauses PauseLister
+	// ServerCommand returns the command that solves the problem of a job on the server,
+	// or "". The names of the problems are those of app.ProblemKeys. nil knows none.
+	ServerCommand func(job domain.Job, problem string) string
 }
 
 // Bot handles updates, commands and callbacks, and implements
 // ports.Notifier for one edited progress message per job.
 type Bot struct {
-	store          ports.JobStore
-	resolver       ports.Resolver
-	client         ports.TelegramClient
-	check          func(context.Context) (string, error)
-	bundle         *i18n.Bundle
-	defaultOptions domain.JobOptions
-	users          map[int64]User
-	channels       *app.ChannelManager
-	maxPreviews    int
-	maxQueued      int
-	maxEntries     int
-	resolveTimeout time.Duration
-	previewTTL     time.Duration
-	resolveSlots   chan struct{}
-	urlPolicy      URLPolicy
+	repair   func(job domain.Job, problem string) string
+	store    ports.JobStore
+	client   ports.TelegramClient
+	check    func(ctx context.Context, lang string) (string, error)
+	bundle   *i18n.Bundle
+	users    map[int64]User
+	intake   *app.Intake
+	jobs     *app.JobDesk
+	channels *app.ChannelDesk
+	logins   *access.Sessions
+	webLink  func(context.Context, int64) (WebLink, error)
+	pauses   PauseLister
+	// listingNotice is how long a channel may be read before the chat is told.
+	listingNotice time.Duration
 
 	Now          func() time.Time
 	EditInterval time.Duration
 
 	mu        sync.Mutex
-	queueMu   sync.Mutex
 	languages map[int64]string
-	previews  map[string]*telegramPreview
-	// finished holds the tokens of previews that were archived or cancelled, so
-	// that a second tap does not replace the result with "expired".
-	finished     map[string]time.Time
-	reservations map[int64]int
-	awaiting     map[string]string
-	lastEdit     map[string]time.Time
-}
+	// messages holds the message that shows each open preview, by token.
+	messages map[string]int64
+	awaiting map[string]string
+	lastEdit map[string]time.Time
 
-type telegramPreview struct {
-	Token     string
-	UserID    int64
-	ChatID    int64
-	MessageID int64
-	SourceURL string
-	Entries   []ports.Entry
-	// Videos holds what the site said about the entries that were looked up, by
-	// URL. Of a playlist or channel that is only the first one.
-	Videos map[string]videoState
-	// Links and LinksAccepted describe a preview of a whole list; both are zero
-	// for the preview of one link.
-	Links         int
-	LinksAccepted int
-	// Archiving marks a preview whose Archive button is being handled.
-	Archiving  bool
-	Options    domain.JobOptions
-	Title      string
-	Site       string
-	Duration   time.Duration
-	Size       int64
-	VideoCount int
-	Language   string
-	CreatedAt  time.Time
-}
-
-// videoState is what a lookup told about one entry.
-type videoState struct {
-	Kind domain.JobKind
-	// Upcoming marks a stream that has not begun. StartsAt is its scheduled
-	// start, or zero when the site does not tell.
-	Upcoming bool
-	StartsAt time.Time
-	// JustEnded marks a stream whose final video the site is still preparing.
-	JustEnded bool
-	// Extras is what will be archived next to the video.
-	Extras app.ExtrasPlan
-	// Warning is the message key that tells why the video will not be published
-	// although it can be looked up; empty for a public video.
-	Warning string
+	pauseMu       sync.Mutex
+	pauseMessages map[string]pauseMessage // by pauseKey
 }
 
 // New validates and constructs a Telegram bot use case.
@@ -165,25 +134,9 @@ func New(options Options) (*Bot, error) {
 	if options.Store == nil || options.Resolver == nil || options.Client == nil {
 		return nil, errors.New("telegram bot needs a store, resolver and client")
 	}
-	users := make(map[int64]User, len(options.Users))
-	admins := 0
-	for _, user := range options.Users {
-		switch {
-		case user.ID <= 0:
-			return nil, fmt.Errorf("telegram user ID %d must be positive", user.ID)
-		case user.Role != RoleAdmin && user.Role != RoleUser:
-			return nil, fmt.Errorf("telegram user %d has invalid role %q", user.ID, user.Role)
-		}
-		if _, duplicate := users[user.ID]; duplicate {
-			return nil, fmt.Errorf("telegram user %d is configured twice", user.ID)
-		}
-		users[user.ID] = user
-		if user.Role == RoleAdmin {
-			admins++
-		}
-	}
-	if admins == 0 {
-		return nil, errors.New("telegram needs at least one admin")
+	users, err := configuredUsers(options.Users)
+	if err != nil {
+		return nil, err
 	}
 	bundle := options.Bundle
 	if bundle == nil {
@@ -201,35 +154,91 @@ func New(options Options) (*Bot, error) {
 	if now == nil {
 		now = time.Now
 	}
-	maxPreviews := positiveOrDefault(options.MaxPendingPreviews, defaultPendingPreviews)
-	maxQueued := positiveOrDefault(options.MaxQueuedJobs, defaultQueuedJobs)
-	maxEntries := positiveOrDefault(options.MaxEntriesPerLink, defaultEntriesPerLink)
-	maxResolves := positiveOrDefault(options.MaxConcurrentResolves, defaultConcurrentResolves)
-	resolveTimeout := positiveDurationOrDefault(options.ResolveTimeout, defaultResolveTimeout)
-	previewTTL := positiveDurationOrDefault(options.PreviewTTL, defaultPreviewTTL)
-	return &Bot{
-		store:          options.Store,
-		resolver:       options.Resolver,
-		client:         options.Client,
-		check:          options.Check,
-		bundle:         bundle,
-		defaultOptions: cloneJobOptions(options.DefaultOptions),
-		users:          users,
-		channels:       options.Channels,
-		maxPreviews:    maxPreviews,
-		maxQueued:      maxQueued,
-		maxEntries:     maxEntries,
-		resolveTimeout: resolveTimeout,
-		previewTTL:     previewTTL,
-		resolveSlots:   make(chan struct{}, maxResolves),
-		urlPolicy:      options.URLPolicy,
-		Now:            now,
-		EditInterval:   interval,
-		languages:      make(map[int64]string),
-		previews:       make(map[string]*telegramPreview),
-		finished:       make(map[string]time.Time),
-		reservations:   make(map[int64]int),
-		awaiting:       make(map[string]string),
-		lastEdit:       make(map[string]time.Time),
-	}, nil
+	bot := &Bot{
+		store:        options.Store,
+		client:       options.Client,
+		check:        options.Check,
+		bundle:       bundle,
+		users:        users,
+		intake:       options.Intake,
+		repair:       options.ServerCommand,
+		logins:       options.Logins,
+		webLink:      options.WebLink,
+		pauses:       options.Pauses,
+		Now:          now,
+		EditInterval: interval,
+		languages:    make(map[int64]string),
+		messages:     make(map[string]int64),
+		awaiting:     make(map[string]string),
+		lastEdit:     make(map[string]time.Time),
+
+		listingNotice: defaultListingNotice,
+		pauseMessages: make(map[string]pauseMessage),
+	}
+	if bot.intake == nil {
+		bot.intake = newIntake(options, func() time.Time { return bot.Now() })
+	}
+	bot.jobs = &app.JobDesk{Store: options.Store, Intake: bot.intake}
+	if options.Channels != nil {
+		bot.channels = &app.ChannelDesk{Manager: options.Channels, Intake: bot.intake}
+	}
+	return bot, nil
+}
+
+// configuredUsers checks the allowlist and returns it by user ID.
+func configuredUsers(configured []User) (map[int64]User, error) {
+	users := make(map[int64]User, len(configured))
+	admins := 0
+	for _, user := range configured {
+		switch {
+		case user.ID <= 0:
+			return nil, fmt.Errorf("telegram user ID %d must be positive", user.ID)
+		case user.Role != RoleAdmin && user.Role != RoleUser:
+			return nil, fmt.Errorf("telegram user %d has invalid role %q", user.ID, user.Role)
+		}
+		if _, duplicate := users[user.ID]; duplicate {
+			return nil, fmt.Errorf("telegram user %d is configured twice", user.ID)
+		}
+		users[user.ID] = user
+		if user.Role == RoleAdmin {
+			admins++
+		}
+	}
+	if admins == 0 {
+		return nil, errors.New("telegram needs at least one admin")
+	}
+	return users, nil
+}
+
+func newIntake(options Options, now func() time.Time) *app.Intake {
+	intake := &app.Intake{
+		Store:    options.Store,
+		Resolver: options.Resolver,
+		Archived: options.Archived,
+		Access:   options.Access,
+		Policy:   options.URLPolicy,
+		Defaults: options.DefaultOptions,
+		Limits: app.IntakeLimits{
+			Previews:       options.MaxPendingPreviews,
+			QueuedJobs:     options.MaxQueuedJobs,
+			EntriesPerLink: options.MaxEntriesPerLink,
+			Lookups:        options.MaxConcurrentResolves,
+			LookupTimeout:  options.ResolveTimeout,
+			PreviewTTL:     options.PreviewTTL,
+		},
+		Now: now,
+	}
+	if options.Channels != nil {
+		intake.Listings = options.Channels
+	}
+	return intake
+}
+
+// actor is the person behind a configured user.
+func (u User) actor() app.Actor {
+	actor, err := app.NewActor(u.ID, u.Role == RoleAdmin)
+	if err != nil {
+		return app.Actor{} // may do nothing; New refuses such users
+	}
+	return actor
 }

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -61,9 +63,33 @@ func TestEntriesRealChannelListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []ports.Entry{{ID: "jNQXAC9IVRw", Extractor: "youtube", URL: "https://www.youtube.com/watch?v=jNQXAC9IVRw", Title: "Me at the zoo"}}
+	want := []ports.Entry{{
+		ID: "jNQXAC9IVRw", Extractor: "youtube", URL: "https://www.youtube.com/watch?v=jNQXAC9IVRw", Title: "Me at the zoo",
+		Duration: 19 * time.Second,
+	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Entries = %+v, want %+v", got, want)
+	}
+}
+
+// A listing is worth more than the length of one of its videos.
+func TestEntriesTolerateStrangeLengths(t *testing.T) {
+	lengths := map[string]time.Duration{`90.5`: 90*time.Second + 500*time.Millisecond, `null`: 0, `"1:30"`: 0, `-1`: 0, `1e300`: 0, `{}`: 0}
+	var listed []string
+	var want []time.Duration
+	for raw, length := range lengths {
+		listed = append(listed, `{"_type":"url","id":"v`+strconv.Itoa(len(listed))+`","url":"https://videos.example/`+strconv.Itoa(len(listed))+`","duration":`+raw+`}`)
+		want = append(want, length)
+	}
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: `{"_type":"playlist","entries":[` + strings.Join(listed, ",") + `]}`}}, Options{})
+	got, err := r.Entries(context.Background(), "https://videos.example/list", domain.FetchOptions{})
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("Entries = %+v, %v", got, err)
+	}
+	for i, entry := range got {
+		if entry.Duration != want[i] {
+			t.Errorf("length of %s = %s, want %s", listed[i], entry.Duration, want[i])
+		}
 	}
 }
 
@@ -128,6 +154,11 @@ func TestEntriesSingleVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The page was read, so nobody has to read it again.
+	if len(got) != 1 || got[0].Info == nil || string(got[0].Info.Raw) != info || got[0].Info.Title != "Me at the zoo" {
+		t.Fatalf("Entries = %+v, want the metadata too", got)
+	}
+	got[0].Info = nil
 	want := []ports.Entry{{ID: "jNQXAC9IVRw", Extractor: "youtube", URL: "https://www.youtube.com/watch?v=jNQXAC9IVRw", Title: "Me at the zoo"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Entries = %+v, want %+v", got, want)
@@ -150,7 +181,7 @@ func TestEntriesOtherSiteFallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ports.Entry{
-		{ID: "v1", Extractor: "twitchvod", URL: "https://www.twitch.tv/videos/1"},
+		{ID: "v1", Extractor: "twitch:vod", URL: "https://www.twitch.tv/videos/1"},
 		{ID: "x9", Extractor: "vimeo", URL: "https://vimeo.com/9"},
 		{ID: "v3", Extractor: "twitch:vod", URL: "https://www.twitch.tv/videos/3"},
 	}
@@ -276,6 +307,34 @@ func TestEntriesWithoutID(t *testing.T) {
 	}
 	if again, err := r.Entries(t.Context(), "u", domain.FetchOptions{}); err != nil || !reflect.DeepEqual(again, first) {
 		t.Errorf("second listing = %+v, %v; want the same IDs as %+v", again, err, first)
+	}
+}
+
+// The generic extractors name a video after the file in its link, so only the
+// link tells two of them apart.
+func TestEntriesNamedAfterFiles(t *testing.T) {
+	listing := `{"_type":"playlist","entries":[
+		{"_type":"video","extractor":"generic","id":"video","webpage_url":"https://a.example/1/video.mp4"},
+		{"_type":"video","extractor":"generic","id":"video","webpage_url":"https://a.example/2/video.mp4"},
+		{"_type":"video","extractor":"generic","id":"video","webpage_url":"https://a.example/1/video.mp4"},
+		{"_type":"url","ie_key":"HTML5MediaEmbed","id":"video","url":"https://a.example/3/video.mp4"},
+		{"_type":"url","ie_key":"HTML5MediaEmbed","id":"video","url":"https://a.example/4/video.mp4"},
+		{"_type":"video","extractor":"vimeo","id":"9","webpage_url":"https://vimeo.com/9"},
+		{"_type":"video","extractor":"vimeo","id":"9","webpage_url":"https://vimeo.com/channels/x/9"}
+	]}`
+	r, _ := newFake(t, fakeConfig{Default: fakeResponse{Stdout: listing}}, Options{})
+	entries, err := r.Entries(t.Context(), "u", domain.FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.URL)
+	}
+	want := []string{"https://a.example/1/video.mp4", "https://a.example/2/video.mp4",
+		"https://a.example/3/video.mp4", "https://a.example/4/video.mp4", "https://vimeo.com/9"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("URLs = %q, want %q", got, want)
 	}
 }
 

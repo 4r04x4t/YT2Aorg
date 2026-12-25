@@ -1,0 +1,150 @@
+package domain
+
+import (
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+// maxJournalFiles bounds an UploadJournal, and with it the size of the job
+// that holds it. An ordinary item has fewer than twenty files.
+const maxJournalFiles = 500
+
+// UploadJournal records what a job sends to an archive item: it names every
+// file, with its content, before the file is sent. Files found in the item later
+// can be compared with it, which proves an item that did not exist before to be
+// the job's own work.
+//
+// A journal is a value. Its methods return a changed copy, so one that was
+// handed out never changes.
+type UploadJournal struct {
+	// Identifier is the item the job creates or completes.
+	Identifier string `json:"identifier"`
+	// Names lists the files the finished item holds.
+	Names []string `json:"names,omitempty"`
+	// Files are the files that were about to be sent, oldest first, those of
+	// earlier attempts included.
+	Files []SentFile `json:"files,omitempty"`
+	// Extras is what the upload holds next to the video, and Missing says in
+	// words what was wanted and is not there. The attempt that finds the item
+	// complete may not have fetched anything itself.
+	Extras  ExtrasReport `json:"extras,omitzero"`
+	Missing string       `json:"missing,omitempty"`
+}
+
+// SentFile is one file as it was sent to the Internet Archive.
+type SentFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	// MD5 is the checksum in hexadecimal form.
+	MD5 string `json:"md5"`
+	// At is when the file was about to be sent. It is zero when nobody waits
+	// for the file any more, see Retried.
+	At time.Time `json:"at,omitzero"`
+	// Accepted reports that the archive confirmed it received the file. A file
+	// without it may still have arrived, because the confirmation can get lost.
+	Accepted bool `json:"accepted,omitempty"`
+	// Listed reports that the item was seen to hold the file.
+	Listed bool `json:"listed,omitempty"`
+}
+
+// Announce returns the journal with file added as the next one to be sent.
+// When the journal is full, the oldest entry is dropped. An item that still holds that
+// file can then no longer be recognised.
+func (j UploadJournal) Announce(file SentFile) UploadJournal {
+	files := make([]SentFile, 0, len(j.Files)+1)
+	for _, known := range j.Files {
+		if !known.holds(file.Name, file.Size, file.MD5) {
+			files = append(files, known)
+		}
+	}
+	files = append(files, file)
+	j.Files = files[max(len(files)-maxJournalFiles, 0):]
+	return j
+}
+
+// Accept returns the journal with the newest entry marked as received by the
+// archive.
+func (j UploadJournal) Accept() UploadJournal {
+	if len(j.Files) == 0 {
+		return j
+	}
+	j.Files = slices.Clone(j.Files)
+	j.Files[len(j.Files)-1].Accepted = true
+	return j
+}
+
+// Delivered reports whether the last upload sent all of its files, and the
+// archive confirmed each of them. While an upload runs, the newest entry has no
+// confirmation yet.
+func (j UploadJournal) Delivered() bool {
+	return len(j.Files) > 0 && j.Files[len(j.Files)-1].Accepted
+}
+
+// Observe returns the journal after a look at the item's files at the time now,
+// and whether that changed anything. Entries of files that the item holds are
+// marked as listed. An entry with a later time than now was written while the
+// clock was wrong; it gets the time now, so that no wait depends on that clock.
+func (j UploadJournal) Observe(files []ArchivedFile, now time.Time) (UploadJournal, bool) {
+	changed := false
+	entries := slices.Clone(j.Files)
+	for i := range entries {
+		entry := &entries[i]
+		if entry.At.After(now) {
+			entry.At, changed = now, true
+		}
+		if !entry.Listed && slices.ContainsFunc(files, func(f ArchivedFile) bool { return entry.holds(f.Name, f.Size, f.MD5) }) {
+			entry.Listed, changed = true, true
+		}
+	}
+	j.Files = entries
+	return j, changed
+}
+
+// Retried returns the journal for an attempt that the user asked for. A file
+// that was listed before and is missing now was removed on purpose, so nobody
+// waits for it. finished tells that the job was done, which means that every
+// file had been listed.
+func (j UploadJournal) Retried(finished bool) UploadJournal {
+	j.Files = slices.Clone(j.Files)
+	for i := range j.Files {
+		if finished || j.Files[i].Listed {
+			j.Files[i].At = time.Time{}
+		}
+	}
+	return j
+}
+
+// Mentions reports whether the job was about to send a file with this name.
+func (j UploadJournal) Mentions(name string) bool {
+	return slices.ContainsFunc(j.Files, func(f SentFile) bool { return f.Name == name })
+}
+
+// Holds reports whether the job was about to send a file with this name and
+// content.
+func (j UploadJournal) Holds(name string, size int64, md5 string) bool {
+	return slices.ContainsFunc(j.Files, func(f SentFile) bool { return f.holds(name, size, md5) })
+}
+
+func (f SentFile) holds(name string, size int64, md5 string) bool {
+	return f.Name == name && f.Size == size && strings.EqualFold(f.MD5, md5)
+}
+
+// IsMediaFile reports whether name ends like a video or audio file.
+func IsMediaFile(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".flv", ".3gp", ".ts", ".mpg",
+		".mpeg", ".ogv", ".wmv", ".m4a", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav",
+		".aac", ".weba", ".wma":
+		return true
+	}
+	return false
+}
+
+// SentItem tells that files were sent to an item which archive.org did not list yet.
+type SentItem struct {
+	// Job is the job that sent them, "" for a command.
+	Job string    `json:"job"`
+	At  time.Time `json:"at"`
+}

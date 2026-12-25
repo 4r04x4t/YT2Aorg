@@ -1,0 +1,17 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/sites/resume",
+    "body": {
+      "site": "www.youtube.com"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "jobs": 1
+    }
+  }
+}

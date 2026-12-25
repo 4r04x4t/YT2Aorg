@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -91,7 +92,7 @@ func TestServeSaysFirstThatTelegramIsOff(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"en": {"Telegram bot: off (the token is missing", "yt2aorg jobs add <link>", "Live stream workers: 2",
 			"on Linux, macOS and FreeBSD the file needs mode 0600"},
-		"hu": {"Telegram-bot: kikapcsolva (a token hiányzik", "yt2aorg jobs add <link>", "Élő közvetítések folyamatai: 2",
+		"hu": {"Telegram-bot: kikapcsolva (a token hiányzik", "yt2aorg jobs add <hivatkozás>", "Élő közvetítések folyamatai: 2",
 			"Linuxon, macOS-en és FreeBSD-n a fájlhoz 0600-as"},
 	} {
 		dir := t.TempDir()
@@ -137,5 +138,30 @@ func TestServeReportsCancellationThatNobodyAskedFor(t *testing.T) {
 	code, _, errOut := runWith(t, deps, "serve")
 	if code != ExitError || !strings.Contains(errOut, "queue is damaged") {
 		t.Fatalf("code=%d stderr=%q, want the fatal error", code, errOut)
+	}
+}
+
+// A server that cannot close its database reports that, also when it was told to
+// stop.
+func TestServeShowsAnErrorOfTheShutdown(t *testing.T) {
+	t.Parallel()
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := Execute(ctx, []string{"serve"}, &stdout, &stderr, testInfo, Deps{
+		Lang:  "en",
+		Paths: func() (config.Paths, error) { return config.Paths{Config: dir, Data: dir, Work: dir, Bin: dir}, nil },
+		ServerStatus: func(context.Context, config.Config, config.Paths) (ServerStatus, error) {
+			return ServerStatus{Ready: true}, nil
+		},
+		Serve: func(context.Context, config.Config, config.Paths) error {
+			stop()
+			return errors.New("close job database: disk full")
+		},
+	})
+	if code != ExitError || stderr.String() != "Error: close job database: disk full\nStopped.\n" {
+		t.Errorf("code = %d, stderr = %q", code, stderr.String())
 	}
 }

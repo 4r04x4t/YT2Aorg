@@ -1,0 +1,68 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/overview",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "server": {
+        "version": "0.3.0",
+        "started_at": "2026-12-23T08:00:00Z",
+        "time": "2026-12-23T12:00:00Z",
+        "ready": true,
+        "look_up": false,
+        "queue": "running",
+        "hold": null,
+        "telegram": false,
+        "workers": {
+          "video": {
+            "busy": 0,
+            "total": 1
+          },
+          "live": {
+            "busy": 0,
+            "total": 1
+          }
+        }
+      },
+      "notices": [
+        {
+          "code": "part_missing",
+          "severity": "error",
+          "count": null,
+          "params": {}
+        },
+        {
+          "code": "site_paused",
+          "severity": "warning",
+          "count": null,
+          "params": {
+            "site": "youtube.com",
+            "time": "2026-12-23T13:07:00Z"
+          }
+        }
+      ],
+      "disk": {
+        "free_bytes": 21474836480,
+        "reserve_bytes": 1000000000
+      },
+      "data_cap": null,
+      "counts": {
+        "queued": 1,
+        "active": 0,
+        "blocked": 0,
+        "needs_session": 0,
+        "failed": 0,
+        "done": 0,
+        "skipped": 0,
+        "cancelled": 0
+      },
+      "running": [],
+      "recent": []
+    }
+  }
+}

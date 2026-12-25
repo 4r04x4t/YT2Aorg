@@ -98,11 +98,11 @@ func TestStreamWaitGoesOnAfterInterruptions(t *testing.T) {
 			}
 			waited := clock.now().Sub(began)
 			if stored.State != domain.JobBlocked || stored.ErrorKind != "live_not_finished" {
-				t.Fatalf("after %s and %d runs: %s, %d attempts, %s: %s; want blocked after 48 hours",
+				t.Fatalf("after %s and %d runs: %s, %d attempts, %s: %s; want blocked after 72 hours",
 					waited, runs, stored.State, stored.Attempts, stored.ErrorKind, stored.ErrorMessage)
 			}
-			if waited < 48*time.Hour || waited > 54*time.Hour {
-				t.Fatalf("gave up after %s, want 48 hours", waited)
+			if waited < 72*time.Hour || waited > 78*time.Hour {
+				t.Fatalf("gave up after %s, want 72 hours", waited)
 			}
 		})
 	}

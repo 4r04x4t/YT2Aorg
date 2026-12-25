@@ -1,0 +1,4 @@
+{
+  "cli.event.removed": "removed      {name}, left by a run that was cut off",
+  "cli.event.leftover": "old files    {name} may be left over from an older version; delete them when no other yt2aorg runs"
+}

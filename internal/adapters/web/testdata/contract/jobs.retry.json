@@ -1,0 +1,57 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/jobs/000000000000000000000000005eed04/retry",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "000000000000000000000000005eed04",
+      "url": "https://www.youtube.com/watch?v=EXAMPLE0005",
+      "title": "Unlisted rehearsal",
+      "site": "www.youtube.com",
+      "kind": "video",
+      "state": "queued",
+      "collection": null,
+      "streams": "mux",
+      "identifier": "youtube-EXAMPLE0005",
+      "item_url": null,
+      "attempts": 0,
+      "max_attempts": 5,
+      "next_run_at": null,
+      "problem": null,
+      "can_retry": false,
+      "can_cancel": true,
+      "owner": {
+        "id": 0,
+        "local": true
+      },
+      "progress": null,
+      "created_at": "2026-12-23T11:40:00Z",
+      "updated_at": "2026-12-23T12:00:00Z",
+      "started_at": "2026-12-23T11:57:00Z",
+      "finished_at": null,
+      "live": null,
+      "extras": {
+        "plan": {
+          "comments": "top",
+          "comment_limits": {
+            "top": 500,
+            "all": 5000
+          },
+          "chat": "messages",
+          "comment_count": null,
+          "recording": false,
+          "emotes": false,
+          "no_comments": null,
+          "no_chat": null
+        },
+        "held": null,
+        "gaps": []
+      }
+    }
+  }
+}

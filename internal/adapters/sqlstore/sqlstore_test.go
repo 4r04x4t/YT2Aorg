@@ -564,38 +564,7 @@ func TestConcurrentFirstOpenRunsMigrationsOnce(t *testing.T) {
 }
 
 func TestMigrationUpgradesVersionOneStore(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
-	store, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channel_observations`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE channels`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE live_segments`); err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range []string{
-		`ALTER TABLE jobs DROP COLUMN kind`,
-		`ALTER TABLE jobs DROP COLUMN live_from_start`,
-		`ALTER TABLE jobs DROP COLUMN first_captured_at`,
-	} {
-		if _, err := store.db.ExecContext(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.db.ExecContext(t.Context(), `DROP TABLE site_cooldowns`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(t.Context(), `PRAGMA user_version = 1`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	path := databaseAt(t, 1)
 	upgraded, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)

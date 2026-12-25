@@ -1,26 +1,16 @@
 package bot
 
 import (
-	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
-
-func firstURL(entries []ports.Entry, fallback string) string {
-	for _, entry := range entries {
-		if entry.URL != "" {
-			return entry.URL
-		}
-	}
-	return fallback
-}
 
 func firstNonempty(values ...string) string {
 	for _, value := range values {
@@ -31,36 +21,29 @@ func firstNonempty(values ...string) string {
 	return ""
 }
 
-func telegramSite(raw, fallback string) string {
-	u, err := url.Parse(raw)
-	if err == nil && u.Hostname() != "" {
-		return u.Hostname()
-	}
-	return fallback
-}
-
-func (b *Bot) formatTelegramJobs(lang string, jobs []domain.Job) string {
+func (b *Bot) formatTelegramJobs(lang string, viewer int64, jobs []domain.Job) string {
 	lines := make([]string, len(jobs))
 	for i, job := range jobs {
-		lines[i] = b.formatTelegramJob(lang, job)
+		lines[i] = b.formatTelegramJob(lang, viewer, job)
 	}
 	return strings.Join(lines, "\n\n")
 }
 
-func (b *Bot) formatTelegramJob(lang string, job domain.Job) string {
+func (b *Bot) formatTelegramJob(lang string, viewer int64, job domain.Job) string {
 	text := b.t(lang, "bot.job_line", map[string]string{
 		"state": b.stateText(lang, job),
 		"id":    botText(job.ID),
 		"url":   botURL(job.URL),
 	})
-	if note := b.statusNote(lang, job); note != "" {
+	if note := b.statusNote(lang, viewer, job); note != "" {
 		text += "\n" + note
 	}
 	if job.State == domain.JobBlocked || job.State == domain.JobFailed {
 		text += "\n" + b.t(lang, "bot.retry_hint", map[string]string{"id": botText(job.ID)})
 	}
-	if page := itemPage(job); job.State == domain.JobDone && page != "" {
-		text += "\n" + b.t(lang, "bot.done", map[string]string{"url": botURL(page)}) + b.extrasResult(lang, job)
+	if page := app.ItemPage(job); job.State == domain.JobDone && page != "" {
+		text += "\n" + b.t(lang, "bot.done", map[string]string{"url": botURL(page)}) +
+			b.recordingNote(lang, job) + b.extrasResult(lang, job)
 	}
 	return text
 }
@@ -178,18 +161,18 @@ func humanBytes(size int64) string {
 	if size <= 0 {
 		return "-"
 	}
-	const unit = 1024
-	if size < unit {
-		return strconv.FormatInt(size, 10) + " B"
+	// The same units and digits as on the page.
+	units := []string{"B", "kB", "MB", "GB", "TB"}
+	value, unit := float64(size), 0
+	for value >= 999.5 && unit < len(units)-1 {
+		value /= 1000
+		unit++
 	}
-	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
-	value := float64(size)
-	index := 0
-	for value >= unit && index < len(units)-1 {
-		value /= unit
-		index++
+	digits := 1
+	if unit == 0 || value >= 100 {
+		digits = 0
 	}
-	return fmt.Sprintf("%.1f %s", value, units[index])
+	return strings.TrimSuffix(strconv.FormatFloat(value, 'f', digits, 64), ".0") + " " + units[unit]
 }
 
 // durationText is "-" for streams and sites that tell no duration.
@@ -201,7 +184,7 @@ func durationText(duration time.Duration) string {
 }
 
 // collectionText shows what happens without a collection instead of nothing.
-func (b *Bot) collectionText(lang string, preview *telegramPreview) string {
+func (b *Bot) collectionText(lang string, preview *app.Preview) string {
 	switch {
 	case preview.Options.Collection != "":
 		return botText(preview.Options.Collection)
@@ -210,45 +193,6 @@ func (b *Bot) collectionText(lang string, preview *telegramPreview) string {
 	default:
 		return b.t(lang, "bot.collection_default")
 	}
-}
-
-func validTelegramCollection(collection string) bool {
-	if collection == "" || len(collection) > 200 {
-		return false
-	}
-	for _, r := range collection {
-		letter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-		digit := r >= '0' && r <= '9'
-		if !letter && !digit && r != '_' && r != '-' && r != '.' {
-			return false
-		}
-	}
-	return true
-}
-
-func cloneJobOptions(options domain.JobOptions) domain.JobOptions {
-	cloned := options
-	if options.Meta != nil {
-		cloned.Meta = make(map[string][]string, len(options.Meta))
-		for key, values := range options.Meta {
-			cloned.Meta[key] = append([]string(nil), values...)
-		}
-	}
-	return cloned
-}
-
-func positiveOrDefault(value, fallback int) int {
-	if value > 0 {
-		return value
-	}
-	return fallback
-}
-
-func positiveDurationOrDefault(value, fallback time.Duration) time.Duration {
-	if value > 0 {
-		return value
-	}
-	return fallback
 }
 
 var _ ports.Notifier = (*Bot)(nil)

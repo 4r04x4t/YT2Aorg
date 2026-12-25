@@ -1,0 +1,50 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs?view=attention&limit=50&offset=0",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "jobs": [
+        {
+          "id": "000000000000000000000000005eed04",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0005",
+          "title": "Unlisted rehearsal",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "blocked",
+          "collection": null,
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0005",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": {
+            "key": "access_unverified",
+            "on_hold": false,
+            "continues": false,
+            "command": "yt2aorg archive 'https://www.youtube.com/watch?v=EXAMPLE0005'",
+            "detail": "content access policy cannot be verified"
+          },
+          "can_retry": true,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": null,
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": "2026-12-23T11:58:00Z"
+        }
+      ],
+      "has_more": false
+    }
+  }
+}

@@ -37,7 +37,7 @@ const (
 	GapAll  Gap = "missing"
 	GapPart Gap = "part"
 	// GapPage and GapPictures mean that only the readable page or some profile
-	// pictures are missing.
+	// pictures or emotes are missing.
 	GapPage     Gap = "page"
 	GapPictures Gap = "pictures"
 )
@@ -52,8 +52,10 @@ var (
 type ExtraWarning struct {
 	Extra Extra
 	Gap   Gap
-	// Pictures is how many pictures are missing with GapPictures.
+	// Pictures is how many pictures are missing with GapPictures, and Emotes means
+	// that they show emotes and no people.
 	Pictures int
+	Emotes   bool
 	Err      error
 }
 
@@ -69,6 +71,10 @@ func (w *ExtraWarning) Error() string {
 	case GapPage:
 		name += " without a readable page: "
 	case GapPictures:
+		if w.Emotes {
+			name += " with " + strconv.Itoa(w.Pictures) + " emotes only as text: "
+			break
+		}
 		name += " without " + strconv.Itoa(w.Pictures) + " profile pictures: "
 	default:
 		name += " not archived: "
@@ -95,6 +101,12 @@ func (w *ExtraWarning) Reason() string {
 		{errOtherVideo, "other_video"},
 		{errPicturesRefused, "pictures_refused"},
 		{errPictureLimit, "picture_limit"},
+		{errEmotesRefused, "pictures_refused"},
+		{errEmoteLimit, "picture_limit"},
+		{ErrChatRefused, "chat_refused"},
+		{ErrChatGone, "chat_gone"},
+		{ErrChatGap, "chat_gap"},
+		{ErrChatBusy, "chat_busy"},
 		{domain.ErrIncompleteDownload, "incomplete"},
 	} {
 		if errors.Is(w.Err, reason.err) {
@@ -104,10 +116,11 @@ func (w *ExtraWarning) Reason() string {
 	return "failed"
 }
 
-// minor reports whether single profile pictures are all that is missing. People
-// delete theirs, so that is no reason to look at a job.
+// minor reports whether single profile pictures or emotes are all that is missing.
+// People delete theirs, so that is no reason to look at a job.
 func (w *ExtraWarning) minor() bool {
-	return w.Gap == GapPictures && !errors.Is(w.Err, errPicturesRefused) && !errors.Is(w.Err, context.DeadlineExceeded)
+	return w.Gap == GapPictures && !errors.Is(w.Err, errPicturesRefused) && !errors.Is(w.Err, errEmotesRefused) &&
+		!errors.Is(w.Err, context.DeadlineExceeded)
 }
 
 // botChecked reports whether the site asked for a bot check, for the video or
@@ -126,7 +139,11 @@ func withNotes(metadata domain.Metadata, extras domain.ExtrasReport, mode domain
 		notes = append(notes, "Comments of the original page: "+comments.Sentence(*c, mode))
 	}
 	if c := extras.Chat; c != nil && c.Incomplete {
-		notes = append(notes, "The chat replay is not complete: fetching it ended early.")
+		note := "The chat replay is not complete: fetching it ended early."
+		if c.Gap {
+			note = "The chat replay is not complete: in at least one second, more messages were written than the site hands out."
+		}
+		notes = append(notes, note)
 	}
 	if len(notes) > 0 {
 		metadata.Set("notes", append(slices.Clone(metadata["notes"]), notes...)...)
@@ -154,27 +171,32 @@ func (t ExtrasText) Plan(plan ExtrasPlan) string {
 			parts[0] += " " + t.say("plan_count", map[string]string{"count": strconv.Itoa(plan.CommentCount)})
 		}
 	}
-	return strings.Join(append(parts, t.chatPlan(plan)...), "; ")
+	parts = append(parts, t.chatPlan(plan)...)
+	if plan.NoChat {
+		parts = append(parts, t.say("plan_no_chat", nil))
+	}
+	if plan.NoComments {
+		parts = append(parts, t.say("plan_no_comments", nil))
+	}
+	return strings.Join(parts, "; ")
 }
 
-// Settings lists what a job archives next to a video that has it, or returns "".
-func (t ExtrasText) Settings(kind domain.JobKind, options domain.CommentOptions, chat domain.ChatMode) string {
-	if kind == domain.JobLive {
-		return t.Plan(PlanRecording(chat))
-	}
-	return t.Plan(ExtrasPlan{Comments: options, Chat: chat})
-}
+// Job lists what a job archives next to its video, or returns "".
+func (t ExtrasText) Job(job domain.Job) string { return t.Plan(planOf(job)) }
 
 func (t ExtrasText) chatPlan(plan ExtrasPlan) []string {
-	key := "plan_chat"
-	if plan.Recording {
+	key, pictures := "plan_chat", "_avatars"
+	switch {
+	case plan.Twitch:
+		pictures = "_emotes"
+	case plan.Recording:
 		key = "plan_live_chat"
 	}
 	switch plan.Chat {
 	case domain.ChatMessages:
 		return []string{t.say(key, nil)}
 	case domain.ChatMessagesAndAvatars:
-		return []string{t.say(key+"_avatars", nil)}
+		return []string{t.say(key+pictures, nil)}
 	}
 	return nil
 }
@@ -194,6 +216,9 @@ func (t ExtrasText) Archived(extras domain.ExtrasReport) string {
 		key := "chat"
 		if c.Avatars {
 			key = "chat_avatars"
+		}
+		if c.Emotes {
+			key = "chat_emotes"
 		}
 		if c.Incomplete {
 			key += "_part"
@@ -228,7 +253,26 @@ func (t ExtrasText) Warning(err error) string {
 		"reason": t.say("reason_"+warning.Reason(), map[string]string{"error": warning.Err.Error()}),
 	}
 	if warning.Gap == GapPictures {
-		return t.Bundle.N(t.Lang, "extras.pictures_chat", warning.Pictures, args)
+		key := "extras.pictures_chat"
+		if warning.Emotes {
+			key = "extras.pictures_emotes"
+		}
+		return t.Bundle.N(t.Lang, key, warning.Pictures, args)
 	}
 	return t.say(string(warning.Gap)+"_"+string(warning.Extra), args)
+}
+
+// Stored puts the reasons that a finished job has stored, see noteExtras, into the
+// language of the user. ok is false for a text that it does not know; that has to be
+// shown as it is.
+func (t ExtrasText) Stored(message string) (text string, ok bool) {
+	gaps, all := storedGaps(message)
+	if !all {
+		return "", false
+	}
+	sentences := make([]string, len(gaps))
+	for i, gap := range gaps {
+		sentences[i] = t.Warning(gap)
+	}
+	return strings.Join(sentences, " "), true
 }

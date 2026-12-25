@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -44,7 +45,7 @@ type fakePrompt struct {
 	asked   []string
 }
 
-func (p *fakePrompt) Line(q string) (string, error) {
+func (p *fakePrompt) Line(_ context.Context, q string) (string, error) {
 	p.asked = append(p.asked, q)
 	if len(p.lines) == 0 {
 		return "", errors.New("no input")
@@ -54,7 +55,7 @@ func (p *fakePrompt) Line(q string) (string, error) {
 	return v, nil
 }
 
-func (p *fakePrompt) Secret(q string) (string, error) {
+func (p *fakePrompt) Secret(_ context.Context, q string) (string, error) {
 	p.asked = append(p.asked, q)
 	if len(p.secrets) == 0 {
 		return "", errors.New("no input")
@@ -101,6 +102,27 @@ func TestCheckCommand(t *testing.T) {
 	}
 	if code, _, _ = runWith(t, Deps{}, "check"); code != ExitError {
 		t.Fatalf("unwired check: code=%d", code)
+	}
+}
+
+// The names of the checks are translated for people. Programs, such as the notebook for
+// Google Colab, get the same names in every language.
+func TestCheckForPrograms(t *testing.T) {
+	items := []CheckItem{
+		{Name: "yt-dlp", OK: true, Detail: "2026.10.26", Hint: "unused"}, {Name: "RAM disk", Optional: true, Detail: "none"},
+		{Name: "Internet Archive keys", Detail: "rejected", Hint: "run setup"},
+	}
+	code, out, _ := runWith(t, Deps{Checker: fakeChecker{items: items}}, "check", "--json", "--lang", "hu")
+	want := []outputLine{
+		{Type: "check", Status: "ok", Reason: "yt-dlp", Text: "yt-dlp: 2026.10.26"},
+		{Type: "check", Status: "warn", Reason: "RAM disk", Text: "RAM-lemez: none"},
+		{Type: "check", Status: "fail", Reason: "Internet Archive keys", Text: "archive.org-kulcsok: rejected", Hint: "run setup"},
+	}
+	if got := jsonLines(t, out); code != ExitIncomplete || !reflect.DeepEqual(got, want) {
+		t.Errorf("code %d\n%+v\nwant\n%+v", code, got, want)
+	}
+	if code, _, _ := runWith(t, Deps{Checker: fakeChecker{items: items[:2]}}, "check", "--json"); code != ExitOK {
+		t.Errorf("code %d without a failure", code)
 	}
 }
 

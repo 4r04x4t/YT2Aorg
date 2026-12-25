@@ -49,7 +49,7 @@ func TestClientFetchesAndConditionallyCachesFeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.NotModified || len(result.Items) != 2 || result.ETag != `"feed-1"` {
+	if result.NotModified || len(result.Items) != 2 || result.ETag != `"feed-1"` || result.Title != "Invented channel" {
 		t.Fatalf("result = %+v", result)
 	}
 	first := result.Items[0]

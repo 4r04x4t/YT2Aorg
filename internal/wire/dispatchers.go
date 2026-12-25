@@ -1,14 +1,17 @@
 package wire
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -20,9 +23,16 @@ type dispatcherParts struct {
 	runner   app.JobRunnerFactory
 	notifier ports.Notifier
 	cooldown *app.SiteCooldown
+	pauses   *app.PauseNotices
+	archived app.ArchivedVideos
 	pacer    *app.SitePacer
 	running  *app.RunningJobs
+	access   *access.Guard
 	logger   *slog.Logger
+	// downloaded returns the jobs whose video is on the disk already.
+	downloaded func() []string
+	// onPause, when set, is told how long the pause before the next video takes.
+	onPause func(time.Duration)
 }
 
 // newDispatchers returns one dispatcher per video worker, then one per live
@@ -33,6 +43,10 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 		slices.Repeat([]domain.JobKind{domain.JobVideo}, max(cfg.Threads.Downloads, 1)),
 		slices.Repeat([]domain.JobKind{domain.JobLive}, max(cfg.Threads.Live, 1)),
 	)
+	if parts.pacer != nil {
+		parts.pacer.Pauses = sitePauses(cfg.RateLimit, parts.onPause)
+	}
+	hold, sweep := &app.QueueHold{}, &app.PauseSweep{Archived: parts.archived}
 	dispatchers := make([]*app.Dispatcher, len(kinds))
 	for index, kind := range kinds {
 		owner, err := dispatcherOwner(index)
@@ -46,8 +60,13 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 			RunnerFactory:  parts.runner,
 			Notifier:       parts.notifier,
 			Cooldown:       parts.cooldown,
+			Pauses:         parts.pauses,
 			Pacer:          parts.pacer,
 			Running:        parts.running,
+			Access:         parts.access,
+			Hold:           hold,
+			Downloaded:     parts.downloaded,
+			Sweep:          sweep,
 			DataCap:        int64(min(uint64(cfg.DataCap.Limit), 1<<62)),
 			LeaseTTL:       cfg.Server.Lease.Std(),
 			HeartbeatEvery: cfg.Server.Heartbeat.Std(),
@@ -56,7 +75,7 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 			BackoffMax:     cfg.Server.BackoffMax.Std(),
 			MaxAttempts:    cfg.Server.MaxAttempts,
 			Logger:         parts.logger,
-			Pause:          app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
+			Pause:          app.TellingPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std(), parts.onPause),
 			RuntimeFetch: domain.FetchOptions{
 				Proxy:       cfg.Proxy,
 				CookiesFile: cfg.Cookies,
@@ -64,6 +83,15 @@ func newDispatchers(cfg config.Config, parts dispatcherParts) ([]*app.Dispatcher
 		}
 	}
 	return dispatchers, nil
+}
+
+// sitePauses returns the pauses between jobs of the sites that have their own.
+func sitePauses(limits config.RateLimit, onPause func(time.Duration)) map[string]func(context.Context) error {
+	pauses := make(map[string]func(context.Context) error, len(limits.Sites))
+	for site, pause := range limits.Sites {
+		pauses[app.SiteKey(site)] = app.TellingPause(pause.SleepMin.Std(), pause.SleepMax.Std(), onPause)
+	}
+	return pauses
 }
 
 func dispatcherOwner(index int) (string, error) {

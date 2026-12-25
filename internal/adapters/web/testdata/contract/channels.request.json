@@ -1,0 +1,39 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/channel-requests",
+    "body": {
+      "url": "https://www.youtube.com/@example",
+      "collection": "test_collection",
+      "auto": true,
+      "sections": [
+        "videos",
+        "shorts",
+        "streams"
+      ],
+      "interval_seconds": 900,
+      "cron": null,
+      "quiet_from": null,
+      "quiet_to": null,
+      "delay_seconds": 0,
+      "daily_videos": 20,
+      "daily_bytes": 0,
+      "backfill": false,
+      "chat": "off"
+    }
+  },
+  "response": {
+    "status": 202,
+    "headers": {
+      "Location": "/api/v1/channel-requests/1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f"
+    },
+    "body": {
+      "id": "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f",
+      "state": "checking",
+      "channel": null,
+      "created": false,
+      "error": null
+    }
+  }
+}

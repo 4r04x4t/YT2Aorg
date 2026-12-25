@@ -1,0 +1,58 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/setup/check",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "ready": true,
+      "checked_at": "2026-12-23T12:00:20Z",
+      "items": [
+        {
+          "id": "archive_keys",
+          "state": "ready",
+          "required": true,
+          "detail": "/var/lib/yt2aorg/ia.ini",
+          "free_bytes": null,
+          "commands": []
+        },
+        {
+          "id": "ytdlp",
+          "state": "ready",
+          "required": true,
+          "detail": "2026.12.08",
+          "free_bytes": null,
+          "commands": []
+        },
+        {
+          "id": "deno",
+          "state": "ready",
+          "required": true,
+          "detail": "2.9.1",
+          "free_bytes": null,
+          "commands": []
+        },
+        {
+          "id": "ffmpeg",
+          "state": "ready",
+          "required": true,
+          "detail": "8.1",
+          "free_bytes": null,
+          "commands": []
+        },
+        {
+          "id": "work_dir",
+          "state": "ready",
+          "required": true,
+          "detail": "/var/lib/yt2aorg/work",
+          "free_bytes": 21474836480,
+          "commands": []
+        }
+      ]
+    }
+  }
+}

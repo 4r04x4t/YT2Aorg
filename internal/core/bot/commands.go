@@ -2,10 +2,12 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -20,15 +22,15 @@ func (b *Bot) handleCommand(
 	if len(parts) == 0 {
 		return nil
 	}
-	switch strings.ToLower(parts[0]) {
+	switch command := commandName(update.Text); command {
 	case "/start":
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.start"))
 	case "/help":
 		return b.sendText(ctx, update.ChatID, b.helpText(lang, user))
 	case "/queue":
-		return b.commandQueue(ctx, user, update, lang, false)
+		return b.showQueue(ctx, user, update.ChatID, lang)
 	case "/history":
-		return b.commandQueue(ctx, user, update, lang, true)
+		return b.showHistory(ctx, user, update.ChatID, lang)
 	case "/job":
 		return b.commandJob(ctx, user, update, lang, parts)
 	case "/retry":
@@ -36,59 +38,62 @@ func (b *Bot) handleCommand(
 	case "/cancel":
 		return b.commandCancel(ctx, user, update, lang, parts)
 	case "/stats":
-		if user.Role != RoleAdmin {
-			return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
-		}
-		return b.commandStats(ctx, update.ChatID, lang)
+		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandStats)
 	case "/lang":
 		return b.commandLanguage(ctx, user, update.ChatID, lang, parts)
+	case "/web":
+		return b.commandWeb(ctx, user, update, lang)
 	case "/check":
-		if user.Role != RoleAdmin {
-			return b.sendText(ctx, update.ChatID, b.t(lang, "bot.admin_only"))
-		}
-		return b.commandCheck(ctx, update.ChatID, lang)
+		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandCheck)
+	case "/sessions":
+		return b.commandSessions(ctx, user, update, lang, parts)
 	case "/users":
-		return b.commandUsers(ctx, user, update.ChatID, lang)
+		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandUsers)
 	default:
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.unknown_command"))
 	}
 }
 
+// forAdmin runs a command that only administrators may use.
+func (b *Bot) forAdmin(
+	ctx context.Context, user User, chatID int64, lang string,
+	command func(ctx context.Context, chatID int64, lang string) error,
+) error {
+	if user.Role != RoleAdmin {
+		return b.sendText(ctx, chatID, b.t(lang, "bot.admin_only"))
+	}
+	return command(ctx, chatID, lang)
+}
+
 // helpText lists the commands the user may run.
 func (b *Bot) helpText(lang string, user User) string {
 	text := b.t(lang, "bot.help")
+	if b.webLink != nil {
+		text += "\n" + b.t(lang, "bot.help_web")
+	}
+	if b.logins != nil {
+		text += "\n" + b.t(lang, "bot.help_sessions")
+	}
 	if user.Role == RoleAdmin {
 		text += "\n\n" + b.t(lang, "bot.help_admin")
 	}
 	return text
 }
 
-func (b *Bot) commandQueue(
-	ctx context.Context,
-	user User,
-	update ports.TelegramUpdate,
-	lang string,
-	history bool,
-) error {
-	filter := domain.JobFilter{}
-	if user.Role != RoleAdmin {
-		filter.UserID = user.ID
+// showHistory answers /history with the jobs that ended last.
+func (b *Bot) showHistory(ctx context.Context, user User, chatID int64, lang string) error {
+	filter := ownerFilter(user)
+	filter.States = []domain.JobState{
+		domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession, domain.JobCancelled,
 	}
-	if history {
-		filter.States = []domain.JobState{
-			domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled,
-		}
-	} else {
-		filter.States = unfinishedStates()
-	}
-	jobs, err := b.store.List(ctx, filter, domain.JobPage{Limit: 20})
+	jobs, err := b.store.List(ctx, filter, domain.JobPage{Limit: queueShown})
 	if err != nil {
 		return err
 	}
 	if len(jobs) == 0 {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.jobs_empty"))
+		return b.sendText(ctx, chatID, b.t(lang, "bot.jobs_empty"))
 	}
-	return b.sendText(ctx, update.ChatID, b.formatTelegramJobs(lang, jobs))
+	return b.sendText(ctx, chatID, b.formatTelegramJobs(lang, user.ID, jobs))
 }
 
 func (b *Bot) commandJob(
@@ -101,12 +106,12 @@ func (b *Bot) commandJob(
 	if len(parts) != 2 {
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_usage"))
 	}
-	job, err := b.ownedJob(ctx, user, parts[1])
+	job, err := b.jobs.Get(ctx, user.actor(), parts[1])
 	if err != nil {
 		return b.jobAccessError(ctx, update.ChatID, lang, err)
 	}
 	_, err = b.client.Send(ctx, update.ChatID, telegramBoundedMessage(ports.TelegramMessage{
-		Text: b.formatTelegramJob(lang, job), Buttons: b.retryButtons(lang, job),
+		Text: b.formatTelegramJob(lang, user.ID, job), Buttons: b.retryButtons(lang, job),
 	}))
 	return err
 }
@@ -138,29 +143,31 @@ func (b *Bot) commandCancel(
 	if len(parts) != 2 {
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.cancel_usage"))
 	}
-	job, err := b.ownedJob(ctx, user, parts[1])
-	if err != nil {
-		return b.jobAccessError(ctx, update.ChatID, lang, err)
-	}
-	switch job.State {
-	case domain.JobCancelled:
+	job, err := b.jobs.Cancel(ctx, user.actor(), parts[1])
+	switch {
+	case errors.Is(err, app.ErrJobNotCancellable) && job.State == domain.JobCancelled:
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_already_cancelled",
 			map[string]string{"id": botText(job.ID)}))
-	case domain.JobDone, domain.JobSkipped:
+	case errors.Is(err, app.ErrJobNotCancellable):
 		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_not_cancellable",
 			map[string]string{"id": botText(job.ID), "state": b.stateText(lang, job)}))
-	}
-	if err := b.store.Cancel(ctx, job.ID); err != nil {
+	case err != nil:
 		return b.jobAccessError(ctx, update.ChatID, lang, err)
 	}
-	b.forgetProgress(job.ID)
-	if job.MessageID != 0 && job.ChatID != 0 {
-		// Best effort: the reply below is the answer to the command.
-		_ = b.editMessage(ctx, job.ChatID, job.MessageID, ports.TelegramMessage{
-			Text: b.t(b.language(b.users[job.UserID], ""), "bot.cancelled"),
-		})
-	}
+	b.JobCancelled(ctx, job)
 	return b.sendText(ctx, update.ChatID, b.t(lang, "bot.job_cancelled", map[string]string{"id": botText(job.ID)}))
+}
+
+// JobCancelled changes the progress message of a job that was cancelled, here or
+// in another interface. It is best effort: the job is cancelled either way.
+func (b *Bot) JobCancelled(ctx context.Context, job domain.Job) {
+	b.forgetProgress(job.ID)
+	if job.MessageID == 0 || job.ChatID == 0 {
+		return
+	}
+	_ = b.editMessage(ctx, job.ChatID, job.MessageID, ports.TelegramMessage{
+		Text: b.t(b.language(b.users[job.UserID], ""), "bot.cancelled"),
+	})
 }
 
 func (b *Bot) commandStats(ctx context.Context, chatID int64, lang string) error {
@@ -173,7 +180,7 @@ func (b *Bot) commandStats(ctx context.Context, chatID int64, lang string) error
 		"queued":    strconv.FormatInt(stats.ByState[domain.JobQueued], 10),
 		"active":    countTelegramJobs(stats, domain.JobLeased, domain.JobDownloading, domain.JobUploading, domain.JobVerifying),
 		"done":      strconv.FormatInt(stats.ByState[domain.JobDone], 10),
-		"blocked":   strconv.FormatInt(stats.ByState[domain.JobBlocked], 10),
+		"blocked":   countTelegramJobs(stats, domain.JobBlocked, domain.JobNeedsSession),
 		"failed":    strconv.FormatInt(stats.ByState[domain.JobFailed], 10),
 		"skipped":   strconv.FormatInt(stats.ByState[domain.JobSkipped], 10),
 		"cancelled": strconv.FormatInt(stats.ByState[domain.JobCancelled], 10),
@@ -209,17 +216,14 @@ func (b *Bot) commandCheck(ctx context.Context, chatID int64, lang string) error
 	if b.check == nil {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.check_unavailable"))
 	}
-	text, err := b.check(ctx)
+	text, err := b.check(ctx, lang)
 	if err != nil {
 		return err
 	}
 	return b.sendText(ctx, chatID, text)
 }
 
-func (b *Bot) commandUsers(ctx context.Context, user User, chatID int64, lang string) error {
-	if user.Role != RoleAdmin {
-		return b.sendText(ctx, chatID, b.t(lang, "bot.admin_only"))
-	}
+func (b *Bot) commandUsers(ctx context.Context, chatID int64, lang string) error {
 	lines := make([]string, 0, len(b.users))
 	for _, configured := range b.users {
 		lines = append(lines, fmt.Sprintf("%d: %s",

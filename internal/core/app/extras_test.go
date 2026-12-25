@@ -48,7 +48,7 @@ type extrasEnv struct {
 	// avatar, when set, answers the requests for pictures, and avatarDuring runs
 	// during each of them.
 	avatar         func(request int) ([]byte, error)
-	avatarDuring   func()
+	avatarDuring   func(context.Context)
 	avatarRequests int
 
 	mu    sync.Mutex
@@ -260,10 +260,10 @@ func (d withoutInfo) Download(ctx context.Context, url, dir string, opts domain.
 
 type fakeAvatars struct{ env *extrasEnv }
 
-func (f fakeAvatars) Fetch(context.Context, string) ([]byte, string, error) {
+func (f fakeAvatars) Fetch(ctx context.Context, _ string) ([]byte, string, error) {
 	f.env.avatarRequests++
 	if f.env.avatarDuring != nil {
-		f.env.avatarDuring()
+		f.env.avatarDuring(ctx)
 	}
 	if f.env.avatar != nil {
 		data, err := f.env.avatar(f.env.avatarRequests)
@@ -342,6 +342,9 @@ func TestExtrasRequests(t *testing.T) {
 	if request := e.commentRequests[0]; request.URL != videoURL || request.Fetch.Proxy != opts.Fetch.Proxy ||
 		request.Timeout != time.Minute || request.Comments.Limit != domain.DefaultAllComments {
 		t.Errorf("comments request = %+v", request)
+	}
+	if request := e.chatRequests[0]; request.VideoDir == "" || filepath.Dir(filepath.Dir(request.Dir)) != request.VideoDir {
+		t.Errorf("the metadata is written to %q, the chat to %q", request.VideoDir, request.Dir)
 	}
 	if request := e.chatRequests[0]; !strings.Contains(string(request.Info.Raw), "203.0.113.7") || request.Fetch.Proxy != opts.Fetch.Proxy {
 		t.Errorf("chat request = %+v", request)
@@ -438,10 +441,12 @@ func TestPlanExtrasOfStreams(t *testing.T) {
 }
 
 // brokenDisk cannot tell the free space after the first time.
+// brokenDisk answers until the video has its room: once before its page is read and
+// once for its claim.
 type brokenDisk struct{ asked *int }
 
 func (d brokenDisk) Free(string) (uint64, error) {
-	if *d.asked++; *d.asked > 1 {
+	if *d.asked++; *d.asked > 2 {
 		return 0, errors.New("statfs: input/output error")
 	}
 	return 1 << 30, nil

@@ -1,0 +1,21 @@
+{
+  "role": "none",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/login",
+    "body": {
+      "token": "EXAMPLE-login-token-EXAMPLE-login-token-000"
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "login_link_invalid",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

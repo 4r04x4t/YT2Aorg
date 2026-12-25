@@ -119,7 +119,7 @@ func sortSiteVideos(videos []*siteVideo) {
 
 func (w *observerWeek) open() {
 	w.t.Helper()
-	store, err := sqlstore.Open(w.t.Context(), w.path, sqlstore.WithNow(w.clock))
+	store, err := sqlstore.Open(w.t.Context(), w.path, sqlstore.WithNow(w.clock), sqlstore.WithoutFlush())
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func (w *observerWeek) run() {
 		}
 		// A new observer remembers nothing but what is stored.
 		observer := Observer{
-			Channels: w.store, Jobs: w.jobs, Feed: w.site, Resolver: w.site, Archive: w.archive, Now: w.clock,
+			Channels: w.store, Jobs: w.jobs, Feed: w.site, Resolver: w.site, Archive: w.archive, Archived: ArchivedVideos{Items: fakeItems{}}, Now: w.clock,
 		}
 		ctx, stop := context.WithCancel(w.t.Context())
 		switch check % 9 {

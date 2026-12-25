@@ -39,11 +39,11 @@
   "extras.reason_failed": "{error}",
   "extras.reason_too_large": "nagyobb, mint amennyit a korlátok engednek.",
   "extras.reason_none_sent": "az oldal hozzászólásokat jelez, de egyet sem küldött el.",
-  "extras.reason_other_video": "a link időközben egy másik videóra mutat.",
+  "extras.reason_other_video": "a hivatkozás időközben egy másik videóra mutat.",
   "extras.reason_incomplete": "az oldal nem küldött el mindent.",
   "extras.reason_pictures_refused": "több kérés egymás után sikertelen volt, ezért nem indult több.",
   "extras.reason_picture_limit": "több van, mint amennyit a YT2Aorg egy videóhoz letölt.",
   "bot.preview_extras": "A videó mellé kerül: {extras}.",
   "bot.done_extras": "Ezzel együtt: {extras}",
-  "bot.done_extras_incomplete": "Nem sikerült mindent archiválni a videó mellé (hozzászólások vagy csevegés). Az okot a rendszergazda a szerveren ezzel a paranccsal láthatja: yt2aorg jobs show {id}"
+  "bot.done_extras_incomplete": "Nem sikerült mindent archiválni a videó mellé (hozzászólások vagy csevegés). Az okot a rendszergazda a kiszolgálón ezzel a paranccsal láthatja: yt2aorg jobs show {id}"
 }

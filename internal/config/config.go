@@ -1,10 +1,9 @@
 package config
 
 import (
-	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -13,8 +12,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
@@ -70,6 +67,9 @@ type RateLimit struct {
 	// SleepMin and SleepMax bound the random pause between two videos.
 	SleepMin Duration `yaml:"sleep_min"`
 	SleepMax Duration `yaml:"sleep_max"`
+	// Sites replaces SleepMin and SleepMax for the queued videos of single
+	// sites, by domain, such as twitch.tv.
+	Sites map[string]SitePause `yaml:"sites"`
 }
 
 // Server configures the persistent queue and local dispatcher pool.
@@ -170,10 +170,14 @@ type Config struct {
 	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
 	// of a RAM-backed directory used for videos that fit in it.
 	RAMDisk string `yaml:"ramdisk"`
+	// Twitch configures what is special about Twitch.
+	Twitch Twitch `yaml:"twitch"`
 	// Server configures `yt2aorg serve` and the jobs ledger.
 	Server Server `yaml:"server"`
 	// Telegram configures the optional self-hosted bot.
 	Telegram Telegram `yaml:"telegram"`
+	// Web configures the web interface.
+	Web Web `yaml:"web"`
 	// Log configures structured server logging.
 	Log Log `yaml:"log"`
 }
@@ -185,6 +189,7 @@ func Default() Config {
 		DataCap:  DataCap{Period: PeriodMonth},
 		Streams:  "mux",
 		RAMDisk:  "off",
+		Twitch:   Twitch{Live: TwitchPastBroadcast},
 		Comments: string(domain.CommentsOff), CommentsMaxSize: ByteSize(domain.DefaultCommentBytes),
 		Chat: string(domain.ChatOff), ExtrasTimeout: defaultExtrasTimeout,
 		Threads: Threads{Downloads: 1, Uploads: 1, Fragments: 1, Live: 1},
@@ -202,6 +207,7 @@ func Default() Config {
 			MaxAttempts: 5,
 			Retention:   Duration(30 * 24 * 60 * 60e9),
 		},
+		Web: defaultWeb(),
 		Log: Log{Level: "info", Format: "text"},
 		Telegram: Telegram{
 			WebhookListen:         "127.0.0.1:8090",
@@ -227,11 +233,10 @@ func Load(path string) (cfg Config, warning string, err error) {
 	if err != nil {
 		return Config{}, "", fmt.Errorf("read %s: %w", path, err)
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+	if err := decode(data, &cfg); err != nil {
 		return Config{}, "", fmt.Errorf("%w: %s: %v", ErrInvalid, path, err)
 	}
+	cfg.expandHome()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, "", fmt.Errorf("%s: %w", path, err)
 	}
@@ -254,25 +259,10 @@ func (c Config) Validate() error {
 	if c.RAMDisk != "off" && c.RAMDisk != "auto" && !filepath.IsAbs(c.RAMDisk) {
 		return fmt.Errorf("%w: ramdisk must be off, auto or an absolute path", ErrInvalid)
 	}
-	if err := c.validateExtras(); err != nil {
-		return err
-	}
-	if err := c.Threads.validate(); err != nil {
-		return err
-	}
-	if err := c.Server.validate(); err != nil {
-		return err
-	}
-	if err := c.Telegram.validate(); err != nil {
-		return err
-	}
-	if err := c.Log.validate(); err != nil {
-		return err
-	}
-	if c.RateLimit.SleepMin > c.RateLimit.SleepMax {
-		return fmt.Errorf("%w: rate_limit.sleep_min is greater than sleep_max", ErrInvalid)
-	}
-	return validateProxy(c.Proxy)
+	return cmp.Or(
+		c.validateExtras(), c.Twitch.validate(), c.RateLimit.validate(), c.Threads.validate(), c.Server.validate(),
+		c.Telegram.validate(), c.Web.validate(), c.Log.validate(), validateProxy(c.Proxy),
+	)
 }
 
 func (l Log) validate() error {

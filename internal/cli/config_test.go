@@ -13,7 +13,8 @@ import (
 // TestServeResolvesCookiesPath checks that the server gets the same absolute
 // cookies path as `archive`: downloads run in other directories, where a
 // relative path names no file. It refuses to start with a file that is not
-// there, because every job would fail.
+// there, because every job would fail; with the web interface it starts, and the
+// setup page explains what is missing.
 func TestServeResolvesCookiesPath(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -38,16 +39,22 @@ func TestServeResolvesCookiesPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var got config.Config
 			started := false
-			code, _, errOut := runWith(t, Deps{
+			deps := Deps{
 				ServerStatus: func(context.Context, config.Config, config.Paths) (ServerStatus, error) {
-					return ServerStatus{Ready: true}, nil
+					return ServerStatus{Ready: tt.refusal == "", WebEnabled: tt.refusal != ""}, nil
 				},
 				Serve: func(_ context.Context, cfg config.Config, _ config.Paths) error {
 					got, started = cfg, true
 					return nil
 				},
-			}, "serve", "--config", writeCookiesConfig(t, tt.cookies))
+			}
+			code, _, errOut := runWith(t, deps, "serve", "--config", writeCookiesConfig(t, tt.cookies))
 			if tt.refusal != "" {
+				if code != ExitOK || !started || !filepath.IsAbs(got.Cookies) {
+					t.Errorf("with the web interface: code = %d, started = %t, cookies = %q, stderr = %q", code, started, got.Cookies, errOut)
+				}
+				started = false
+				code, _, errOut = runWith(t, deps, "serve", "--config", writeCookiesConfig(t, tt.cookies, "web.enabled: false"))
 				if code != ExitError || started || !strings.Contains(errOut, tt.refusal) {
 					t.Errorf("code = %d, started = %t, stderr = %q; want a refusal with %q", code, started, errOut, tt.refusal)
 				}
@@ -73,10 +80,10 @@ func TestJobsWorkWithoutCookiesFile(t *testing.T) {
 	}
 }
 
-func writeCookiesConfig(t *testing.T, cookies string) string {
+func writeCookiesConfig(t *testing.T, cookies string, more ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("cookies: '"+cookies+"'\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("cookies: '"+cookies+"'\n"+strings.Join(more, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path

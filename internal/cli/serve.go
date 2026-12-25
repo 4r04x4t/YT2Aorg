@@ -8,6 +8,8 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+
+	"github.com/4r04x4t/YT2Aorg/internal/config"
 )
 
 type serveFlags struct {
@@ -44,8 +46,8 @@ func runServe(cmd *cobra.Command, deps Deps, u *ui, flags serveFlags) error {
 	if err != nil {
 		return err
 	}
-	u.printServerStatus(cmd.OutOrStdout(), status, max(cfg.Threads.Live, 1))
-	if !status.Ready {
+	u.printServerStatus(cmd.OutOrStdout(), status, cfg)
+	if !status.Ready && !status.WebEnabled {
 		return errors.New(u.t("cli.serve.not_ready"))
 	}
 	err = deps.Serve(cmd.Context(), cfg, paths)
@@ -53,25 +55,39 @@ func runServe(cmd *cobra.Command, deps Deps, u *ui, flags serveFlags) error {
 	if errors.Is(err, context.Canceled) && cmd.Context().Err() != nil {
 		return nil
 	}
+	if err != nil && cmd.Context().Err() != nil {
+		// A stopped command does not show its error, but this one is no
+		// consequence of the stop.
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error: %v\n", err)
+	}
 	return err
 }
 
-func (u *ui) printServerStatus(out io.Writer, status ServerStatus, liveWorkers int) {
+func (u *ui) printServerStatus(out io.Writer, status ServerStatus, cfg config.Config) {
+	liveWorkers := max(cfg.Threads.Live, 1)
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.start"))
 	u.printBotStatus(out, status)
+	u.printWebStatus(out, status, cfg)
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.version", "version", status.Version))
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.storage",
 		"data", status.DataDir, "database", status.Database,
 		"workers", strconv.Itoa(status.Workers), "live", strconv.Itoa(liveWorkers)))
 	for _, check := range status.Checks {
 		state := u.t("cli.serve.check_failed")
-		if check.OK {
+		switch {
+		case check.OK:
 			state = u.t("cli.serve.check_ok")
+		case check.Optional:
+			state = u.t("cli.serve.check_warning")
 		}
-		_, _ = fmt.Fprintf(out, "%s %s: %s\n", state, check.Name, check.Detail)
-		if check.Hint != "" && !check.OK {
-			_, _ = fmt.Fprintln(out, u.t("cli.serve.check_fix", "hint", check.Hint))
+		detail, hint := u.checkText(check)
+		_, _ = fmt.Fprintf(out, "%s %s: %s\n", state, CheckName(u.bundle, u.lang, check.Name), detail)
+		if hint != "" && !check.OK {
+			_, _ = fmt.Fprintln(out, u.t("cli.serve.check_fix", "hint", hint))
 		}
+	}
+	if status.WebEnabled && !status.Ready {
+		_, _ = fmt.Fprintln(out, "\n"+u.t("cli.serve.setup_mode"))
 	}
 }
 
@@ -87,5 +103,12 @@ func (u *ui) printBotStatus(out io.Writer, status ServerStatus) {
 		reason = u.t("cli.serve.bot_reason." + reason)
 	}
 	_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off", "reason", reason))
-	_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off_hint"))
+	switch {
+	case status.WebEnabled:
+		_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off_web"))
+	case status.JobsCommand != "":
+		_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off_commands", "jobs", status.JobsCommand, "channels", status.ChannelsCommand))
+	default:
+		_, _ = fmt.Fprintln(out, u.t("cli.serve.bot_off_hint"))
+	}
 }

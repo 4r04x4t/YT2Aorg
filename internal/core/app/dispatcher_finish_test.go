@@ -253,17 +253,17 @@ func TestDispatcherGivesUpOnStreamThatNeverBecomesAVideo(t *testing.T) {
 	clock.advance(20 * 24 * time.Hour)
 	result = Result{Status: StatusSkipped, Err: fmt.Errorf("%w (post_live)", ErrLiveNotFinished)}
 	mustDispatch(t, &d)
-	clock.advance(47 * time.Hour)
+	clock.advance(71 * time.Hour)
 	mustDispatch(t, &d)
 	if stored := mustGetJob(t, store, job.ID); stored.State != domain.JobQueued {
-		t.Fatalf("job after 47 hours = %+v, want it to wait", stored)
+		t.Fatalf("job after 71 hours = %+v, want it to wait", stored)
 	}
 	clock.advance(time.Hour)
 	mustDispatch(t, &d)
 	stored := mustGetJob(t, store, job.ID)
 	if stored.State != domain.JobBlocked || stored.ErrorKind != "live_not_finished" ||
-		!strings.Contains(stored.ErrorMessage, "within 48 hours") {
-		t.Fatalf("job after 48 hours = %+v, want blocked", stored)
+		!strings.Contains(stored.ErrorMessage, "within 72 hours") {
+		t.Fatalf("job after 72 hours = %+v, want blocked", stored)
 	}
 	// A retry by the user starts a new wait.
 	if err := store.Retry(t.Context(), job.ID, clock.now()); err != nil {
@@ -386,5 +386,26 @@ func TestDispatcherReadsDataCapRefusals(t *testing.T) {
 				t.Fatalf("job = %+v, want %s", stored, tt.want)
 			}
 		})
+	}
+}
+
+// The archiver's own refusal of a video of unknown size must be readable for
+// the dispatcher, or the video is downloaded again in every period.
+func TestDispatcherReadsRefusalOfUnknownSize(t *testing.T) {
+	t.Parallel()
+
+	clock := newTestClock()
+	store := openDispatchStore(t, clock.now)
+	job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
+	e := newEnv()
+	setInfo(e, func(info *domain.Info) { info.FilesizeApprox, info.Availability = 0, "public" })
+	e.downloader.err = map[string]error{videoURL: domain.ErrNeedsSpace}
+	archiver := e.archiver(t)
+	archiver.Budget = budget.New(filepath.Join(t.TempDir(), "usage.json"), 1000, budget.Day, budget.WithClock(clock.now))
+	d := Dispatcher{Store: store, Owner: "worker", DataCap: 1000, Now: clock.now,
+		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) { return archiver, nil }}
+	mustDispatch(t, &d)
+	if stored := mustGetJob(t, store, job.ID); stored.State != domain.JobBlocked || stored.ErrorKind != "data_cap" {
+		t.Fatalf("job = %+v, want it blocked by the data cap", stored)
 	}
 }

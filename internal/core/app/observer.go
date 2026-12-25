@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -57,11 +58,22 @@ type Observer struct {
 	Feed     ports.ChannelFeed
 	Resolver ports.Resolver
 	Archive  ports.Archive
+	// Archived finds the waiting videos that archive.org has, before their site is
+	// asked about them. Its Items tell which part of an address is public.
+	Archived ArchivedVideos
 	Fetch    domain.FetchOptions
 	// Comments and Chat apply to channels without settings of their own.
 	Comments domain.CommentOptions
 	Chat     domain.ChatMode
 	Cooldown *SiteCooldown
+	// Pacer and Pause keep the pause between two videos. The dispatchers share
+	// them, so that looks and downloads keep it from each other.
+	Pacer *SitePacer
+	Pause func(context.Context) error
+	// Pauses tells the users of waiting jobs when the observer pauses a site.
+	Pauses *PauseNotices
+	// Access finds the login sessions of a channel's owner, see Archiver.Access.
+	Access *access.Guard
 	// URLPolicy, when set, refuses private network addresses for sources that
 	// were added by a bot user. YouTube addresses are built by the observer and
 	// sources added on the command line are the operator's own choice.
@@ -76,8 +88,12 @@ type Observer struct {
 	Now   func() time.Time
 	Wait  func(context.Context, time.Duration) error
 	OnErr func(error)
+	// OnTrouble tells the user of a channel that its checks fail again and again.
+	OnTrouble func(ctx context.Context, channel domain.Channel, health ChannelHealth) error
 
 	botChecks map[string]botCheckStreak
+	// searchedAt is when the archive did not have the video at an address.
+	searchedAt map[string]time.Time
 }
 
 // botCheckStreak counts the bot checks of one site that follow each other.
@@ -195,7 +211,7 @@ func (o *Observer) pauseSite(ctx context.Context, raw string) error {
 	if now.After(streak.until.Add(24 * time.Hour)) {
 		streak.count = 0
 	}
-	delay := min(defaultSiteCooldown<<min(streak.count, 10), maxSiteCooldown)
+	delay := min(siteRest(key)<<min(streak.count, 10), maxSiteCooldown)
 	streak.count++
 	streak.until = now.Add(delay)
 	if o.botChecks == nil {
@@ -205,6 +221,7 @@ func (o *Observer) pauseSite(ctx context.Context, raw string) error {
 	if o.Cooldown != nil {
 		o.Cooldown.pause(key, streak.until)
 	}
+	defer o.Pauses.paused(ctx, key, streak.until)
 	store, ok := o.Jobs.(siteCooldownStore)
 	if !ok {
 		if o.Cooldown != nil {
@@ -228,6 +245,8 @@ func (o *Observer) validate() error {
 		return errors.New("observer resolver is nil")
 	case o.Archive == nil:
 		return errors.New("observer archive is nil")
+	case o.Archived.Items == nil:
+		return errors.New("observer item factory is nil")
 	default:
 		return nil
 	}
@@ -293,10 +312,6 @@ func nextChannelCheck(channel domain.Channel, now time.Time) (time.Time, error) 
 
 func channelIDURL(id string) bool {
 	return strings.HasPrefix(id, "UC") && len(id) == len("UC0000000000000000000000")
-}
-
-func observerUnavailable(info domain.Info) bool {
-	return restrictedVideo(info.Availability)
 }
 
 func observerQuotaAvailable(channel *domain.Channel, bytes int64) bool {

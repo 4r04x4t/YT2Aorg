@@ -1,8 +1,11 @@
 # Configuration
 
-YT2Aorg reads an optional YAML file. Every key is optional; unknown keys are rejected so typos are
-caught. Secrets (Internet Archive keys, bot tokens) are **not** stored here: they come from the
-environment or the `internetarchive` `ia.ini` file.
+YT2Aorg reads an optional YAML file, which you create yourself; the web interface shows the command under
+**Settings**. Every key is optional; unknown keys are rejected so typos are
+caught. The server reads the file when it starts, so restart it after a change. Secrets are **not**
+stored here: the Internet Archive keys come from the environment or the `ia.ini` file, the token of the
+Telegram bot from a file of its own or the environment, and saved logins are in the job database, encrypted
+with `secret.key`.
 
 ## Where files live
 
@@ -17,11 +20,19 @@ Tools installed by `yt2aorg setup` go to `<data>/bin`.
 
 ## config.yaml
 
+This is every key. Write only those into your file that you want to change: the example names a proxy, a
+cookies file and folders that you do not have.
+
 ```yaml
-collection: my_collection        # default Internet Archive collection
-work_dir: /srv/yt2aorg/work      # override the work directory
-reserve: 1GB                     # free space that must remain after a download (default 1GB)
-max_work: 9GiB                   # storage cap: largest download allowed (default: none)
+collection: opensource_movies    # Internet Archive collection when a command names none: your own,
+                                 # opensource_movies or test_collection (for a try). Without it, several
+                                 # videos need --collection. Audio sites (SoundCloud) stay audio items
+                                 # in any collection
+work_dir: /srv/yt2aorg/work      # folder for downloads in progress (default: see the table above)
+reserve: 1GB                     # free space that must remain after a download and while a live
+                                 # stream is recorded (default 1GB)
+max_work: 9GiB                   # storage cap: most working space all downloads may use, and room
+                                 # for live segments that wait for upload (default: none)
 data_cap:
   limit: 100GB                   # downloaded + uploaded bytes per period (default: none)
   period: month                  # day or month (default month)
@@ -30,52 +41,178 @@ threads:
                                  # still download, upload, delete; space and caps are never overbooked
   uploads: 1                     # uploads in parallel, 1-8 (default 1)
   fragments: 1                   # yt-dlp concurrent fragments per video, 1-32 (default 1)
+  live: 1                        # live streams recorded in parallel by `serve`, 1-4 (default 1), in
+                                 # addition to downloads; a second stream waits when all are busy
 rate_limit:
-  download: 5MB                  # bytes per second, 0 = unlimited (default)
-  upload: 0
-  sleep_requests: 1s             # pause between metadata requests (default 1s)
-  sleep_min: 5s                  # random pause between two videos (default 5s-15s)
+  download: 5MB                  # bytes per second for each connection, 0 = unlimited (default)
+  upload: 0                      # bytes per second for all uploads together, 0 = unlimited (default)
+  sleep_requests: 1s             # pause between the requests to a site, also between two runs of
+                                 # yt-dlp (default 1s)
+  sleep_min: 5s                  # random pause between two videos of a site (default 5s-15s)
   sleep_max: 15s
-proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h
-cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session
-streams: mux                     # mux (join best video+audio losslessly) or separate
-include_members_only: false      # direct CLI only; queued jobs never publish members-only content
+  sites:                         # other pauses for the queued videos of single sites (default: none)
+    twitch.tv: {sleep_min: 5s, sleep_max: 15s}
+proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h; for requests to video sites
+                                 # (default: none)
+cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session (default: none);
+                                 # a saved login is better, see docs/user/login-sessions.md
+streams: mux                     # mux (join best video+audio losslessly, needs ffmpeg) or separate
+comments: off                    # comments of each video: off (default), top or all
+comments_limit: 0                # most comments per video, replies included, 0-50000; 0 = 500 for top,
+                                 # 5000 for all
+comments_max_size: 20MB          # most bytes they may add to an info.json, up to 200MB (default 20MB)
+chat: off                        # chat of streams, recorded live or as a replay: off (default),
+                                 # messages or messages+avatars
+extras_timeout: 30m              # time limit for the comments, the chat replay and its pictures of one
+                                 # video, each (default 30m)
+twitch:
+  live: past-broadcast           # running Twitch streams: past-broadcast (default) archives the video
+                                 # that Twitch keeps, after the end; record records while they run
+include_members_only: false      # decides nothing any more; see "Older keys" below
 ramdisk: off                     # off, auto (Linux /dev/shm) or a RAM disk path for videos that fit
 log:
   level: info                    # debug, info, warn or error
   format: text                   # text or json (logs go to stderr)
 server:
-  database: /srv/yt2aorg/jobs.sqlite # empty selects <data>/jobs.sqlite
+  database: /srv/yt2aorg/jobs.sqlite # default: jobs.sqlite in the data directory
   lease: 2m                      # worker lease length
   heartbeat: 30s                 # lease renewal interval; shorter than lease
   poll: 1s                       # pause while no job is runnable
   backoff_base: 30s              # first retry delay before jitter
   backoff_max: 30m               # maximum exponential retry delay
   max_attempts: 5                # terminal failure after this many runs
-  retention: 720h                # prune terminal jobs older than 30 days; 0 keeps history
+  retention: 720h                # forget ended jobs after 30 days; 0 keeps them (see below)
 telegram:
-  token_file: /srv/yt2aorg/telegram-token # default: <config>/telegram-token
+  token_file: /srv/yt2aorg/telegram-token # default: telegram-token beside config.yaml
   public_url: ""                 # empty: long polling; https URL: webhook mode
   webhook_listen: 127.0.0.1:8090 # local listener behind the HTTPS reverse proxy
-  max_pending_previews: 5        # active previews per user
-  max_queued_jobs: 100           # active jobs submitted by each user
+  max_pending_previews: 5        # active previews per user; a message with more links becomes one
+                                 # list preview
+  max_queued_jobs: 100           # unfinished jobs per user, also for /retry; any positive number
   max_entries_per_link: 50       # videos accepted from one playlist or channel link
-  max_concurrent_resolves: 2     # bounded yt-dlp preview lookups
-  resolve_timeout: 30s           # timeout for one preview lookup
+  max_concurrent_resolves: 2     # yt-dlp lookups at once, for link previews and /channels add
+  resolve_timeout: 30s           # time limit for looking up one link; a channel, a playlist and
+                                 # /channels add may take 10 times as long, a .txt list 20 times
   preview_ttl: 15m               # callback state expiry
   allow_generic_urls: false      # public generic sites for non-admin users; admins always may
   users:
     - id: 123456789
       role: admin                # admin or user; at least one admin
       language: en               # optional: en or hu
+web:
+  enabled: true                  # false switches the web interface off
+  listen: 127.0.0.1:8091         # any other address needs HTTPS, see below
+  public_url: ""                 # https address of the reverse proxy or own certificate, without a path
+  tls_cert: ""                   # PEM files of an own certificate; both or none
+  tls_key: ""
+  trusted_proxies: []            # addresses or private networks of a reverse proxy on another machine
+  login_ttl: 10m                 # how long a login link works (1m-1h)
+  session_ttl: 720h              # how long a login lasts (1h-2160h)
 ```
+
+**Older keys.** `include_members_only` is still read, so that an older file loads, but it decides nothing. What
+happens with members-only, premium and private videos is chosen for each channel, see
+[Videos that need a login](user/login-sessions.md#members-only-premium-and-private-videos).
+
+**Names with a dot.** The guides and the settings page write a setting inside a section as
+`data_cap.limit`. In the file this means two lines, the second one indented with two spaces, as above. The
+short form `data_cap.limit: 100GB` works, too.
+
+**Paths** may begin with `~/`, the home folder of the user that runs YT2Aorg. For a service this is
+`/var/lib/yt2aorg`. The systemd service may write only there; how to give it a `work_dir` on another disk is in
+the [server guide](deploy/server.md#downloads-on-another-disk). `cookies` names a file in Netscape format; how to
+make one is in [Videos that need a login](user/login-sessions.md#1-export-the-login).
+
+`web.listen` takes an IP address or `localhost`. An address that other computers can reach is refused
+unless nobody can use it without HTTPS:
+
+| `web.listen` | Also needed |
+|---|---|
+| `127.0.0.0/8`, `::1`, `localhost` | nothing; `public_url` for a reverse proxy on the same machine |
+| any other, own certificate | `tls_cert`, `tls_key` and `public_url` |
+| any other, reverse proxy on another machine | `trusted_proxies` and `public_url`; the proxy must send `X-Forwarded-Proto: https` |
+
+`trusted_proxies` accepts single addresses and private networks, but no public networks. The certificate
+files are read again when they change.
+
+An older version of YT2Aorg refuses a file with keys that it does not know, such as `web` or `twitch`. See
+[Going back](deploy/upgrade.md#going-back).
+
+These `telegram` settings also apply to the web interface, together with the bot:
+`max_pending_previews`, `max_queued_jobs`, `max_entries_per_link`, `max_concurrent_resolves`,
+`resolve_timeout`, `preview_ttl` and `allow_generic_urls`.
+
+## Workers and speed
+
+`yt2aorg serve` runs `threads.downloads` workers for videos and `threads.live` more workers for live
+streams. A stream can run for days, so it never waits behind videos and never holds them up. Raise
+`threads.live` when watched channels stream at the same time; every stream needs its own bandwidth
+and disk space.
 
 Server workers share the inter-video pause per site within one server process, even when downloads
 run in parallel. Different sites can proceed independently. This is not a distributed rate limit
-across separate server processes.
+across separate server processes. The looks of watched channels at new videos keep the same pause.
+Videos that are already on archive.org need no request to their site, so there is no pause for them.
+When a site asks for a bot check, longer pauses such as `sleep_min: 3m` and `sleep_max: 6m` help.
+
+`rate_limit.sites` gives single sites a pause of their own, for example a short one for Twitch while
+YouTube needs a long one. The key is the domain without `www.`; it also covers the other addresses of
+the site, such as `clips.twitch.tv`. Both values belong together: with only `sleep_min` the file is
+refused. The setting applies to the queue of the server. `yt2aorg archive` always uses the general
+pause.
+
+`twitch.live` is explained in [Twitch](user/twitch.md#streams-that-are-running). A stream of which
+Twitch keeps no public video is recorded with both values.
+
+`rate_limit.download` applies to each connection. With `threads.fragments: 4` and
+`threads.downloads: 2`, up to eight connections run at once, so the total can reach eight times the
+value. `threads.fragments` applies to ordinary downloads only. Live recordings always fetch one
+fragment at a time, because yt-dlp would otherwise hold back everything until the stream has ended.
+
+`streams: mux` needs ffmpeg to join video and audio. Without it `yt2aorg check` fails and the queue of the
+server [waits](deploy/server.md#what-the-server-needs); with `streams: separate` only live recordings need
+ffmpeg.
+
+## Comments and chat replays
+
+Comments and chat replays are fetched after the video itself and never fail or lose it, see
+[Comments and chat replays](user/comments-and-chat.md). `comments: top` takes the most relevant
+comments with at most 10 replies each, `all` the newest first. Live recordings get the chat, but no
+comments.
+
+`comments`, `comments_limit`, `comments_max_size` and `chat` also apply to watched channels without
+settings of their own and to jobs from the bot. Jobs that are already queued keep the settings they
+were created with.
+
+The files count towards `max_work`, `reserve` and `data_cap`, but only use room that no video needs;
+with too little of it, fewer comments are archived and the job says so. A chat replay is cut at
+500 MB, and at most 2,000 profile pictures (32 MB) are fetched for one video.
+
+## Disk space and data cap
 
 Sizes accept `B`, `kB`/`k`, `MB`, `GB`, `TB` (powers of 1000) and `KiB`, `MiB`, `GiB`, `TiB`
 (powers of 1024), case-insensitive. Durations use Go syntax: `750ms`, `5s`, `2m`.
+
+When a site does not tell how large a video is, the download may use all the free space less
+`reserve`, within `max_work` and half of the remaining `data_cap` (each video is downloaded and
+uploaded once). The limit counts video and audio together. Separate video and audio that are joined,
+and streams that arrive in pieces (HLS), need the space twice, so such a video may be at most half as
+large. Other videos wait while a video of unknown size runs. With `threads.downloads` above 1 it
+first gets a share of 2 GB, so the other downloads continue, and it is tried again with all the space
+only if it is larger. A download that outgrows its space is stopped and reported; when the data cap
+was the limit, a queued job waits for the next period.
+
+When not even `reserve` is free, no video fits. The queue then waits: no job uses up an attempt, no site is
+asked, and the server looks at the disk every minute. `jobs list`, `/queue` and the log say what is wrong.
+`yt2aorg archive` stops at the first video. A video that is only too large for this disk is blocked, and the
+others go on.
+
+`reserve` and `max_work` also apply to live recordings. The size of a stream is not known in advance,
+so a recording claims room for two segments (from the stream's bitrate, otherwise 4 GB, but never
+more than `max_work`) and waits while other downloads use it. While it runs, free space and the size
+of the waiting segments are checked every ten seconds. When a limit is reached, the recording stops,
+the recorded segments stay on disk, and the next attempt uploads them before it continues. Without
+`max_work`, a long archive.org outage can fill the disk up to `reserve`.
 
 The data-cap usage file persists across restarts. Missing fields, invalid or future periods, and
 negative byte counts are reported as errors rather than treated as available budget. Correct clock
@@ -102,36 +239,120 @@ start, even if an upload subsequently fails or is cancelled. Each retried ordina
 request is also charged in full before it is sent; a retry is stopped if it does not fit.
 If a download leaves insufficient budget for its upload, the upload is deferred and the downloaded
 files are removed; retrying downloads them again. If a retry was stopped after an item was created,
-the next queued attempt can require manual ownership inspection rather than automatically resuming.
+the next attempt adds the missing files to that item.
+
+When a queued video does not fit what is left of the cap, its job waits for the next period. After you
+have raised or removed the cap, restart the server: the waiting jobs that fit now run at once, the
+oldest first. `yt2aorg jobs retry <id>` lets one waiting job check the cap again.
+
+A queued video whose download and upload together need more than the whole `data_cap.limit` is blocked
+with a message instead of being deferred to every new period. Raise the limit, restart the server,
+then run `yt2aorg jobs retry <id>`.
+
 Estimates and unmeasured traffic still mean the cap is not a hard network limit. Live recording does
 not yet enforce this data cap.
+
+## Proxy, cookies and keys
 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
 `chmod 600` on it. Passwords are shown as `****` in every message.
 
+`proxy` is used for everything that goes to a video site: yt-dlp, the channel feeds of YouTube and
+the profile images of a live chat. Uploads to archive.org, the Telegram bot and the safety check of
+links to unknown sites do not use it.
+
 The configured `proxy` and `cookies` paths are machine-local runtime settings. They are deliberately
 omitted from SQLite job options and are injected into each archive run from the active server
-configuration.
+configuration. The `--proxy` and `--cookies` flags of `yt2aorg jobs add` are used only to look up the
+links. The server downloads with its own `proxy` and `cookies` settings.
+
+yt-dlp never works on your cookies file itself. Each call, and each process of a live recording, gets
+a private copy (mode `0600`) in the work directory, which is deleted when the call ends, so the file
+may be read-only and you can replace it at any time. After a crash or a power loss such a copy, or a
+file with the proxy address, can stay in the work directory; the first yt-dlp call that runs an hour
+or more later removes it. Cookies that a site renews during a call are not saved; export the file
+again when the session expires. A relative `cookies` path is resolved against the directory in which
+YT2Aorg is started, so use an absolute path for a service.
+
+A download without the configured cookies file fails instead of running without your session. When the file is
+missing, `yt2aorg check` reports it and the queue of the server
+[waits](deploy/server.md#what-the-server-needs). The same happens when the file disappears while the server
+runs: the job that noticed it waits without using up an attempt, no other video is started, and the server
+looks for the file again every minute.
+
+A cookies file is sent with almost every request and is not encrypted. A login that you save with
+`yt2aorg sessions add` is encrypted and used only where it is needed, so it is the better choice, see
+[Videos that need a login](user/login-sessions.md).
+
+Live streams in HLS format are refused when their media server needs a cookie from this file: yt-dlp
+would pass it to ffmpeg as an argument, where other users of the computer could read it. Record such
+a stream without `cookies`, if the site allows that. Finished videos in this format are downloaded by
+yt-dlp itself; the few that need ffmpeg are stopped for the same reason.
+
+Many sites do not say whether a video is for everybody. With a cookies file, YT2Aorg then asks once more
+without it, and does not publish what others cannot see, see
+[Videos that need a login](user/login-sessions.md).
+
+If archive.org rejects the Internet Archive keys, the queue pauses in the same way: nothing is downloaded, the
+server writes one error to its log and tries again every 15 minutes, and the bot tells the user of the job that
+noticed it what has to be done. If archive.org accepts the keys when it is asked but refuses the uploads, a few
+videos are downloaded before the server stops trying. Enter correct keys in the web interface, or run
+`yt2aorg setup`; the waiting jobs then continue by themselves. Only with `web.enabled: false` does the server need
+a restart to use new keys. Live streams are still recorded during such a pause. `yt2aorg check` asks archive.org whether it accepts the keys. When archive.org
+does not answer, the check says so and does not count it as a problem of the keys.
+
+If archive.org takes no new items of your account in one collection, only the videos for this collection wait. The first
+one is blocked, and the others are not downloaded. One of them tries again every 6 hours. To move them all to another
+collection, run `yt2aorg jobs change-collection <old> <new>`. If archive.org has given you access, retry the blocked job; the others
+follow by themselves.
 
 yt-dlp, Deno and ffmpeg receive an allowlisted child environment containing only runtime paths,
 locale, temporary-directory and certificate settings. Bot tokens and Internet Archive keys are never
 inherited by tool processes.
 
+`server.retention` applies to jobs that are done, skipped, failed or cancelled. A blocked job waits for your
+decision and stays until you retry or cancel it, and so does a job that waits for a login. A job of a live stream stays as long as it has recorded
+footage on the disk that is not uploaded, because nothing else knows whose footage that is.
+
 Relative `server.database` paths stay inside the data directory. The parent and database are
 created with owner-only permissions.
+
+## Telegram
 
 Telegram abuse limits are per local server process and apply independently to every allowlisted
 user. Expired previews release their capacity, and resolver calls beyond the concurrency limit wait
 inside the configured timeout instead of starting extra yt-dlp processes.
 
-Known video sites continue to resolve normally. Other sites are administrator-only unless
-`allow_generic_urls` is enabled. Generic hosts, redirects and dial-time DNS results are checked and
-loopback, private, link-local, unspecified and reserved targets are refused before yt-dlp runs.
+A `.txt` list holds at most 50 links and counts as one pending preview. Its links are looked up one
+after another. When the videos do not fit `max_queued_jobs`, the bot queues as many as fit and says
+how many it left out. Blocked jobs count as unfinished.
+
+Known video sites continue to resolve normally, for links as well as for `/channels add`. Other sites
+are administrator-only unless `allow_generic_urls` is enabled. For them the host, every redirect and
+the address that is dialled are checked before yt-dlp runs; loopback, private, link-local, unspecified
+and reserved targets are refused, also when an IPv6 address only translates to one. This check does
+not control yt-dlp itself: a hostile site can still answer yt-dlp with a redirect to an internal
+address. Treat `allow_generic_urls` as trust in your users, and restrict the server's outgoing
+connections if internal services must stay out of reach.
+
+Users who are not administrators can have a watched channel checked every five minutes at most.
+Watched channels have no other keys in this file; see [Watched channels](user/channels.md).
 
 For `telegram.token_file`, an environment token in `YT2AORG_TELEGRAM_TOKEN` takes precedence.
 Otherwise the file and its directory must be private (`0600` file, `0700` directory on Unix).
-Unlisted Telegram users receive no reply. With `public_url`, YT2Aorg derives a webhook secret from
-the bot token and verifies Telegram's `X-Telegram-Bot-Api-Secret-Token` header.
 
-> Command-line flags override the file. Per-site and per-channel overrides arrive with
-> `yt2aorg serve`.
+The server starts without Telegram: it logs an outage and tries again, at most every five minutes or
+as long as Telegram asks for. When Telegram rejects the token, the server logs that once and runs on
+without the bot; store a valid token and restart it.
+
+Unlisted Telegram users receive no reply. With `public_url`, YT2Aorg derives a webhook secret from
+the bot token and verifies Telegram's `X-Telegram-Bot-Api-Secret-Token` header. Telegram accepts only
+the ports 443, 80, 88 and 8443 in `public_url`. When it refuses the address, the log says
+`telegram refused the webhook` and quotes the reason in `answer`. The server keeps running, but the
+bot receives no messages until `public_url` is corrected and the server restarted.
+
+## What overrides the file
+
+Options of the command line, such as `--collection`, `--streams` or `--comments`, override the file for one
+command, and the options of a [watched channel](user/channels.md) for that channel.
+`rate_limit.sites` sets pauses for single sites.

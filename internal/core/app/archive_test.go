@@ -29,7 +29,7 @@ const (
 
 func testInfo(id, url string) domain.Info {
 	return domain.Info{ID: id, Extractor: "youtube", WebpageURL: url, Title: "Title " + id,
-		FilesizeApprox: 100, Raw: []byte(`{"id":"` + id + `","ip":"203.0.113.7"}`)}
+		FilesizeApprox: 100, Raw: []byte(`{"id":"` + id + `","ip":"203.0.113.7","format_id":"18","url":"https://media.example/` + id + `.mp4"}`)}
 }
 
 type env struct {
@@ -135,7 +135,7 @@ func TestTransferUsesIsolatedWorkDirectories(t *testing.T) {
 	for range 2 {
 		go func() {
 			res := Result{URL: videoURL, Identifier: "youtube-aaaaaaaaaaa"}
-			results <- a.transfer(t.Context(), &res, Options{}, base, nil)
+			results <- a.transfer(t.Context(), &res, Options{}, base, existingState{})
 		}()
 	}
 	first, second := <-downloader.dirs, <-downloader.dirs
@@ -330,6 +330,21 @@ func TestArchiveChannelRequiresCollection(t *testing.T) {
 	if !errors.Is(err, ErrCollectionRequired) {
 		t.Fatalf("err = %v, want ErrCollectionRequired", err)
 	}
+	if _, err := newEnv().archiver(t).ArchiveMany(context.Background(), []string{videoURL, video2URL}, Options{}); !errors.Is(err, ErrCollectionRequired) {
+		t.Fatalf("two links: err = %v, want ErrCollectionRequired", err)
+	}
+	// A plan sends nothing, so the user may look at it before choosing one.
+	for name, plan := range map[string]func(*Archiver) (Report, error){
+		"channel": func(a *Archiver) (Report, error) { return a.Archive(t.Context(), channelURL, Options{DryRun: true}) },
+		"two links": func(a *Archiver) (Report, error) {
+			return a.ArchiveMany(t.Context(), []string{videoURL, video2URL}, Options{DryRun: true})
+		},
+	} {
+		e := newEnv()
+		if report, err := plan(e.archiver(t)); err != nil || report.Count(StatusPlanned) != 2 || len(e.archive.uploaded) != 0 {
+			t.Errorf("%s: report = %+v, err = %v", name, report, err)
+		}
+	}
 }
 
 func TestArchiveDryRunPlansWithoutSideEffects(t *testing.T) {
@@ -388,23 +403,23 @@ func TestArchiveClassifiesFailures(t *testing.T) {
 	}
 }
 
-func TestArchiveBlocksUnverifiedPrivateAccess(t *testing.T) {
-	for _, availability := range []string{"private", "needs_auth"} {
+func TestArchiveNeverPublishesWhatIsNotForEverybody(t *testing.T) {
+	for _, availability := range []string{"private", "subscriber_only", "premium_only", "a_new_kind"} {
 		t.Run(availability, func(t *testing.T) {
 			e := newEnv()
 			setInfo(e, func(info *domain.Info) { info.Availability = availability })
 			report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{
-				IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookiesFile: "session.txt"},
+				Fetch: domain.FetchOptions{CookiesFile: "session.txt"},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			result := report.Results[0]
-			if result.Status != StatusBlocked || !errors.Is(result.Err, domain.ErrAccessUnverified) {
+			if result.Status != StatusSkipped || !errors.Is(result.Err, domain.ErrMembersOnly) {
 				t.Fatalf("result = %+v", result)
 			}
 			if len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
-				t.Fatal("unverified content reached download or public upload")
+				t.Fatal("closed content reached download or public upload")
 			}
 		})
 	}
@@ -428,7 +443,7 @@ func TestQueuedArchiveBlocksNewlyLiveDownloadedVideo(t *testing.T) {
 	info := e.downloader.infos[videoURL]
 	info.LiveStatus = "is_live"
 	e.downloader.infos[videoURL] = info
-	report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{RequirePublicAvailability: true})
+	report, err := e.archiver(t).Archive(t.Context(), videoURL, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,9 +602,10 @@ func TestArchiveDoesNotUploadAfterDownloadExhaustsBudget(t *testing.T) {
 	e := newEnv()
 	info := e.resolver.infos[videoURL]
 	info.FilesizeApprox = 1
+	downloaded := int64(5 + len(info.Raw))
 	e.resolver.infos[videoURL] = info
 	a := e.archiver(t)
-	cap := budget.New(filepath.Join(t.TempDir(), "usage.json"), 50, budget.Day,
+	cap := budget.New(filepath.Join(t.TempDir(), "usage.json"), downloaded+1, budget.Day,
 		budget.WithClock(func() time.Time { return time.Date(2026, time.December, 10, 10, 0, 0, 0, time.UTC) }))
 	a.Budget = cap
 	report, err := a.Archive(t.Context(), videoURL, Options{})
@@ -606,7 +622,7 @@ func TestArchiveDoesNotUploadAfterDownloadExhaustsBudget(t *testing.T) {
 		t.Fatal("upload exceeded remaining data budget")
 	}
 	remaining, limited, err := cap.Remaining(t.Context())
-	want := int64(50 - 5 - len(testInfo("aaaaaaaaaaa", videoURL).Raw))
+	want := int64(1)
 	if err != nil || !limited || remaining != want {
 		t.Fatalf("remaining=%d limited=%t err=%v, want %d", remaining, limited, err, want)
 	}
@@ -684,6 +700,7 @@ func (a *testRetryIA) UploadWithRetryCharge(
 }
 
 func TestArchiveAccountsActualHTTPUploadRetry(t *testing.T) {
+	retried := int64(len(`{"scrubbed":true}`)) // the info.json goes first
 	firstCharge := int64(5+len(testInfo("aaaaaaaaaaa", videoURL).Raw)) + int64(5+len(`{"scrubbed":true}`))
 	for _, tt := range []struct {
 		name       string
@@ -691,8 +708,8 @@ func TestArchiveAccountsActualHTTPUploadRetry(t *testing.T) {
 		wantStatus Status
 		wantHits   int32
 	}{
-		{"retry fits", 5, StatusDone, 3},
-		{"retry exceeds cap", 4, StatusBlocked, 1},
+		{"retry fits", retried, StatusDone, 3},
+		{"retry exceeds cap", retried - 1, StatusBlocked, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var hits atomic.Int32
@@ -727,7 +744,7 @@ func TestArchiveAccountsActualHTTPUploadRetry(t *testing.T) {
 			remaining, _, err := cap.Remaining(t.Context())
 			wantUsed := firstCharge
 			if tt.wantStatus == StatusDone {
-				wantUsed += 5
+				wantUsed += retried
 			}
 			if err != nil || limit-remaining != wantUsed || hits.Load() != tt.wantHits {
 				t.Fatalf("used=%d requests=%d err=%v, want %d/%d",
@@ -972,7 +989,7 @@ func TestArchiveRecordsDownloadedBytesAfterCancellation(t *testing.T) {
 	budget := &failingRecordBudget{}
 	a.Budget = budget
 	result := Result{URL: videoURL, Identifier: "youtube-aaaaaaaaaaa"}
-	got := a.transfer(ctx, &result, Options{}, a.WorkDir, nil)
+	got := a.transfer(ctx, &result, Options{}, a.WorkDir, existingState{})
 	if !errors.Is(got.Err, context.Canceled) {
 		t.Fatalf("result after cancellation = %+v", got)
 	}

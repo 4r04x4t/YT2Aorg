@@ -1,25 +1,26 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 var (
-	// ErrCollectionRequired reports a channel or playlist without an explicit
-	// collection; the Internet Archive treats dumping channels into the
-	// community collections as abuse.
+	// ErrCollectionRequired reports more than one video without a collection.
+	// Where many videos go is the user's decision: into an own collection, which
+	// archive.org creates for users with at least 50 items, or into a public one.
 	ErrCollectionRequired = errors.New("a collection is required when archiving more than one video")
 	// ErrLiveNotFinished reports a live or upcoming stream; finished streams
 	// are archived as normal videos.
@@ -52,6 +53,9 @@ type Archiver struct {
 	// WorkDir is where videos are downloaded; each video gets a subdirectory
 	// that is removed after the upload.
 	WorkDir string
+	// JobList names the list with the jobs of Options.KeepAs. Several lists can share
+	// a work directory.
+	JobList string
 	// ReserveBytes is free space that must remain after a download.
 	ReserveBytes uint64
 	// MaxWorkBytes is the storage cap: the largest download allowed in
@@ -63,7 +67,9 @@ type Archiver struct {
 	// the handler never runs concurrently with itself.
 	OnEvent func(Event)
 	// Pause, when set, runs between two videos of the same worker (rate
-	// limiting, D36). It returns an error when ctx is cancelled while waiting.
+	// limiting, D36), right before the second one's site is contacted. A video
+	// that needs no contact, because it is archived already, has no pause. It
+	// returns an error when ctx is cancelled while waiting.
 	Pause func(ctx context.Context) error
 	// Workers is how many videos are processed at the same time. 0 or 1
 	// means strictly sequential (D5): each video is downloaded, uploaded,
@@ -77,6 +83,15 @@ type Archiver struct {
 	// instead of WorkDir for videos of known size that fit in it with
 	// ReserveBytes to spare.
 	RAMDir string
+	// Dirs makes the directory of each video in WorkDir or RAMDir. nil makes
+	// ordinary ones, which stay for ever when the program is killed.
+	Dirs ports.WorkDirs
+	// Access decides which videos may be archived and finds login sessions; nil
+	// means that there are no sessions and no choices.
+	Access *access.Guard
+	// Private is where videos go that are only kept on the server. nil means that
+	// such videos are not archived.
+	Private ports.PrivateStore
 	// Extras fetches the comments and the chat replay when Options ask for them.
 	// nil archives videos without them, with a warning.
 	Extras *ExtrasPipeline
@@ -85,9 +100,14 @@ type Archiver struct {
 	// is tried again with all the room. 0 means DefaultUnknownSize.
 	UnknownSize int64
 
+	// Claims lets the programs of this computer take turns with an item; nil means that
+	// there is only this one.
+	Claims ports.ItemClaims
+
 	claims     claims
 	keys       keyState
 	items      itemLocks
+	absent     absences
 	eventMu    sync.Mutex
 	uploadOnce sync.Once
 	uploadSem  chan struct{}
@@ -96,7 +116,7 @@ type Archiver struct {
 // Options controls one archive run.
 type Options struct {
 	// Collection is the target collection. Required for links that expand
-	// to more than one video.
+	// to more than one video, except for a dry run.
 	Collection string
 	// Fetch holds cookies, proxy and stream mode for yt-dlp.
 	Fetch domain.FetchOptions
@@ -104,19 +124,24 @@ type Options struct {
 	// mean nothing.
 	Comments domain.CommentOptions
 	Chat     domain.ChatMode
-	// DryRun resolves and plans items without downloading or uploading.
-	DryRun bool
+	// DryRun resolves and plans items without downloading or uploading. Of more than a
+	// few videos only the first page is read; the others are planned from their
+	// listing. PlanDetails reads all pages, as archiving does.
+	DryRun      bool
+	PlanDetails bool
+	// Limit is the most videos to archive or plan; 0 means no limit. Videos that
+	// the archive has already do not count, so the same list goes on where the
+	// last run ended. What lies behind the limit is not looked at.
+	Limit int
 	// Meta holds custom metadata that overrides the generated values.
 	Meta map[string][]string
 	// FillIncomplete uploads into an existing item that has no media file
 	// (for example after an interrupted upload) instead of reporting it.
 	// Only useful for items the account owns.
 	FillIncomplete bool
-	// IncludeMembersOnly archives members-only videos instead of skipping
-	// them. Only for content the user may publish.
-	IncludeMembersOnly bool
-	// RequirePublicAvailability blocks content not explicitly reported public.
-	RequirePublicAvailability bool
+	// Visit says on whose behalf the site is asked, and so whose login sessions
+	// may be used. nil means nobody's.
+	Visit *access.Visit
 	// OnEvent, when set, receives progress for this run. It overrides
 	// Archiver.OnEvent so a shared Archiver can serve concurrent jobs.
 	OnEvent func(Event)
@@ -125,14 +150,42 @@ type Options struct {
 	ResumeIdentifier string
 	// UnverifiedItemIdentifier is a previous attempt's identifier, not proof of ownership.
 	UnverifiedItemIdentifier string
+	// Proof is the evidence of a queued job for the item it creates. nil means
+	// that an interrupted upload cannot be continued. It is runtime state and
+	// describes one video, so runs with several videos ignore it.
+	Proof *UploadProof
+	// claimed is the item among the programs of this computer; see claimItem.
+	claimed ports.ItemClaim
+	// KeepAs is the ID of a queued job. What it has downloaded of a video that its
+	// site deletes after some time is kept for its next attempt; "" keeps nothing.
+	// LastAttempt, when set, tells at the end of a failed run that there will not be
+	// one. Both are runtime state.
+	KeepAs      string
+	LastAttempt func() bool
 
+	// position and of number the video in a run of several.
+	position, of int
 	// link stands for the video across attempts, see linkOf.
 	link string
+	// approach, when set, is called before the site of the video is contacted. Its
+	// error ends the video.
+	approach func(ctx context.Context) error
+	// probed is the metadata of the video when it was read a moment ago.
+	probed *probedInfo
+	// again looks at the video's own item without searching for others.
+	again bool
 	// maxDownload stops a download of unknown size when its directory grows
 	// beyond this many bytes; 0 means no limit.
 	maxDownload uint64
 	// claim is the room the video holds, see Archiver.extraRoom.
 	claim *claim
+	// lasting marks a video that its site deletes after some time, and kept is the
+	// download that an earlier attempt has made of it, or nil.
+	lasting bool
+	kept    *keptDownload
+	// closed says that the video is not for everybody. Only then may its login be
+	// used for what belongs to it.
+	closed bool
 }
 
 // Archive processes every video behind url and reports the outcome of each.
@@ -142,15 +195,16 @@ func (a *Archiver) Archive(ctx context.Context, url string, opts Options) (Repor
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	entries, err := a.Resolver.Entries(ctx, url, opts.Fetch)
+	opts.Visit = a.visit(opts)
+	entries, login, err := a.list(ctx, url, opts)
 	if err != nil {
 		return Report{}, fmt.Errorf("resolve %s: %w", url, err)
 	}
-	if len(entries) > 1 && opts.Collection == "" {
+	if len(entries) > 1 && opts.Collection == "" && !opts.DryRun {
 		return Report{}, ErrCollectionRequired
 	}
 	opts.Meta = normalizeMeta(opts.Meta)
-	return a.runAll(ctx, url, entries, opts)
+	return a.runAll(ctx, url, entries, login, opts)
 }
 
 // ArchiveMany archives the videos behind every link as one run: the pause
@@ -159,93 +213,159 @@ func (a *Archiver) Archive(ctx context.Context, url string, opts Options) (Repor
 // for: one that cannot be resolved gets a failed (or blocked) result and the
 // run goes on, and one that adds no video gets a result with the reason. After
 // a bot check while resolving, the remaining links are not contacted. More
-// than one video in total requires a collection.
-func (a *Archiver) ArchiveMany(ctx context.Context, urls []string, opts Options) (Report, error) {
-	jobs, videos, err := a.resolveAll(ctx, urls, opts)
+// than one video in total requires a collection, unless it is a dry run.
+//
+// With opts.Proof, the item of an interrupted upload is looked at before the
+// link, see resume.
+func (a *Archiver) ArchiveMany(ctx context.Context, urls []string, opts Options) (report Report, err error) {
+	defer func() { a.dropKept(ctx, opts, report) }()
+	opts.Visit = a.visit(opts)
+	identifier := opts.Proof.item()
+	if len(urls) != 1 || identifier == "" {
+		return a.archiveLinks(ctx, urls, opts)
+	}
+	earlier := Result{URL: urls[0]}
+	own, done := a.resume(ctx, &earlier, identifier, opts)
+	if done {
+		return Report{Results: []Result{earlier}}, ctx.Err()
+	}
+	delivered := slices.ContainsFunc(opts.Proof.Journal.Files, func(f domain.SentFile) bool {
+		return domain.IsMediaFile(f.Name) && (f.Accepted || f.Listed)
+	})
+	report, err = a.archiveLinks(ctx, urls, opts)
+	if len(report.Results) != 1 || !errors.Is(report.Results[0].Err, domain.ErrUnavailable) {
+		return report, err
+	}
+	switch result := &report.Results[0]; {
+	case own.playable():
+		// The video is safe, and nobody can fetch its side files any more.
+		*result = a.finished(opts, &earlier)
+	case delivered:
+		result.Err = fmt.Errorf("%w; now it cannot be sent again: %w", domain.ErrUploadLost, result.Err)
+	}
+	return report, err
+}
+
+// archiveLinks archives the videos behind the links.
+func (a *Archiver) archiveLinks(ctx context.Context, urls []string, opts Options) (Report, error) {
+	opts.Meta = normalizeMeta(opts.Meta)
+	list, err := a.resolveAll(ctx, urls, opts)
 	if err != nil {
 		return Report{}, err
 	}
-	if videos > 1 && opts.Collection == "" {
+	if list.videos > 1 && opts.Collection == "" && !opts.DryRun {
 		return Report{}, ErrCollectionRequired
 	}
-	opts.Meta = normalizeMeta(opts.Meta)
-	return a.runJobs(ctx, jobs, opts)
+	report, err := a.runJobs(ctx, list.jobs, list.blocked, opts)
+	report.Unseen, report.Lists, report.Taken = list.unseen, list.lists, list.videos
+	return report, err
 }
 
 // archiveOne runs the full pipeline for one video.
 func (a *Archiver) archiveOne(ctx context.Context, entry ports.Entry, opts Options) Result {
-	res := Result{URL: entry.URL}
+	res := Result{URL: entry.URL, StartedAt: entry.StartedAt}
 	a.emit(opts, EventChecking, &res)
 
-	quick := domain.Info{ID: entry.ID, Extractor: entry.Extractor, WebpageURL: entry.URL, Title: entry.Title}
-	first := firstLook{identifier: a.Items.Identifier(quick), uploads: a.items.count()}
+	quick := quickInfo(entry)
+	if err := checkName(a.Items, quick); err != nil {
+		return res.fail(err)
+	}
+	first := firstLook{identifier: a.Items.Identifier(quick), stream: quick.StreamID, uploads: a.items.count()}
 	var done bool
-	first.item, done = a.lookup(ctx, &res, quick, opts)
+	if !a.absent.take(entry.URL, first.uploads) {
+		first.item, done = a.lookup(ctx, &res, quick, opts)
+	}
 	// The listing may name another extractor than the video's metadata, so
 	// only the full metadata settles whose identifier it is.
-	first.conflict = done && errors.Is(res.Err, domain.ErrIdentifierTaken)
+	first.conflict = done && needsPage(res.Err)
 	if done && !first.conflict {
 		return res
 	}
-	res = Result{URL: entry.URL}
-	if !opts.DryRun {
-		if err := a.checkKeys(ctx); err != nil {
-			return res.fail(err)
-		}
+	res = Result{URL: entry.URL, StartedAt: entry.StartedAt}
+	if err := a.notElsewhere(entry, first.identifier, opts); err != nil {
+		return res.fail(err)
+	}
+	opts.kept = a.downloaded(opts, entry.ID)
+	if err := a.checkServer(ctx, opts); err != nil {
+		return res.fail(err)
 	}
 
-	info, err := a.Resolver.Probe(ctx, entry.URL, opts.Fetch)
+	info, decision, err := a.describe(ctx, &res, &opts)
 	if err != nil {
-		return res.fail(fmt.Errorf("read metadata: %w", err))
+		return res.fail(err)
 	}
-	res.Identifier = a.Items.Identifier(info)
-	res.Title = info.Title
-	item, free, ok := a.takeItem(ctx, &res, info, opts, first)
+	item, free, ok := a.takeItem(ctx, &res, info, &opts, first)
 	if !ok {
 		return res
 	}
 	defer free()
-	if err := checkPolicy(info, opts); err != nil {
+	if err := checkStream(info); err != nil {
 		return res.fail(err)
 	}
-	if opts.DryRun {
-		res.Status = StatusPlanned
-		res.Metadata = a.Items.Metadata(info, opts.Collection, opts.Meta)
-		res.Plan = PlanExtras(info, opts.Comments, opts.Chat)
-		return res
+	if decision.Action == access.KeepPrivate {
+		if kept, err := a.kept(ctx, &res); err != nil || kept {
+			return res.fail(cmp.Or(err, domain.ErrKeptPrivate))
+		}
 	}
-	out := a.transferInRoom(ctx, res, info, opts, item.files)
+	if opts.DryRun {
+		return a.plan(ctx, res, info, opts)
+	}
+	return a.send(ctx, res, info, opts, item)
+}
+
+// send transfers the video and learns from the answer whether the keys and the collection
+// can be used.
+func (a *Archiver) send(ctx context.Context, res Result, info domain.Info, opts Options, item existingState) Result {
+	changes := a.keyChanges()
+	out := a.transferInRoom(ctx, res, info, opts, item)
+	if a.refusedOldKeys(changes, out.Err) {
+		return out.fail(fmt.Errorf("%w: %v", errKeysReplaced, out.Err))
+	}
 	out.Err = a.noteRefusal(out.Err, !item.found)
 	return out
 }
 
-// checkPolicy applies the archiving rules that depend on the video's state.
-func checkPolicy(info domain.Info, opts Options) error {
-	switch info.LiveStatus {
-	case "is_live", "is_upcoming", "post_live":
-		return fmt.Errorf("%w (%s)", ErrLiveNotFinished, info.LiveStatus)
+// plan says what a run would archive.
+func (a *Archiver) plan(ctx context.Context, res Result, info domain.Info, opts Options) Result {
+	res.Status = StatusPlanned
+	res.Metadata = a.Items.Metadata(info, opts.Collection, opts.Meta)
+	res.Plan = PlanExtras(info, opts.Comments, opts.Chat)
+	res.Duration = time.Duration(info.Duration * float64(time.Second))
+	// A size that makes no sense is reported by the download.
+	res.Size, _ = info.EstimatedSize()
+	if err := a.checkRoom(ctx, info, opts); err != nil {
+		return res.fail(err)
 	}
-	return checkAccessPolicy(info, opts)
+	return res
 }
 
-func checkAccessPolicy(info domain.Info, opts Options) error {
-	switch info.Availability {
-	case "private", "needs_auth":
-		return domain.ErrAccessUnverified
-	case "subscriber_only", "premium_only":
-		if opts.RequirePublicAvailability || !opts.IncludeMembersOnly {
-			return fmt.Errorf("%w (%s)", domain.ErrMembersOnly, info.Availability)
-		}
-	case "public":
-	default:
-		if opts.RequirePublicAvailability {
-			return domain.ErrAccessUnverified
-		}
+// needsPage reports an answer of the archive that only the page of the video can
+// settle.
+func needsPage(err error) bool {
+	return errors.Is(err, domain.ErrIdentifierTaken) || errors.Is(err, domain.ErrItemUncertain) || errors.Is(err, errOneStream)
+}
+
+// describe finds out what the video is and whether it may be archived. The site is
+// asked, unless an earlier attempt of the job has downloaded the video: the site may
+// have deleted it since.
+func (a *Archiver) describe(ctx context.Context, res *Result, opts *Options) (domain.Info, access.Decision, error) {
+	if opts.kept == nil {
+		return a.look(ctx, res, opts)
 	}
-	if info.AgeLimit >= 18 && opts.Fetch.CookiesFile == "" {
-		return domain.ErrAgeRestricted
+	return a.recall(ctx, res, opts)
+}
+
+// checkServer looks for problems that every video would meet, before the site of this
+// one is asked. A video that is on the disk already needs no room there, and gives
+// some back when it is done.
+func (a *Archiver) checkServer(ctx context.Context, opts Options) error {
+	if opts.DryRun {
+		return nil
 	}
-	return nil
+	if err := a.checkKeys(ctx); err != nil || opts.kept != nil {
+		return err
+	}
+	return a.checkDisk()
 }
 
 // transfer downloads, scrubs, uploads, verifies and deletes one video with what
@@ -255,141 +375,71 @@ func (a *Archiver) transfer(
 	res *Result,
 	opts Options,
 	base string,
-	existingFiles []string,
-) Result {
-	dir, err := createTransferDir(base)
+	existing existingState,
+) (out Result) {
+	opts.Visit = a.visit(opts)
+	dir, err := a.openTransferDir(base, opts)
 	if err != nil {
 		return res.fail(fmt.Errorf("create work directory: %w", err))
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-
-	a.emit(opts, EventDownloading, res)
-	dl, err := a.download(ctx, res.URL, dir, opts)
+	defer func() { dir.close(ctx, out, opts) }()
+	dl, decision, err := a.capture(ctx, res, dir, opts)
 	if err != nil {
 		return res.fail(err)
 	}
-	if err := a.checkDownloadedPolicy(dl.Info, res.Identifier, opts); err != nil {
-		return res.fail(fmt.Errorf("check downloaded metadata: %w", err))
-	}
-	if err := a.scrubInfoFiles(dir, dl.Files); err != nil {
-		return res.fail(err)
-	}
-	if err := a.addExtras(ctx, res, &dl, dir, opts); err != nil {
+	opts.closed = decision.Audience.Restricted()
+	if err := a.addExtras(ctx, res, &dl, dir.path, opts); err != nil {
 		return res.fail(err)
 	}
 	item := domain.Item{Identifier: res.Identifier, Files: dl.Files,
 		Metadata: withNotes(a.Items.Metadata(dl.Info, opts.Collection, opts.Meta), res.Extras, opts.Comments.Mode)}
 	res.Metadata = item.Metadata
-	return a.publish(ctx, res, opts, item, existingFiles, originOf(a.published(dl.Info, opts), opts.link))
+	if decision.Action != access.Publish {
+		return a.keep(ctx, res, opts, item, dl.Info, decision)
+	}
+	return a.publish(ctx, res, opts, item, existing, dl.Info)
 }
 
-// publish uploads the files of item that are not in existingFiles, and
-// verifies the item. video is what its content came from.
-func (a *Archiver) publish(
-	ctx context.Context,
-	res *Result,
-	opts Options,
-	item domain.Item,
-	existingFiles []string,
-	video origin,
-) Result {
-	uploadItem := item
-	uploadItem.Files = withoutNames(item.Files, existingFiles)
-	release, err := a.acquireUpload(ctx)
-	if err != nil {
-		return res.fail(err)
-	}
-	// Reserve the full upload charge before sending bytes, including on failure.
-	uploadBytes, measureErr := filesSize(uploadItem.Files)
-	if measureErr != nil {
-		measureErr = fmt.Errorf("measure upload data: %w", measureErr)
-	}
-	if err := a.charge(ctx, uploadBytes, false, measureErr); err != nil {
-		release()
-		return res.fail(err)
-	}
-	a.emit(opts, EventUploading, res)
-	if len(uploadItem.Files) > 0 {
-		err = a.upload(ctx, uploadItem)
-	}
-	release()
-	if err != nil {
-		a.items.finished(res.Identifier, video, err)
-		return res.fail(fmt.Errorf("upload: %w", err))
-	}
-	a.emit(opts, EventVerifying, res)
-	err = a.Store.Verify(ctx, item)
-	a.items.finished(res.Identifier, video, err)
-	if err != nil {
-		return res.fail(fmt.Errorf("verify upload: %w", err))
-	}
-	res.Status = StatusDone
-	res.ItemURL = itemURL(res.Identifier)
-	a.emit(opts, EventDone, res)
-	return *res
-}
-
-// withoutNames returns the files whose names are not in uploaded.
-func withoutNames(files []domain.File, uploaded []string) []domain.File {
-	left := make([]domain.File, 0, len(files))
-	for _, file := range files {
-		if !slices.Contains(uploaded, file.Name) {
-			left = append(left, file)
+// capture downloads the video, decides about it with what the site said meanwhile and
+// removes private data. What an earlier attempt has downloaded is judged again, too.
+func (a *Archiver) capture(
+	ctx context.Context, res *Result, dir transferDir, opts Options,
+) (dl ports.Download, decision access.Decision, err error) {
+	if opts.kept != nil {
+		dl = opts.kept.files
+	} else {
+		a.emit(opts, EventDownloading, res)
+		if dl, err = a.download(ctx, res.URL, dir.path, opts); err != nil {
+			opts.Visit.Failed(ctx, res.URL, err)
+			return dl, decision, err
 		}
 	}
-	return left
-}
-
-func (a *Archiver) upload(ctx context.Context, item domain.Item) error {
-	if a.Budget == nil {
-		return a.Store.Upload(ctx, item)
+	if decision, err = a.settle(ctx, res, opts, dl.Info); err != nil {
+		return dl, decision, fmt.Errorf("check downloaded metadata: %w", err)
 	}
-	store, ok := a.Store.(ports.RetryAccountingArchive)
-	if !ok {
-		return errors.New("archive store does not support upload retry accounting")
+	if opts.kept != nil {
+		return dl, decision, nil // it was cleaned before it was kept
 	}
-	return store.UploadWithRetryCharge(ctx, item, func(ctx context.Context, n int64) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	if err := a.scrubInfoFiles(dir.path, dl.Files); err != nil {
+		return dl, decision, err
+	}
+	if dir.lasting {
+		if err := noteDownload(dir.path, dl, decision.Audience); err != nil {
+			a.Warn(fmt.Sprintf("the download is not kept for another attempt: %v", err))
 		}
-		return a.charge(ctx, n, false, nil)
-	})
+	}
+	return dl, decision, nil
 }
 
-func createTransferDir(base string) (string, error) {
+func (a *Archiver) createTransferDir(base string) (dir string, remove func() error, err error) {
+	if a.Dirs != nil {
+		return a.Dirs.Create(base)
+	}
 	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return os.MkdirTemp(base, "yt2aorg-")
-}
-
-func (a *Archiver) checkDownloadedPolicy(info domain.Info, identifier string, opts Options) error {
-	if !opts.RequirePublicAvailability {
-		return nil
-	}
-	if a.Items.Identifier(info) != identifier {
-		return fmt.Errorf("%w: downloaded metadata identity changed", domain.ErrAccessUnverified)
-	}
-	return checkPolicy(info, opts)
-}
-
-// acquireUpload waits for an upload slot (threads.uploads) and returns the
-// function that frees it.
-func (a *Archiver) acquireUpload(ctx context.Context) (func(), error) {
-	a.uploadOnce.Do(func() {
-		if a.Uploads > 0 {
-			a.uploadSem = make(chan struct{}, a.Uploads)
-		}
-	})
-	if a.uploadSem == nil {
-		return func() {}, nil
-	}
-	select {
-	case a.uploadSem <- struct{}{}:
-		return func() { <-a.uploadSem }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	dir, err = os.MkdirTemp(base, "yt2aorg-")
+	return dir, func() error { return os.RemoveAll(dir) }, err
 }
 
 // scrubInfoFiles rewrites every info.json in place without private data. Files
@@ -494,8 +544,14 @@ func filesSize(files []domain.File) (int64, error) {
 	return total, nil
 }
 
-// emit sends an event when a handler is set.
+// emit reports a step of one video.
 func (a *Archiver) emit(opts Options, kind EventKind, res *Result) {
+	a.announce(opts, Event{Kind: kind, URL: res.URL, Identifier: res.Identifier, Title: res.Title,
+		Position: opts.position, Of: opts.of})
+}
+
+// announce sends an event when a handler is set.
+func (a *Archiver) announce(opts Options, event Event) {
 	handler := opts.OnEvent
 	if handler == nil {
 		handler = a.OnEvent
@@ -503,33 +559,21 @@ func (a *Archiver) emit(opts Options, kind EventKind, res *Result) {
 	if handler != nil {
 		a.eventMu.Lock()
 		defer a.eventMu.Unlock()
-		handler(Event{Kind: kind, URL: res.URL, Identifier: res.Identifier, Title: res.Title})
+		handler(event)
 	}
+}
+
+// Warn reports what a tool left out of a run, through OnEvent.
+func (a *Archiver) Warn(detail string) {
+	if a.OnEvent == nil {
+		return
+	}
+	a.eventMu.Lock()
+	defer a.eventMu.Unlock()
+	a.OnEvent(Event{Kind: EventWarning, Detail: detail})
 }
 
 // itemURL returns the public page of an item.
 func itemURL(identifier string) string {
 	return "https://archive.org/details/" + identifier
-}
-
-// RandomPause returns a Pause function that waits a random duration between
-// minimum and maximum, or returns early when ctx is cancelled.
-func RandomPause(minimum, maximum time.Duration) func(context.Context) error {
-	return func(ctx context.Context) error {
-		d := minimum
-		if maximum > minimum {
-			d += rand.N(maximum - minimum) // #nosec G404 -- jitter, not security
-		}
-		if d <= 0 {
-			return ctx.Err()
-		}
-		timer := time.NewTimer(d)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return nil
-		}
-	}
 }

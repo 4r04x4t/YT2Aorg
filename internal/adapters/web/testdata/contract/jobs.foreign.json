@@ -1,0 +1,19 @@
+{
+  "role": "user",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs/000000000000000000000000005eed04",
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "not_found",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/filelock"
 )
 
 func lockUsage(ctx context.Context, path string) (func() error, error) {
@@ -26,13 +28,13 @@ func lockUsage(ctx context.Context, path string) (func() error, error) {
 		if err := ctx.Err(); err != nil {
 			return closeWithError(err)
 		}
-		locked, err := tryLockUsage(file)
+		locked, err := filelock.TryLock(file)
 		if err != nil {
 			return closeWithError(fmt.Errorf("lock data cap usage: %w", err))
 		}
 		if locked {
 			return func() error {
-				return errors.Join(unlockUsage(file), file.Close())
+				return errors.Join(filelock.Unlock(file), file.Close())
 			}, nil
 		}
 		select {

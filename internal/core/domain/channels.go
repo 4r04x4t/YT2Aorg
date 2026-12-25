@@ -15,6 +15,9 @@ const (
 // ChannelOptions is the immutable observer policy snapshotted with each
 // channel registration.
 type ChannelOptions struct {
+	// Name is what the channel calls itself. It is only shown to the user, and
+	// is no setting: the server finds it out and keeps it up to date.
+	Name       string        `json:"name,omitempty"`
 	Sections   []string      `json:"sections,omitempty"`
 	Interval   time.Duration `json:"interval,omitempty"`
 	Cron       string        `json:"cron,omitempty"`
@@ -68,6 +71,8 @@ type ChannelObservation struct {
 	PublishedAt  time.Time
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// Job is the state of the latest job for the video. Only ChannelDesk.Videos sets it.
+	Job JobState
 }
 
 // ChannelFilter selects registered channels.

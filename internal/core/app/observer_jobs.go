@@ -45,10 +45,12 @@ func (s *channelScan) enqueue(
 	job, err := s.observer.Jobs.Enqueue(ctx, domain.Job{
 		URL: s.address(video),
 		Options: domain.JobOptions{
+			Title:      s.jobTitle(video, info),
 			Collection: s.channel.Collection,
 			Fetch:      s.observer.Fetch,
 			Chat:       s.channel.Options.Chat.Or(s.observer.Chat),
 			Comments:   s.channel.Options.Comments.Or(s.observer.Comments),
+			Source:     s.channel.ID,
 		},
 		Kind: want.kind, UserID: s.channel.UserID, ChatID: s.channel.ChatID,
 		NotBefore: want.notBefore,
@@ -63,6 +65,16 @@ func (s *channelScan) enqueue(
 	s.report.Queued++
 	countDaily(&s.channel, want.size)
 	return job, s.save(ctx)
+}
+
+// jobTitle names the video for the messages to the user, who did not ask for this
+// one: the link of a Twitch video does not say whose it is.
+func (s *channelScan) jobTitle(video domain.ChannelObservation, info domain.Info) string {
+	title := CleanTitle(first(info.Title, video.Title))
+	if s.twitch != nil && title != "" {
+		return s.twitch.login + ": " + title
+	}
+	return title
 }
 
 // adapt gives an existing job that has not started the timing of this video. A
@@ -85,8 +97,8 @@ func (s *channelScan) adapt(ctx context.Context, previous, job domain.Job, want 
 }
 
 // latestJob returns the newest job for exactly this address, or a zero job. A
-// job of another user that was cancelled or failed is passed over: it says
-// nothing about what this channel's owner wants.
+// job of another user that was cancelled, failed or waits for their login is passed
+// over: it says nothing about what this channel's owner wants.
 func (s *channelScan) latestJob(ctx context.Context, url string) (domain.Job, error) {
 	const limit = 200
 	for offset := 0; ; offset += limit {
@@ -96,7 +108,7 @@ func (s *channelScan) latestJob(ctx context.Context, url string) (domain.Job, er
 			return domain.Job{}, err
 		}
 		for _, job := range jobs {
-			if job.URL == url && (s.ownJob(job) || job.State != domain.JobCancelled && job.State != domain.JobFailed) {
+			if job.URL == url && (s.ownJob(job) || !personalOutcome(job.State)) {
 				return job, nil
 			}
 		}
@@ -104,6 +116,11 @@ func (s *channelScan) latestJob(ctx context.Context, url string) (domain.Job, er
 			return domain.Job{}, nil
 		}
 	}
+}
+
+// personalOutcome reports a state that concerns only the user of a job.
+func personalOutcome(state domain.JobState) bool {
+	return state == domain.JobCancelled || state == domain.JobFailed || state == domain.JobNeedsSession
 }
 
 // videoJob returns the newest job that matters for a video. One that ended
@@ -126,6 +143,8 @@ func (s *channelScan) finishedByJob(ctx context.Context, job domain.Job) (bool, 
 	switch {
 	case job.State == domain.JobCancelled:
 		return true, nil
+	case job.State == domain.JobSkipped && job.ErrorKind == keptPrivateKind:
+		return true, nil // it is in the private folder
 	case job.Kind == domain.JobVideo:
 		return job.State == domain.JobDone || job.State == domain.JobFailed, nil
 	case job.State != domain.JobDone:
@@ -145,4 +164,36 @@ func (s *channelScan) finishedByJob(ctx context.Context, job domain.Job) (bool, 
 		}
 	}
 	return false, nil
+}
+
+// resumeRecording deals with a recording that failed after it had archived a part of
+// the stream. Only its own job can add the rest, which the recorder takes from the
+// finished video. The job gets one more try when the stream is over; when that fails
+// too, the message about the job tells the user. settled means that the video needs
+// nothing else.
+func (s *channelScan) resumeRecording(
+	ctx context.Context,
+	video domain.ChannelObservation,
+	info domain.Info,
+	job domain.Job,
+) (settled bool, err error) {
+	if job.Kind != domain.JobLive || job.State != domain.JobFailed || !s.ownJob(job) {
+		return false, nil
+	}
+	if sent, err := sentPart(ctx, s.observer.Jobs, job); err != nil || !sent {
+		return false, err
+	}
+	var end time.Time // of the stream, when the site tells
+	if info.ReleaseTimestamp > 0 && info.Duration > 0 {
+		end = time.Unix(info.ReleaseTimestamp, 0).Add(time.Duration(info.Duration * float64(time.Second)))
+	}
+	if job.UpdatedAt.After(maxTime(end, video.UpdatedAt)) {
+		s.report.Skipped++
+		return true, s.record(ctx, video, s.dealtWith(video, info)) // it has had that try
+	}
+	if err := s.observer.Jobs.Retry(ctx, job.ID, s.observer.now()); err != nil {
+		return false, err
+	}
+	s.report.Queued++
+	return true, s.record(ctx, video, ports.ObservationLive)
 }

@@ -20,11 +20,24 @@ func (d *Dispatcher) finishRun(ctx context.Context, job domain.Job, run jobRun, 
 		return nil
 	}
 	result := run.result(job.URL)
+	d.pauseAfterExtras(ctx, job, result)
+	if result.botChecked() {
+		// After the job itself is stored, so that it counts as one that waits.
+		defer d.tellPause(ctx, job.URL)
+	}
 	if result.MadeProgress {
 		job.Attempts = 0 // the next failure is the first of a new series
 	}
 	if settled(result) || (ctx.Err() == nil && leaseErr == nil) {
-		return d.finish(ctx, job, result)
+		var pending *UploadPendingError
+		if errors.As(result.Err, &pending) {
+			return d.awaitArchive(ctx, job, result, pending.RetryAt)
+		}
+		err := d.finish(ctx, job, result)
+		if err == nil && run.stored != nil && (result.Status == StatusDone || errors.Is(result.Err, domain.ErrKeptPrivate)) {
+			run.stored(context.WithoutCancel(ctx))
+		}
+		return err
 	}
 	if ctx.Err() != nil {
 		return d.releaseCancelled(ctx, job)
@@ -66,13 +79,16 @@ func settled(result Result) bool {
 
 func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) error {
 	leased := job
+	d.noteCollection(job, result)
 	job.Identifier = first(result.Identifier, job.Identifier)
 	job.ItemURL = first(result.ItemURL, job.ItemURL)
 	job.ErrorKind = jobErrorKind(result.Err)
 	job.ErrorMessage = safeJobError(job, result.Err, d.RuntimeFetch)
-	d.pauseAfterExtras(ctx, job, result)
 	if wait, ok := d.planStreamWait(&job, leased.ErrorKind, result.Err); ok {
 		return d.waitForStream(ctx, job, wait)
+	}
+	if waits, err := d.waitForServer(ctx, job, result.Err); waits {
+		return err
 	}
 
 	switch {
@@ -85,9 +101,8 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		job.State = domain.JobDone
 		d.noteExtras(&job, result)
 		return d.complete(ctx, &job)
-	case blockedConfiguredMembersOnly(job, result):
-		job.State = domain.JobBlocked
-		return d.complete(ctx, &job)
+	case errors.Is(result.Err, domain.ErrSessionNeeded):
+		return d.needsSession(ctx, job, result.Err)
 	case result.Status == StatusSkipped:
 		job.State = domain.JobSkipped
 		return d.complete(ctx, &job)
@@ -95,7 +110,7 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 		return d.finishDataCap(ctx, job, result.Err)
 	case result.Status == StatusBlocked && errors.Is(result.Err, domain.ErrBotCheck):
 		return d.handleBotCheck(ctx, job, requeuedKind(leased, job.ErrorKind))
-	case result.Status == StatusBlocked:
+	case result.Status == StatusBlocked, tooLarge(job, result):
 		job.State = domain.JobBlocked
 		return d.complete(ctx, &job)
 	case result.Status == StatusFailed && result.Err == nil:
@@ -110,6 +125,28 @@ func (d *Dispatcher) finish(ctx context.Context, job domain.Job, result Result) 
 	}
 	job.ErrorKind = requeuedKind(leased, job.ErrorKind)
 	return d.retry(ctx, job)
+}
+
+// waitForServer puts a job back that met a problem of the server and not of its video.
+// That uses up no attempt.
+func (d *Dispatcher) waitForServer(ctx context.Context, job domain.Job, cause error) (waits bool, err error) {
+	if problem, ok := serverProblemOf(cause); ok {
+		return true, d.hold(ctx, job, problem)
+	}
+	if errors.As(cause, new(*ItemBusyError)) {
+		return true, d.deferJob(ctx, job, d.now().Add(itemBusyRecheck))
+	}
+	var taken *roomTakenError
+	if errors.As(cause, &taken) {
+		return true, d.deferJob(ctx, job, d.now().Add(roomRecheck))
+	}
+	return false, nil
+}
+
+// tooLarge reports a video that does not fit the disk. Trying again soon would only
+// read its page again. A recording is different: its uploads make room.
+func tooLarge(job domain.Job, result Result) bool {
+	return job.Kind != domain.JobLive && errors.Is(result.Err, domain.ErrNeedsSpace)
 }
 
 // finishDataCap defers a job to the next period, unless even an unused period
@@ -164,15 +201,18 @@ func DataCapNeed(message string) (need, dataCap int64, ok bool) {
 	return need, dataCap, err == nil
 }
 
-func blockedConfiguredMembersOnly(job domain.Job, result Result) bool {
-	return result.Status == StatusSkipped && errors.Is(result.Err, domain.ErrMembersOnly) &&
-		job.Options.IncludeMembersOnly
+// DataCapLeft returns the numbers in the message of a video that the rest of the current
+// period does not suffice for.
+func DataCapLeft(message string) (need, left int64, ok bool) {
+	_, text, _ := strings.Cut(message, domain.ErrDataCap.Error()+": ")
+	_, err := fmt.Sscanf(text, "need %d bytes, %d left", &need, &left)
+	return need, left, err == nil
 }
 
 // handleBotCheck pauses the site and queues the job again as requeueKind, or
 // blocks it when its attempts are used up.
 func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job, requeueKind string) error {
-	until := d.botCheckRetryAt(job.Attempts)
+	until := d.botCheckRetryAt(job.URL, job.Attempts)
 	if job.Attempts >= d.maxAttempts() {
 		job.State = domain.JobBlocked
 		d.pauseSite(ctx, job.URL, until)
@@ -189,12 +229,19 @@ func (d *Dispatcher) handleBotCheck(ctx context.Context, job domain.Job, requeue
 			return errors.Join(fmt.Errorf("prepare bot-check recovery: %w", err), failErr)
 		}
 		if changed {
-			job.Options = options.Durable()
+			job.Options = keepUploadProof(options.Durable(), job.Options)
 		}
 	}
 	d.pauseSite(ctx, job.URL, until)
 	job.ErrorKind = requeueKind
 	return d.failAt(ctx, job, until)
+}
+
+// tellPause tells the users about the pause of the site behind raw.
+func (d *Dispatcher) tellPause(ctx context.Context, raw string) {
+	if until, paused := d.pausedUntil(raw); paused && until.After(d.now()) {
+		d.Pauses.paused(ctx, siteKey(raw), until)
+	}
 }
 
 func (d *Dispatcher) retry(ctx context.Context, job domain.Job) error {
@@ -209,18 +256,27 @@ func (d *Dispatcher) failAt(ctx context.Context, job domain.Job, retryAt time.Ti
 		return err
 	}
 	d.logJobState(job, domain.JobQueued)
+	d.tellLongWait(ctx, job, retryAt)
 	return nil
 }
 
 func (d *Dispatcher) deferJob(ctx context.Context, job domain.Job, notBefore time.Time) error {
 	ctx, cancel := outcomeContext(ctx)
 	defer cancel()
-	err := d.persist(ctx, func(ctx context.Context) error { return d.Store.Defer(ctx, job, notBefore) })
-	if err != nil {
+	if err := d.putBack(ctx, job, notBefore); err != nil {
 		return err
 	}
-	d.logJobState(job, domain.JobQueued)
+	d.tellLongWait(ctx, job, notBefore)
 	return nil
+}
+
+// putBack releases job to the queue without using up an attempt.
+func (d *Dispatcher) putBack(ctx context.Context, job domain.Job, notBefore time.Time) error {
+	err := d.persist(ctx, func(ctx context.Context) error { return d.Store.Defer(ctx, job, notBefore) })
+	if err == nil {
+		d.logJobState(job, domain.JobQueued)
+	}
+	return err
 }
 
 func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
@@ -240,11 +296,12 @@ func (d *Dispatcher) complete(ctx context.Context, job *domain.Job) error {
 }
 
 // releaseCancelled makes a job runnable at once after a graceful stop. The
-// stop is not the job's fault, so it does not use up an attempt.
+// stop is not the job's fault, so it does not use up an attempt, and the job
+// keeps its place before those that waited behind it.
 func (d *Dispatcher) releaseCancelled(ctx context.Context, job domain.Job) error {
 	job.ErrorKind = requeuedKind(job, "cancelled")
 	job.ErrorMessage = context.Canceled.Error()
-	if err := ignoreLeaseLost(d.deferJob(ctx, job, d.now())); err != nil {
+	if err := ignoreLeaseLost(d.deferJob(ctx, job, job.NotBefore)); err != nil {
 		return fmt.Errorf("release cancelled job: %w", err)
 	}
 	return nil
@@ -261,8 +318,8 @@ func (d *Dispatcher) retryAt(attempt int) time.Time {
 	return d.now().Add(d.backoff(attempt))
 }
 
-func (d *Dispatcher) botCheckRetryAt(attempt int) time.Time {
-	delay := doubled(defaultSiteCooldown, maxSiteCooldown, attempt)
+func (d *Dispatcher) botCheckRetryAt(address string, attempt int) time.Time {
+	delay := doubled(siteRest(siteKey(address)), maxSiteCooldown, attempt)
 	return d.now().Add(min(delay+d.jitter(delay), maxSiteCooldown))
 }
 

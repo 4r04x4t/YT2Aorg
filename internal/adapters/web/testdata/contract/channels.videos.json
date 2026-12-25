@@ -1,0 +1,33 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/channels/UCExample0Channel0000000/videos?limit=50&offset=0",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "videos": [
+        {
+          "id": "EXAMPLE0012",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0012",
+          "title": "Snow on the hill",
+          "state": "pending",
+          "published_at": "2026-12-23T11:45:00Z",
+          "updated_at": "2026-12-23T11:50:00Z"
+        },
+        {
+          "id": "EXAMPLE0013",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0013",
+          "title": "Members' evening",
+          "state": "members_only",
+          "published_at": null,
+          "updated_at": "2026-12-22T20:00:00Z"
+        }
+      ],
+      "has_more": false
+    }
+  }
+}

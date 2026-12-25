@@ -16,6 +16,7 @@ import (
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // keyArchive answers CheckKeys with successive answers; the last repeats.
@@ -108,6 +109,58 @@ func TestArchiveKeyCheckOutcomes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRefusedUploadsOutweighTheKeyCheck covers a check that accepts keys which
+// uploads do not: the second refusal in a row settles it, an accepted upload
+// starts the count again. Each upload stands for one queued job.
+func TestRefusedUploadsOutweighTheKeyCheck(t *testing.T) {
+	refused := fmt.Errorf("put: %w", domain.ErrArchiveKeys)
+	for _, tt := range []struct {
+		name      string
+		uploads   []error
+		want      string
+		downloads int
+	}{
+		{"always refused", []error{refused, refused, refused, refused}, "[blocked blocked blocked blocked]", 2},
+		{"refused now and then", []error{refused, nil, refused, nil}, "[blocked done blocked done]", 4},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := bulkEnv(4)
+			a := e.archiver(t)
+			a.Store = &keyArchive{fakeArchive: e.archive, answers: []error{nil}, uploads: tt.uploads}
+			var got []Status
+			for _, entry := range e.resolver.entries[bulkURL] {
+				e.resolver.entries[entry.URL] = []ports.Entry{entry}
+				res := archiveLink(t, a, entry.URL, Options{})
+				if res.Status == StatusBlocked && !errors.Is(res.Err, domain.ErrArchiveKeys) {
+					t.Errorf("%s: %v, want rejected keys", entry.URL, res.Err)
+				}
+				got = append(got, res.Status)
+			}
+			if fmt.Sprint(got) != tt.want || len(e.downloader.downloaded) != tt.downloads {
+				t.Errorf("statuses = %v, downloads = %d; want %s and %d", got, len(e.downloader.downloaded), tt.want, tt.downloads)
+			}
+		})
+	}
+}
+
+// Uploads that run at the same time meet one mistake of the archive together, so
+// it counts once.
+func TestParallelRefusalsCountOnce(t *testing.T) {
+	e := newEnv()
+	a := e.archiver(t)
+	a.Store = &keyArchive{fakeArchive: e.archive, answers: []error{nil}}
+	for _, want := range []error{nil, nil, domain.ErrArchiveKeys} {
+		if err := a.checkKeys(t.Context()); !errors.Is(err, want) {
+			t.Fatalf("check = %v, want %v", err, want)
+		}
+		for range 3 {
+			if err := a.noteRefusal(domain.ErrArchiveKeys, false); !errors.Is(err, domain.ErrArchiveKeys) {
+				t.Fatalf("noteRefusal = %v, want the refusal", err)
+			}
+		}
 	}
 }
 

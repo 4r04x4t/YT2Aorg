@@ -92,3 +92,42 @@ func TestHasScheme(t *testing.T) {
 		})
 	}
 }
+
+// Share IDs name the account or device that copied the link. They must reach
+// neither the site nor the name of an item, and two copies of one link are the
+// same link.
+func TestParseDropsShareIDs(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://site.example/v/1?fbclid=IwAR0abc":              "https://site.example/v/1",
+		"https://site.example/v?id=7&fbclid=IwAR0abc&t=1%2C5":   "https://site.example/v?id=7&t=1%2C5",
+		"https://www.instagram.com/reel/Abc/?igsh=MXh5&igshid=": "https://www.instagram.com/reel/Abc/",
+		"https://m.soundcloud.com/a/b?si=0f1e&utm_source=x":     "https://m.soundcloud.com/a/b?utm_source=x",
+		// The name is only known to be a share ID on some sites.
+		"https://site.example/v?si=7":                "https://site.example/v?si=7",
+		"https://site.example/v?fbclids=7&FBCLID=1":  "https://site.example/v?fbclids=7",
+		"https://site.example/v?a=%zz&&b=%20#fbclid": "https://site.example/v?a=%zz&&b=%20#fbclid",
+	} {
+		got, err := Parse(raw)
+		if err != nil || got.Canonical != want {
+			t.Errorf("Parse(%q) = %q, %v; want %q", raw, got.Canonical, err, want)
+		}
+	}
+}
+
+// TestWithoutPersonalParts checks that only what names a person is removed, and
+// that every other link stays as it is.
+func TestWithoutPersonalParts(t *testing.T) {
+	for link, want := range map[string]string{ // #nosec G101 -- invented links
+		"https://user:pw@site.example/a?v=1":   "https://site.example/a?v=1",
+		"https://site.example/a?fbclid=x&v=1":  "https://site.example/a?v=1",
+		"https://site.example/a?igshid=x":      "https://site.example/a",
+		"https://site.example/a?si=x":          "https://site.example/a?si=x",
+		"https://soundcloud.com/a?si=x":        "https://soundcloud.com/a",
+		"https://site.example/a b|c?token=x#t": "https://site.example/a b|c?token=x#t",
+		"%zz://not a link":                     "%zz://not a link",
+	} {
+		if got := WithoutPersonalParts(link); got != want {
+			t.Errorf("WithoutPersonalParts(%q) = %q, want %q", link, got, want)
+		}
+	}
+}

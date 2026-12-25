@@ -84,7 +84,7 @@ func (s *mediaSite) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if filepath.Ext(name) == ".ts" {
 		time.Sleep(delay)
 	}
-	http.SetCookie(w, &http.Cookie{Name: "rotated", Value: "yes", Path: "/", MaxAge: 3600})
+	http.SetCookie(w, &http.Cookie{Name: "rotated", Value: "yes", Path: "/", MaxAge: 3600}) // #nosec G124 -- plain HTTP on loopback
 	if kind, ok := map[string]string{
 		".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml", ".vtt": "text/vtt",
 		".ts": "video/mp2t", ".xml": "application/rss+xml", ".gif": "image/gif",

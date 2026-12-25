@@ -3,8 +3,11 @@ package bot
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -44,14 +47,17 @@ func (b *Bot) Progress(ctx context.Context, job *domain.Job) error {
 
 func (b *Bot) progressText(lang string, job domain.Job) string {
 	if b.waiting(job) {
-		return b.waitingText(lang, job)
+		return aboutJob(job) + b.waitingText(lang, job.UserID, job)
 	}
 	key := string(job.State)
 	if job.Kind == domain.JobLive && job.State == domain.JobDownloading {
 		key = "recording"
 	}
-	return b.t(lang, "bot.progress."+key,
-		map[string]string{"name": botText(firstNonempty(job.Identifier, job.URL))})
+	name := botText(job.Identifier)
+	if job.Identifier == "" {
+		name = botURL(job.URL) // the user may want to open it
+	}
+	return b.t(lang, "bot.progress."+key, map[string]string{"name": name}) + b.recordingNote(lang, job)
 }
 
 // Complete implements ports.Notifier and ends the editable progress message
@@ -96,17 +102,18 @@ func messageGone(err error) bool {
 func (b *Bot) completionText(lang string, job domain.Job) string {
 	switch job.State {
 	case domain.JobDone:
-		return b.t(lang, "bot.done", map[string]string{"url": botURL(itemPage(job))}) + b.extrasResult(lang, job)
+		return b.t(lang, "bot.done", map[string]string{"url": botURL(app.ItemPage(job))}) +
+			b.recordingNote(lang, job) + b.extrasResult(lang, job)
 	case domain.JobCancelled:
-		return b.t(lang, "bot.cancelled")
-	case domain.JobSkipped, domain.JobBlocked:
-		return b.statusNote(lang, job)
+		return strings.TrimSpace(b.t(lang, "bot.cancelled") + "\n" + b.statusNote(lang, job.UserID, job))
+	case domain.JobSkipped, domain.JobBlocked, domain.JobNeedsSession:
+		return aboutJob(job) + b.statusNote(lang, job.UserID, job)
 	default:
-		return b.failedText(lang, job)
+		return aboutJob(job) + b.failedText(lang, job.UserID, job)
 	}
 }
 
-func (b *Bot) previewMessage(lang string, preview *telegramPreview) ports.TelegramMessage {
+func (b *Bot) previewMessage(lang string, preview *app.Preview) ports.TelegramMessage {
 	text := b.t(lang, "bot.preview", map[string]string{
 		"title":       botText(preview.Title),
 		"site":        botURL(preview.Site),
@@ -114,8 +121,18 @@ func (b *Bot) previewMessage(lang string, preview *telegramPreview) ports.Telegr
 		"size":        humanBytes(preview.Size),
 		"collection":  b.collectionText(lang, preview),
 		"video_count": strconv.Itoa(preview.VideoCount),
-		"streams":     string(preview.Options.Fetch.Mode()),
+		"streams":     b.t(lang, "bot.quality_"+string(preview.Options.Fetch.Mode())),
 	})
+	if preview.Links == 0 && len(preview.Entries) > 1 {
+		text = b.t(lang, "bot.preview_many", map[string]string{
+			"url":         botURL(preview.SourceURL),
+			"site":        botURL(preview.Site),
+			"first":       botText(firstNonempty(preview.Title, "-")),
+			"collection":  b.collectionText(lang, preview),
+			"video_count": strconv.Itoa(preview.VideoCount),
+			"streams":     b.t(lang, "bot.quality_"+string(preview.Options.Fetch.Mode())),
+		})
+	}
 	if preview.Links > 0 {
 		text = b.t(lang, "bot.list_preview", map[string]string{
 			"accepted":    strconv.Itoa(preview.LinksAccepted),
@@ -123,7 +140,7 @@ func (b *Bot) previewMessage(lang string, preview *telegramPreview) ports.Telegr
 			"size":        humanBytes(preview.Size),
 			"collection":  b.collectionText(lang, preview),
 			"video_count": strconv.Itoa(preview.VideoCount),
-			"streams":     string(preview.Options.Fetch.Mode()),
+			"streams":     b.t(lang, "bot.quality_"+string(preview.Options.Fetch.Mode())),
 		})
 	}
 	for _, note := range b.previewNotes(lang, preview) {
@@ -144,8 +161,8 @@ func (b *Bot) previewMessage(lang string, preview *telegramPreview) ports.Telegr
 
 // previewNotes tells what to know before archiving: what happens with streams,
 // and that a job will stop. A preview of several videos counts them.
-func (b *Bot) previewNotes(lang string, preview *telegramPreview) []string {
-	var streams, ended, unpublished []videoState
+func (b *Bot) previewNotes(lang string, preview *app.Preview) []string {
+	var streams, ended, closed []app.VideoState
 	for _, video := range preview.Videos {
 		if video.Kind == domain.JobLive {
 			streams = append(streams, video)
@@ -153,12 +170,12 @@ func (b *Bot) previewNotes(lang string, preview *telegramPreview) []string {
 		if video.JustEnded {
 			ended = append(ended, video)
 		}
-		if video.Warning != "" {
-			unpublished = append(unpublished, video)
+		if video.Access != "" {
+			closed = append(closed, video)
 		}
 	}
 	var notes []string
-	add := func(videos []videoState, several string, single func(videoState) string) {
+	add := func(videos []app.VideoState, several string, single func(app.VideoState) string) {
 		switch {
 		case len(videos) == 0:
 		case len(preview.Entries) > 1:
@@ -167,15 +184,22 @@ func (b *Bot) previewNotes(lang string, preview *telegramPreview) []string {
 			notes = append(notes, single(videos[0]))
 		}
 	}
-	add(streams, "bot.preview_streams", func(video videoState) string { return b.streamNote(lang, video) })
-	add(ended, "bot.preview_ended", func(videoState) string { return b.t(lang, "bot.preview_just_ended") })
-	add(unpublished, "bot.preview_unpublished", func(video videoState) string { return b.t(lang, video.Warning) })
-	return append(notes, b.extrasNotes(lang, preview)...)
+	add(streams, "bot.preview_streams", func(video app.VideoState) string { return b.streamNote(lang, video) })
+	add(ended, "bot.preview_ended", func(app.VideoState) string { return b.t(lang, "bot.preview_just_ended") })
+	add(closed, "bot.preview_closed", func(video app.VideoState) string { return b.t(lang, "access.note."+video.Access) })
+	for _, pause := range preview.Pauses {
+		notes = append(notes, b.t(lang, "bot.preview_paused", map[string]string{
+			"site": botURL(pause.Site), "time": b.timeLeft(lang, pause.Until),
+		}))
+	}
+	return slices.Concat(notes, b.archivedNotes(lang, preview), b.broadcastNotes(lang, preview), b.extrasNotes(lang, preview))
 }
 
 // streamNote tells what archiving does with a live or scheduled stream.
-func (b *Bot) streamNote(lang string, stream videoState) string {
+func (b *Bot) streamNote(lang string, stream app.VideoState) string {
 	switch {
+	case stream.FromNow:
+		return b.fromNowNote(lang, stream, "bot.preview_from_now")
 	case !stream.Upcoming:
 		return b.t(lang, "bot.preview_live")
 	case stream.StartsAt.IsZero():

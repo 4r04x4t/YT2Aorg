@@ -3,7 +3,7 @@ package wire
 import (
 	"context"
 	"errors"
-	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -11,8 +11,11 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/ytdlp"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 )
 
 // Check implements cli.Checker.
@@ -24,15 +27,17 @@ func (w *wiring) Check(ctx context.Context, paths config.Paths) ([]cli.CheckItem
 	}
 	m := w.tools(paths)
 	items = append(items,
-		w.toolItem(ctx, m, tools.YtDlp, "run `yt2aorg setup`"),
-		w.toolItem(ctx, m, tools.Deno, "run `yt2aorg setup` (YouTube needs Deno to solve its JavaScript challenges)"),
-		w.toolItem(ctx, m, tools.FFmpeg, ffmpegHint(w.sys.GOOS)),
-		w.keysItem(),
+		w.managedItem(ctx, m, tools.YtDlp),
+		w.managedItem(ctx, m, tools.Deno),
+		w.ffmpegItem(ctx, m, cfg),
+		w.testedKeysItem(ctx, cfg),
 		workDirItem(cfg, paths),
 	)
+	if cfg.Cookies != "" {
+		items = append(items, cookiesItem(cfg.Cookies))
+	}
 	if cfg.MaxWork > 0 {
-		items = append(items, cli.CheckItem{Name: "storage cap", OK: true, Optional: true,
-			Detail: fmt.Sprintf("largest download in progress: %s", cfg.MaxWork)})
+		items = append(items, storageCapItem(cfg))
 	}
 	if cfg.DataCap.Limit > 0 {
 		items = append(items, dataCapItem(ctx, cfg, paths))
@@ -41,6 +46,11 @@ func (w *wiring) Check(ctx context.Context, paths config.Paths) ([]cli.CheckItem
 		items = append(items, w.ramItem(cfg))
 	}
 	return items, nil
+}
+
+// storageCapItem shows the largest download that max_work allows.
+func storageCapItem(cfg config.Config) cli.CheckItem {
+	return explained(cli.CheckItem{Name: "storage cap", OK: true, Optional: true}, "check.storage_cap", "", "size", cfg.MaxWork.String())
 }
 
 // dataCapItem reports how much of the data cap this period has used; it
@@ -55,37 +65,45 @@ func dataCapItem(ctx context.Context, cfg config.Config, paths config.Paths) cli
 		return it
 	}
 	used := limit - remaining
-	it.Detail = fmt.Sprintf("%s of %s used this %s", config.ByteSize(used), cfg.DataCap.Limit, cfg.DataCap.Period) // #nosec G115 -- used is not negative
+	key, hint := "check.data_cap_"+string(cfg.DataCap.Period), ""
 	switch {
 	case remaining <= 0:
-		it.Hint = "the cap is used up; archiving resumes in the next period"
+		hint = "check.data_cap_hint"
 	case used >= limit-limit/5:
 		it.OK, it.Optional = false, true
-		it.Detail += " (80% reached)"
+		key += "_80"
 	default:
 		it.OK = true
 	}
-	return it
+	return explained(it, key, hint, "used", config.ByteSize(used).String(), "cap", cfg.DataCap.Limit.String()) // #nosec G115 -- used is not negative
 }
 
-// configItem reports whether config.yaml is valid.
+// configItem reports whether config.yaml is valid. A user without one has no
+// problem, but must not think that a file was read.
 func configItem(paths config.Paths, warning string, err error) cli.CheckItem {
 	it := cli.CheckItem{Name: "config file", OK: err == nil, Detail: paths.ConfigFile()}
 	switch {
 	case err != nil:
 		it.Detail = err.Error()
-		it.Hint = "fix the file, see docs/config.md"
+		return explained(it, "", "check.config_hint")
 	case warning != "":
 		it.Detail += " (" + warning + ")"
+	default:
+		if _, err := os.Stat(paths.ConfigFile()); errors.Is(err, os.ErrNotExist) {
+			return explained(it, "check.config_missing", "", "path", paths.ConfigFile())
+		}
 	}
 	return it
 }
 
 // toolItem reports one external tool.
-func (w *wiring) toolItem(ctx context.Context, m *tools.Manager, name, hint string) cli.CheckItem {
+func (w *wiring) toolItem(ctx context.Context, m *tools.Manager, name string) cli.CheckItem {
+	if item, ok := w.knownTools[name]; ok {
+		return item
+	}
 	t, err := m.Detect(ctx, name)
 	if err != nil {
-		return cli.CheckItem{Name: name, Detail: "not found", Hint: hint}
+		return explained(cli.CheckItem{Name: name}, "check.not_found", "")
 	}
 	detail := t.Version
 	if detail == "" {
@@ -94,62 +112,189 @@ func (w *wiring) toolItem(ctx context.Context, m *tools.Manager, name, hint stri
 	return cli.CheckItem{Name: name, OK: true, Detail: detail + "  " + t.Path}
 }
 
-// ffmpegHint lists how to install ffmpeg on goos.
-func ffmpegHint(goos string) string {
-	var cmds []string
-	for _, h := range tools.FFmpegHints(goos) {
-		cmds = append(cmds, h.Command)
+// managedItem reports yt-dlp or Deno, with the command that installs both here.
+func (w *wiring) managedItem(ctx context.Context, m *tools.Manager, name string) cli.CheckItem {
+	it, hint := w.toolItem(ctx, m, name), "check.setup_hint"
+	if it.OK {
+		return it
 	}
-	if len(cmds) == 0 {
-		return "install ffmpeg from https://ffmpeg.org/download.html"
+	if name == tools.Deno {
+		hint = "check.deno_hint"
 	}
-	return "install ffmpeg: " + strings.Join(cmds, "  or  ")
+	return explained(it, it.DetailKey, hint, "command", w.place().command("setup", "--skip-keys"))
 }
 
-// keysItem reports where the Internet Archive keys come from, never the keys.
-func (w *wiring) keysItem() cli.CheckItem {
-	it := cli.CheckItem{Name: "Internet Archive keys"}
-	creds, err := w.credentials()
-	switch {
-	case errors.Is(err, iarchive.ErrNoCredentials):
-		it.Detail = "not configured (needed to upload; dry runs work without)"
-		it.Hint = "run `yt2aorg setup`, or set IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY"
-	case err != nil:
-		it.Detail = err.Error()
-		it.Hint = "fix or recreate the file with `yt2aorg setup`"
+// joinsStreams reports whether downloads need ffmpeg to join video and audio.
+func joinsStreams(cfg config.Config) bool {
+	return domain.FetchOptions{Streams: domain.StreamMode(cfg.Streams)}.Mode() == domain.StreamsMux
+}
+
+// ffmpegItem reports ffmpeg. When streams stay separate, only live recordings
+// need it.
+func (w *wiring) ffmpegItem(ctx context.Context, m *tools.Manager, cfg config.Config) cli.CheckItem {
+	it := w.toolItem(ctx, m, tools.FFmpeg)
+	it.Optional = !joinsStreams(cfg)
+	if it.OK {
+		return it
+	}
+	why := ""
+	if it.Optional {
+		why = "_live"
+	}
+	// Several commands are a choice, not a list to run through.
+	switch commands := w.place().ffmpeg(); len(commands) {
+	case 0:
+		return explained(it, it.DetailKey, "check.ffmpeg_page"+why)
+	case 1:
+		return explained(it, it.DetailKey, "check.ffmpeg_hint"+why, "command", commands[0])
 	default:
-		it.OK = true
-		it.Detail = "from " + creds.Source
-		if creds.InsecureFile {
-			it.Detail += " (readable by other users: chmod 600 it)"
-		}
+		return explained(it, it.DetailKey, "check.ffmpeg_choice"+why, "commands", strings.Join(commands, "\n         "))
+	}
+}
+
+// explained gives it messages that are shown in the user's language. An empty
+// key keeps the text. Detail and Hint hold the English text.
+func explained(it cli.CheckItem, detailKey, hintKey string, args ...string) cli.CheckItem {
+	it.DetailKey, it.HintKey, it.Args = detailKey, hintKey, args
+	bundle, err := i18n.Load()
+	if err != nil {
+		return it // the shipped catalogs always load, see the tests of i18n
+	}
+	return translated(bundle, i18n.Fallback, it)
+}
+
+// translated returns it with the texts of lang where it has messages.
+func translated(bundle *i18n.Bundle, lang string, it cli.CheckItem) cli.CheckItem {
+	values := map[string]string{}
+	for i := 0; i+1 < len(it.Args); i += 2 {
+		values[it.Args[i]] = it.Args[i+1]
+	}
+	if it.DetailKey != "" {
+		it.Detail = bundle.T(lang, it.DetailKey, values)
+	}
+	if it.HintKey != "" {
+		it.Hint = bundle.T(lang, it.HintKey, values)
 	}
 	return it
 }
 
+// cookiesFileName names the readiness check of the cookies file.
+const cookiesFileName = "cookies file"
+
+// cookiesItem reports whether the configured cookies file can be used.
+func cookiesItem(path string) cli.CheckItem {
+	it := cli.CheckItem{Name: cookiesFileName, Detail: path}
+	abs, err := filepath.Abs(path)
+	if err == nil {
+		it.Detail = abs
+		err = ytdlp.CheckCookies(abs)
+	}
+	if err != nil {
+		it.Detail = err.Error()
+		return explained(it, "", "check.cookies_hint")
+	}
+	it.OK = true
+	return it
+}
+
+// testedKeysItem is keysItem after asking archive.org whether it accepts the
+// keys. Only a refusal makes them bad: an outage says nothing about them. Keys
+// that are missing or unreadable are not sent anywhere.
+func (w *wiring) testedKeysItem(ctx context.Context, cfg config.Config) cli.CheckItem {
+	it := w.keysItem(cfg)
+	creds, err := w.credentials()
+	if err != nil {
+		return it
+	}
+	client, err := w.archiveClient(creds, 0)
+	if err != nil {
+		return it
+	}
+	source := creds.Source
+	if creds.InsecureFile {
+		source += " (chmod 600)"
+	}
+	switch err := client.CheckKeys(ctx); {
+	case err == nil:
+		return it
+	case errors.Is(err, domain.ErrArchiveKeys):
+		it.OK = false
+		return w.keysToEnter(it, cfg, "check.keys_rejected", "check.keys_rejected_hint", "source", source)
+	default:
+		return explained(it, "check.keys_unchecked", "", "source", source)
+	}
+}
+
+// keysToEnter explains keys that are missing or do not work, with the command that
+// stores new ones. It names the web interface first where there is one: that is the
+// easiest place to enter the keys, and the server uses them at once.
+func (w *wiring) keysToEnter(it cli.CheckItem, cfg config.Config, detailKey, hintKey string, args ...string) cli.CheckItem {
+	if cfg.Web.Enabled {
+		hintKey += "_web"
+	}
+	return explained(it, detailKey, hintKey, append(args, "command", w.place().command("setup", "--skip-tools"))...)
+}
+
+// keysItem reports where the Internet Archive keys come from, never the keys.
+func (w *wiring) keysItem(cfg config.Config) cli.CheckItem {
+	it := cli.CheckItem{Name: "Internet Archive keys"}
+	creds, err := w.credentials()
+	switch {
+	case errors.Is(err, iarchive.ErrNoCredentials):
+		return w.keysToEnter(it, cfg, "check.keys_missing_detail", "check.keys_missing_hint")
+	case err != nil:
+		it.Detail = err.Error()
+		return w.keysToEnter(it, cfg, "", "check.keys_broken_hint")
+	}
+	it.OK = true
+	if creds.InsecureFile {
+		return explained(it, "check.keys_readable", "", "source", creds.Source)
+	}
+	return explained(it, "check.keys_from", "", "source", creds.Source)
+}
+
+// uncheckedKeysItem is keysItem for the start of the server, which does not wait for
+// an answer of archive.org. The first video does.
+func (w *wiring) uncheckedKeysItem(cfg config.Config) cli.CheckItem {
+	it := w.keysItem(cfg)
+	if !it.OK {
+		return it
+	}
+	if it.DetailKey == "check.keys_readable" {
+		return it // this is more important
+	}
+	return explained(it, "check.keys_found", "", it.Args...)
+}
+
+const (
+	// workDirName names the readiness check of the work directory, and fullDiskText is
+	// its message when there is too little free space.
+	workDirName  = "work directory"
+	fullDiskText = "check.space"
+)
+
 // workDirItem reports free space in the work directory.
 func workDirItem(cfg config.Config, paths config.Paths) cli.CheckItem {
-	it := cli.CheckItem{Name: "work directory"}
+	it := cli.CheckItem{Name: workDirName}
 	dir, err := (&wiring{}).workDir(cfg, paths)
 	if err == nil {
 		err = ensureDirs(dir)
 	}
 	if err != nil {
 		it.Detail = err.Error()
-		it.Hint = "set work_dir in config.yaml to a writable directory"
-		return it
+		return explained(it, "", "check.work_dir_hint")
 	}
 	free, err := disk.Free(dir)
 	if err != nil {
 		it.Detail = err.Error()
 		return it
 	}
-	it.OK = free > uint64(cfg.Reserve)
-	it.Detail = fmt.Sprintf("%s free in %s", config.ByteSize(free), filepath.Clean(dir))
+	it.OK, it.Free = free > uint64(cfg.Reserve), clampInt64(free)
 	if !it.OK {
-		it.Hint = "free up space or set work_dir to a larger disk"
+		return explained(it, fullDiskText, "check.space_hint",
+			"free", config.ByteSize(free).String(), "dir", filepath.Clean(dir), "reserve", cfg.Reserve.String())
 	}
-	return it
+	return explained(it, "check.space_ok", "", "free", config.ByteSize(free).String(), "dir", filepath.Clean(dir))
 }
 
 // ramItem reports the RAM disk; it is optional.
@@ -157,8 +302,7 @@ func (w *wiring) ramItem(cfg config.Config) cli.CheckItem {
 	it := cli.CheckItem{Name: "RAM disk", Optional: true}
 	dir := w.ramDir(cfg)
 	if dir == "" {
-		it.Detail = "not available or not private to this user; the work directory is used"
-		return it
+		return explained(it, "check.ram_unavailable", "")
 	}
 	free, err := disk.Free(dir)
 	if err != nil {
@@ -166,6 +310,5 @@ func (w *wiring) ramItem(cfg config.Config) cli.CheckItem {
 		return it
 	}
 	it.OK = true
-	it.Detail = fmt.Sprintf("%s free in %s", config.ByteSize(free), dir)
-	return it
+	return explained(it, "check.space_ok", "", "free", config.ByteSize(free).String(), "dir", dir)
 }

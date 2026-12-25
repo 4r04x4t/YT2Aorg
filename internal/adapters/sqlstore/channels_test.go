@@ -2,7 +2,6 @@ package sqlstore
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -308,27 +307,7 @@ func TestChannelStoreSurfacesClosedDatabaseAndCorruptRows(t *testing.T) {
 func TestChannelSchemaMigratesFromVersionOne(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "jobs.sqlite")
-	store, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = store.db.ExecContext(t.Context(), `
-		DROP TABLE channel_observations;
-		DROP TABLE channels;
-		DROP TABLE site_cooldowns;
-		DROP TABLE live_segments;
-		ALTER TABLE jobs DROP COLUMN kind;
-		ALTER TABLE jobs DROP COLUMN live_from_start;
-		ALTER TABLE jobs DROP COLUMN first_captured_at;
-		PRAGMA user_version = 1;
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	path := databaseAt(t, 1)
 	reopened, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("migrate v1 database: %v", err)

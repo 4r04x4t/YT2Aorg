@@ -7,223 +7,375 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No version has been released yet. Do you run an older build of `main`? Then the first entries under *Changed* matter
+to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
+
+### Changed
+
+- **Breaking:** the job database has a new format, version 13. The first start of the new program changes it, also when
+  that is only `yt2aorg jobs list`, and saves a checked copy next to it, for example `jobs.sqlite.v4.bak`. An older program
+  cannot open the new format. Never use both on the same data, and upgrade only while no upload runs.
+- **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
+  skipped until an administrator chooses otherwise with `yt2aorg channels set <channel ID> --members-only …`.
+- **Breaking:** `yt2aorg channels add` for a channel that is already watched changes nothing. Scripts that used it to change
+  settings must use `yt2aorg channels set`.
+- **Breaking:** `yt2aorg serve` starts a web interface on `127.0.0.1:8091`. With it, the server also starts when the
+  archive.org keys, yt-dlp, ffmpeg or the configured cookies file are missing: the queue waits until the setup is complete.
+  With `web.enabled: false` it refuses to start without them.
+- A job that has reached a login wall, an age limit or members-only content no longer ends as blocked. It waits for a login
+  (`needs_session`) or is skipped with its reason. Jobs that an older version has blocked need `yt2aorg jobs retry`.
+- The queue, the bot, watched channels and live recordings archive videos of every supported site, also when the site does
+  not say who may see them, and unlisted videos. When such a video was reached with a login, the site is asked once more
+  without it; what others cannot see is not published. A page that shows visitors only a trailer counts as members-only,
+  also when it tells no length. If you chose to keep or publish members' videos and have a login marked `--member`, such a
+  site is asked once more with it, so that a trailer is not archived in the place of the film.
+- A YouTube video that is already on archive.org is skipped before YouTube is contacted: at once, without the pause between
+  two videos, also while YouTube asks for a bot check, and also when the video no longer exists there.
+- `yt2aorg jobs add`, the bot and the web interface create no jobs for videos that are already on archive.org. They say how
+  many there are and link to the items. Watched channels look on archive.org first, so archived videos need no request to the
+  site and no place in the daily limits.
+- `yt2aorg archive --dry-run` of a channel or a long list looks only at the first new video and plans the others from the
+  listing, with their total length and an estimated size. It names videos that do not fit on the disk. `--plan-details` looks
+  at all of them, which takes as many requests to the site as archiving.
+- Far fewer requests per video: its page is read once per run instead of up to four times, and comments are fetched without
+  YouTube's player.
+- `rate_limit.sleep_requests` also applies between two runs of yt-dlp for the same site, whether a job, a watched channel, the
+  bot or the web interface asks, and `sleep_min`/`sleep_max` also to
+  the looks of watched channels at new videos. Live recordings start without that pause.
+- While a site is left alone after a bot check, `yt2aorg jobs add`, the bot and the web interface accept a video link without
+  contacting the site, and refuse a channel or list with the time from which it can be read. A stream added at that moment is
+  archived when it has ended. A link that meets the bot check itself begins such a pause and is queued as well.
+- `yt2aorg jobs add` queues the good links of a list when others are refused. It names each refused link with the reason and ends
+  with the exit code 3. `yt2aorg archive` skips lines that are no links in the same way. A channel or playlist without a
+  collection is refused before the site is asked.
+- After a bot check, `yt2aorg archive` reports the videos it did not start in one line and says how to go on.
+- When several videos need a collection, every interface names the same choices: your own, `opensource_movies`, or
+  `test_collection` for a try. `--dry-run` shows the plan without one.
+- Files are uploaded in a new order: `info.json` first, video and audio last. With `streams: mux`, an interrupted
+  `yt2aorg archive` leaves an item that `--fill-incomplete` can complete.
+- A queued job and `yt2aorg archive` look at archive.org again right before the first upload. If somebody else, or your
+  server, has archived the video in the meantime, nothing is sent. The server and commands on the same data take turns with a
+  video, because archive.org needs a while to list a new item: `archive` skips a video that a job has and names the job.
+- Every link of a run appears in the report. Links whose videos were already listed are skipped with the reason, and channel
+  tabs that do not exist are named but not counted as videos.
+- A refused collection, an item name that belongs to another video, and a queued video that is too large for the available
+  space are reported as blocked, so queued jobs do not ask the site about the same video again and again. After a refused
+  collection, the other videos for it wait and are not downloaded.
+- `yt2aorg channels set --collection` also moves the jobs of the channel that wait or were refused.
+- A download without the configured cookies file fails instead of running without your session.
+- A job waits up to 72 hours instead of 48 for the end of a stream and its finished video.
+- Blocked jobs, jobs that wait for a login, and jobs with recorded footage that is not uploaded yet are no longer deleted
+  after `server.retention`.
+- `yt2aorg jobs add` says which links already have a job, in which state it is and how to retry a blocked one, that
+  `--cookies` and `--proxy` are used only to look up the links, and reports an error when it finds no video.
+- When a job is blocked because an item exists already, every interface shows the item and the command for each decision.
+- `yt2aorg jobs retry` and `jobs cancel` name the job's state when it does not allow the action. `jobs retry` also runs a job
+  that waits for the data cap or because of a refused collection.
+- `yt2aorg` shows times as the clock of the computer does, for example `2026-12-24 08:32 CET` instead of
+  `2026-12-24T07:32:16Z`. `jobs list` shows a next run only for jobs that wait.
+- `yt2aorg jobs show` of a finished job names the comments and the chat that were archived, not those that were asked for.
+- `yt2aorg jobs retry --item-is-mine` also completes an item without a video that existed before the job began, for example
+  after the computer with the first job is gone.
+- The selected sections of a watched channel also apply to new uploads, and a link such as `/@name/streams` selects only that
+  section. Playlists, podcasts and similar sections are checked once a day.
+- New watched channels without `--chat` follow `chat` in `config.yaml`. Channels with `chat` turned on also get the chat
+  replay of finished streams.
+- Adding a YouTube channel without `--backfill` says that only new videos are archived and how to get the older ones as well.
+- Telegram users who are not administrators can have a channel checked every five minutes at most.
+- Telegram bot: messages about jobs begin with the title and the link of the video and say in plain language what stopped a
+  job and what to do next. `/help` lists administrator commands only for administrators, `/retry` respects the job limit, and a
+  line in a `.txt` list must be a link.
+- Telegram bot: reading a channel or playlist may take ten times `telegram.resolve_timeout`, and the bot says so when it takes
+  longer.
+- Live recording pauses while uploads are behind, so only about three segments are on disk at once. Streams that cannot be
+  paused go on until the disk limits are reached. Audio-only and video-only streams can be recorded.
+- The chat page has the title of the video instead of its ID, shows emojis as characters, and gives messages from before the
+  start of a stream a negative time such as `-0:01:30`. Emojis that a channel made itself keep their name.
+- Tracking parameters that name the person who shared a link (`fbclid`, `igsh`, `igshid`, and `si` on SoundCloud) are removed
+  from pasted links.
+- `check`, `setup`, `serve` and all hints print complete commands, and say when a service is installed that has its own keys
+  and queue.
+- Hungarian output is complete: states, checks, reasons and sizes are translated, with one word for each state, which
+  `jobs list --state` accepts as well. `--help`, the server log and the details that other programs report stay English.
+- `install.sh` restarts a running server only when its program, service definition or keys have changed, and reports an error
+  with the last log lines when a completely configured server stops right after its start.
+
 ### Added
 
-- Refreshed the continuation handoff with transfer-directory isolation and current M3 conflicts.
-- Refreshed the continuation handoff with the upload budget recheck and its remaining limitations.
-- Refreshed the continuation handoff with quota-state validation and cross-process accounting limits.
-- Refreshed the continuation handoff with the merged queue and data-cap safeguards and their limits.
-- Added `docs/dev/continue-to-completion-prompt.md` and indexed it in `docs/dev/README.md` for a
-  project-wide coding-agent handoff. Next: verify current milestone status and unresolved review
-  findings before continuing the roadmap.
-- `yt2aorg archive <url>...` archives videos, playlists and channels from any site yt-dlp supports
-  to the Internet Archive in tubeup's item format. Each video is downloaded at the best quality
-  without transcoding, uploaded right away, verified and deleted before the next one starts.
-  Videos already on archive.org are skipped. Options: `--batch-file`, `--collection`, `--meta`,
-  `--cookies`, `--proxy`, `--streams`, `--sections`, `--fill-incomplete`, `--dry-run`,
-  `--include-members-only`, `--config`. Every YouTube link form is understood: a video link with
-  `list=` archives only that video, a channel link (also a bare `@handle`) expands to the chosen
-  sections (default Videos, Shorts and Live). All links of one run share the pause between videos,
-  the parallel workers and the stop after a bot check; a video listed twice is archived once.
-- `yt2aorg check` reports whether yt-dlp, Deno, ffmpeg, the Internet Archive keys and the work
-  directory are ready, with a fix for each problem.
-- `yt2aorg setup` installs checksum-verified yt-dlp and Deno and stores the Internet Archive keys in
-  `ia.ini` with owner-only permissions; `--non-interactive --save-keys` for scripts.
-- Optional `config.yaml`: default collection, work directory, free-space reserve, storage cap,
-  daily or monthly data cap, parallel downloads, fragment threads, speed limits, pauses between
-  requests and videos, proxy, cookies, stream mode and RAM disk.
-- The IP address of the downloader is removed from `info.json` before it is uploaded.
-- Size checks sum the selected video and audio formats, reserve room for merging, and assume a
-  conservative size (capped by the storage cap) when the site does not tell; failed transfers count
-  against the data cap; an archive.org item without media is reported instead of skipped.
-- Members-only videos are skipped unless `--include-members-only` is given; age-restricted videos
-  without a cookie session, bot checks and exhausted data caps are reported as blocked with a hint.
-- Google Colab notebook in `deploy/colab/`.
-- Network timeouts for the Internet Archive client, including a watchdog that retries an upload
-  when the server stops reading it.
-- A durable, owner-only SQLite job ledger and dispatcher with atomic enqueue and lease operations,
-  expired-lease recovery, heartbeats, exponential retry backoff, bot-check site pauses, cancellation,
-  pagination and queue statistics.
-- `yt2aorg serve` runs the persistent job queue with a shared local worker pool and handles
-  shutdown by finishing or releasing its active leases. `yt2aorg jobs list|show|retry|cancel`
-  inspects and controls queued work. Server lease, heartbeat, polling, backoff and attempt limits
-  are configurable under `server` in `config.yaml`.
-- `yt2aorg jobs add <url>...` resolves playlists and channel sections before enqueueing one job per
-  video. `serve` prints a startup readiness report and refuses to run without yt-dlp or Internet
-  Archive upload credentials.
-- A Go Telegram bot with an allowlist, English and Hungarian messages, long polling or a verified
-  webhook, link and `.txt` previews, quality and collection callbacks, editable job progress, and
-  queue/history/stats/check/user commands.
-- Hardened systemd, OpenRC, FreeBSD `rc.d`, launchd and Windows Service Control Manager profiles,
-  installed and removed with `install.sh --service` and `install.ps1 -Service`.
-- A persistent channel registry and observer core with conditional YouTube Atom feeds, section
-  backfill, interval/cron and quiet-hour schedules, publication delay, daily limits, archive dedupe
-  and restart-safe availability-change observations.
-- `yt2aorg channels add|list|pause|resume|remove|set` and `/channels` manage watched sources, and
-  `yt2aorg serve` runs the observer on the same shared archiver and SQLite registry.
-- Live jobs record from the available beginning, stream-copy into 45-minute fragments, append each
-  closed fragment to one Internet Archive item, delete it after a durable upload checkpoint, and
-  resume failed segments without re-uploading completed ones.
-- Live chat can be captured as public yt-dlp `live_chat.json` data and rendered into an escaped,
-  self-contained offline HTML replay plus a bounded avatar zip; the raw chat and generated files
-  are appended to the same item.
-- The installers no longer fail an install when setup does not finish, and never start the
-  interactive setup without a terminal.
-- Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale.
-- `rate_limit.upload` caps the combined upload speed and `threads.uploads` the number of parallel
-  uploads.
-- `yt2aorg version` command and `--version` flag that print the version, commit and build date.
-- Release builds for Linux, macOS, Windows and FreeBSD on amd64 and arm64.
-- Install scripts `deploy/install.sh` (Linux, macOS, FreeBSD) and `deploy/install.ps1` (Windows)
-  that verify the release checksum before installing, with `--version`, `--bin-dir`, `--dry-run` and
-  `--uninstall`.
+Archiving:
 
-### Security
+- `yt2aorg archive <url>...` archives videos, playlists and channels from any site yt-dlp supports to the Internet Archive in
+  tubeup's item format. Each video is downloaded at the best quality without conversion, uploaded right away, verified and
+  deleted before the next one starts. Videos already on archive.org are skipped.
+- Every YouTube link form is understood: a video link with `list=` archives only that video, a channel link (also a bare
+  `@handle`) expands to the chosen sections (default Videos, Shorts and Live). A video listed twice is archived once.
+- `--limit N` for `archive` and `jobs run` takes the next N videos that archive.org does not have yet, with a few searches
+  instead of one question per video. `--json` for `archive`, `check`, `jobs run` and `jobs restore` prints one JSON object per
+  line.
+- Whole channels, playlists and lists are looked up on archive.org at once. `yt2aorg archive` says how many of the videos are
+  archived already before it starts with the others.
+- `yt2aorg archive` and `yt2aorg jobs add` say what they are doing during the quiet minutes. Lines of a longer run begin with
+  the place of the video, such as `[41/93]`.
+- Comments of a video are archived with it: `comments: off | top | all` in `config.yaml`, `--comments`, `--comments-limit` and
+  `--comments-max-size` for `archive`, `jobs add`, `jobs run` and `channels`, and `comments=` in the bot's `/channels`. They are
+  stored in `info.json` and as a readable page. Off by default.
+- The chat replay of finished streams is archived with ordinary videos, as the raw file and as an offline page
+  (`chat: off | messages | messages+avatars`, `--chat`). Off by default.
+- Dry runs, previews and results say which comments and chat replay are archived and what is missing. A missing one is a
+  warning and never loses the video.
+- `yt2aorg check` reports whether the tools, the archive.org keys, the cookies file, the work directory and the disk are
+  ready, whether a `config.yaml` exists, and how to repair each problem. It asks archive.org whether it accepts the keys.
+- `yt2aorg setup` installs checksum-verified yt-dlp and Deno and stores the archive.org keys in `ia.ini` with owner-only
+  permissions; `--non-interactive --save-keys` for scripts.
+- Optional `config.yaml`: collection, work directory, free-space reserve, storage cap, daily or monthly data cap, parallel
+  downloads and uploads, speed limits, pauses, proxy, cookies, stream mode and RAM disk. Names with a dot
+  (`data_cap.limit: 100GB`) and paths that begin with `~/` work, too.
+- `rate_limit.sites` sets a pause of its own for single sites.
+- Messages in English and Hungarian, chosen with `--lang`, `YT2AORG_LANG` or the system locale, with clear explanations for
+  every reason why a video or job stops.
 
-- Reconstruct YouTube observer URLs from validated video IDs and reject mismatched probe identities.
-- Live recording no longer passes the Telegram token, Archive.org keys or other unrelated environment
-  variables to yt-dlp and ffmpeg; it now uses the same allowlist as ordinary downloads.
-- Live recording rejects unsafe metadata IDs before creating files or running output templates.
-- Live recording treats percent signs in the work directory as literal characters in output templates.
-- YouTube feed polling validates channel and video IDs, constructs canonical video URLs, and
-  refuses cross-origin redirects instead of trusting links supplied by a feed.
-- A proxy password is no longer visible in the process list: it reaches yt-dlp through a private
-  temporary config file that is deleted after each call.
-- Signed media URLs (which identify the downloader) are removed from the uploaded `info.json`.
-- Website text is stripped of terminal control characters before it is printed.
-- The RAM disk directory must be private to the user.
+Server and queue:
+
+- `yt2aorg serve` runs a durable job queue in SQLite with workers for videos and for live streams (`threads.live`, default 1,
+  at most 4). `yt2aorg jobs add|list|show|retry|cancel` control it.
+- `yt2aorg jobs cancel` takes several jobs, or all that match `--state` and `--query` after a question with their number.
+- `yt2aorg jobs change-collection <old> <new>` gives all waiting and refused jobs of a collection another one.
+- `/queue` and `yt2aorg jobs list` begin with what runs and what comes next, show the totals and say how many jobs are left
+  out and how many wait for a login. The bot's reply to a new link says how many videos come first.
+- An upload that was interrupted by a crash, a restart, a lost connection or a verification timeout is finished by itself. The
+  same item gets only the missing files.
+- `yt2aorg jobs retry --item-is-mine <id>` lets one job complete an existing archive.org item that you recognise as your own,
+  also for live recordings.
+- When archive.org rejects the server's keys, the cookies file disappears or the disk is full, the video queue waits instead of
+  failing one job after the other. Every interface says what to repair, and the jobs then continue by themselves.
+- When a site asks for a bot check, everybody with waiting videos is told once that the queue is paused, until when, why and
+  what helps, and again when it goes on. `/queue`, `yt2aorg jobs list`, `yt2aorg channels list`, the web interface and the log
+  show the pause.
+- `yt2aorg jobs run [link]...` archives what waits in the queue, one complete video after another, and then ends. An
+  interrupted run goes on with the same command. `--dry-run` shows what it would do and needs no access keys.
+- `yt2aorg jobs run --backup DIR` and `yt2aorg jobs restore DIR` keep a copy of the queue in another directory, such as a
+  mounted cloud drive, and continue with it on another computer. The copy never holds logins, proxies, or your choices and
+  confirmations for members-only videos.
+
+Web interface:
+
+- `yt2aorg serve` has a web interface in English and Hungarian: overview, adding links with a preview, queue, history, live
+  progress, channels and settings. It needs no Telegram bot, works on phones, with a keyboard and a screen reader, in light and
+  dark, and loads nothing from other websites. Its guide is in [English](docs/user/web-interface.md) and
+  [Hungarian](docs/user/web-interface.hu.md); the section `web` of `config.yaml` configures it.
+- `yt2aorg web login` and the bot command `/web` give a one-time login link. As root the command finds the installed service.
+- The archive.org keys can be entered in the web interface. They are used at once and never shown again.
+- Comments and the chat of streams can be chosen when videos or channels are added there. The page of a finished job says how
+  many comments and chat messages its item holds, what is missing and why.
+- The web interface shows a pause after a bot check, can end it early, and explains how to save a login. It shows the complete
+  command when a job waits for a login.
+
+Logins and videos that are not for everybody:
+
+- Login sessions: save your own `cookies.txt` with `yt2aorg sessions add`, or by sending it to the bot with `/sessions add`. It
+  is stored encrypted and used only for videos that need it. A login that replaces another one keeps its marks
+  (`--age-verified`, `--member`, `--channel`).
+- Jobs for age-restricted, login-only and members-only videos wait as `needs_session` and start by themselves when a fitting
+  login is added, or when one that rests after a bot check or a refusal can be used again.
+- A choice for each channel for members-only, premium and private videos: `skip` (default), `keep-private` or `publish`.
+  Publishing needs a recorded confirmation by an administrator, which can be withdrawn with
+  `yt2aorg channels choices withdraw`.
+- A private folder for videos that are kept on the server, with `yt2aorg private list`, `publish` and `remove`. The files are
+  checked before they are published.
+- A bot check is answered once per job with a fitting login before the site pauses.
+
+Channels and live streams:
+
+- `yt2aorg channels add|list|pause|resume|remove|set` and `/channels` manage watched channels: section backfill, interval or
+  cron schedule, quiet hours, publication delay and daily limits. The lists show how many videos wait, how many streams are open
+  and how many videos are not open to you.
+- Live streams are recorded from the beginning, as long as the site still has it, in segments of 45 minutes. Each one is
+  uploaded to the same item, verified and then deleted. Tested with simulated streams only, so call it experimental.
+- `yt2aorg jobs add` and the bot recognise running and scheduled streams. A scheduled stream starts by itself; watched channels
+  plan its recording two minutes before the announced time and move it when the time changes.
+- The item of a live recording also holds `info.json`, the description and the thumbnail, with the title and the length the
+  stream has at its end. If the video is deleted or closed right after the stream, the last public state is archived.
+- The live chat can be recorded as raw data, as an offline page and with profile pictures.
+
+Twitch:
+
+- Past broadcasts, highlights, uploads, clips and collections by command line, bot, web interface and watched channel. Past
+  broadcasts are archived oldest first, because Twitch deletes them, and keep that place after a pause or a failed attempt. The
+  previews say when Twitch deletes them, and warn about `test_collection`.
+- Running streams: when Twitch keeps a public past broadcast, it is archived after the end, from the first second. When it does
+  not, the stream is recorded from now on, and the item says what is missing. `twitch.live: record` records every stream while
+  it runs.
+- If Twitch shows the past broadcast only after the recording has begun, and it fits on the disk, a video job takes over before
+  anything is uploaded.
+- Direct recordings leave out the advertising that Twitch marks. The file `<number>.recording.json` lists the beginning, every
+  gap, and whether the end was recorded.
+- Chat replays of past broadcasts, highlights and uploads, with emote pictures with `messages+avatars`. The chat is fetched
+  with a login only when the video itself is not public.
+- Broadcasts for subscribers follow the choice for members-only videos. Streams for subscribers are never recorded.
+- Watched Twitch channels with the sections broadcasts, highlights, uploads and clips. Failed jobs start again while Twitch
+  still shows the video. The lists show failed checks, and the bot reports a channel that cannot be found any more.
+- A finished download of a past broadcast survives a restart of the server and failed uploads, also when Twitch has deleted the
+  original meanwhile. It is deleted when archive.org lists the video. The download of a job that failed or was blocked stays for
+  30 days, and `yt2aorg jobs show` says where; a download whose job is not in the list of the server is never deleted.
+
+Telegram bot:
+
+- A bot with an allowlist, English and Hungarian messages, long polling or a verified webhook, previews, quality and collection
+  buttons, job progress, and commands for the queue, history, channels, logins and users.
+- A `.txt` list, or a message with many links, gets one preview, and a single tap archives all accepted videos.
+- The preview of a channel, playlist or list says how many of its videos are already on archive.org. Only the others are queued
+  and count towards `telegram.max_entries_per_link`. For the link of an archived video the bot sends the page of the item.
+- A channel with more videos than the bot takes from one link gets the complete `/channels add` command that archives all of
+  them.
+- Blocked and failed jobs have a Retry button, and the message of a waiting job says why it waits and until when. `/check` says
+  how to repair what is missing.
+
+Installation:
+
+- One-command installer `deploy/get.sh` for Linux, macOS and FreeBSD. It shows its plan and asks first, installs missing
+  packages such as ffmpeg, installs the newest release or builds from source, and can set up the background service, update and
+  uninstall.
+- Install scripts `deploy/install.sh` (Linux, macOS, FreeBSD) and `deploy/install.ps1` (Windows) that verify the release
+  checksum before installing. `install.sh --check` shows what an installed program or service still lacks.
+- Hardened service profiles for systemd, OpenRC, FreeBSD `rc.d`, launchd and the Windows Service Control Manager.
+- Release builds for Linux, macOS, Windows and FreeBSD on amd64 and arm64; `yt2aorg version` prints version, commit and date.
+- Google Colab notebooks in English and Hungarian that work without a release. They archive smaller lists from the browser,
+  show a plan with number, hours and size first, and go on after a lost session
+  ([guide](docs/deploy/colab.md)).
+- A [guide for upgrading a server](docs/deploy/upgrade.md) from an older version, also [in Hungarian](docs/deploy/upgrade.hu.md).
 
 ### Fixed
 
-- Reject ambiguous dot and empty path segments in Archive.org upload destinations.
-- Refuse to infer video absence from search hits whose original URLs are missing or empty.
-- `yt2aorg serve` no longer crashes when a job finishes while the Telegram bot is off, which also
-  interrupted every other active download, upload and recording.
-- Require an explicitly reported remote size before verifying a file, including empty files.
-- Refuse to verify an expected file while its name appears more than once in the remote listing.
-- Reject malformed or error-shaped Archive.org metadata responses rather than treating them as
-  evidence that an item exists.
-- Reject identical file names before uploads, appends or verification, preventing exact-name
-  overwrites within an attempt.
-- Reject verification requests with no files instead of reporting success without checking data.
-- Reject stale Archive.org search hits whose metadata endpoint reports no item, rather than
-  incorrectly reporting the video as already archived.
-- Avoid treating arbitrary ID substrings in Archive.org search hits as the same video; ambiguous
-  hits now fail closed unless an exact URL or supported YouTube video URL establishes identity.
-- Paginate Archive.org search results up to 1,000 items and refuse to infer absence from malformed,
-  inconsistent or larger unmatched results. Next: reconcile M3 and address the remaining
-  non-atomic deduplication and ownership limitations.
-- Stop upload and verification checksum work on cancellation. Next: reconcile M3 and complete the
-  remaining live and ownership work.
-- Fail verification when a local file is missing, unreadable, non-regular or truncated while
-  hashing, instead of silently accepting the remote size alone. Next: reconcile M3 and verify
-  the remaining live and ownership guarantees.
-- Charge each ordinary-video upload retry against the data cap before sending it, including file
-  growth beyond the initially charged size. Stop retries that exceed the remaining budget.
-  Next: reconcile M3 and address the remaining non-hard-cap and ownership limitations.
-- Isolate each ordinary-video transfer in its own temporary work directory, preventing concurrent
-  attempts from deleting or mixing each other's files. This does not resolve remote item ownership
-  races. Next: coordinate M3 integration and address the remaining handoff blockers.
-- Avoid overflow in the data-cap readiness warning for very large limits. Next: verify remaining
-  quota limitations and the independent roadmap blockers described in the continuation handoff.
-- Recheck and atomically charge the remaining data cap before an ordinary-video upload, blocking
-  uploads when the preceding download used more budget than estimated. Retry deferrals whose reset
-  boundary passed during the job instead of leaving them permanently blocked.
-- Serialize data-cap usage-file updates across current-version processes to avoid losing recorded
-  bytes; transfer reservations are still not shared across processes.
-- Require usage reconciliation when changing between daily and monthly data caps within a month,
-  rather than silently restoring the whole budget.
-- Reject invalid or future data-cap usage periods and missing counts rather than silently resetting
-  the budget; correct the clock and reconcile the usage file when this occurs.
-- Avoid deferring data-cap jobs for an extra period when usage is checked across a UTC rollover.
-- Stop new ordinary-video transfers when data-cap usage cannot be measured or recorded, account for
-  cancelled downloads, and charge uploads before sending; the safeguard does not survive a restart.
-- Release a queued job without consuming an attempt when its site-cooldown lookup fails, and
-  report lookup or release errors instead of leaving the lease to expire silently.
-- Refresh the continuation handoff with the latest live-safety fixes, open PRs and known limitations.
-- Block ordinary videos marked private or needing authentication instead of publishing them when
-  cookies or the members-only option are present. Require explicit public availability in queued
-  jobs' probe and downloaded metadata, even if the global members-only option is enabled; unlisted
-  and unknown sources are blocked.
-- Require live streams to be reported public and recheck access before segment and chat publication,
-  retaining pending segments when checks fail. Unlisted or unknown availability is blocked;
-  changes between checks or within a segment still cannot be ruled out.
-- Block queued video retries from modifying matching existing items based solely on a stored
-  identifier; automatic interrupted-upload recovery requires ownership verification.
-- Treat percent signs and underscores literally in channel searches, consistent with job searches.
-- Refuse live recorder input missing video or audio rather than silently publishing a single-stream
-  segment. This also blocks genuinely single-stream broadcasts; full live media handling remains open.
-- Prevent live dry runs from recording, uploading or recovering segments, and stop queued dry-run
-  plans from being retried as failures.
-- Check a live stream's initially reported access restrictions before recording and pass runtime
-  cookie and proxy settings to its probe and recorder. Access changes after probing remain unverified.
-- Coordinate per-site pauses across download workers in one server process and recheck cooldowns
-  after a worker waits.
-- Block live jobs from appending to an existing item without media unless filling it was requested;
-  retries of the job's own checkpointed segments remain allowed.
-- Omit unverified live coverage metadata instead of claiming the stream started at the beginning or
-  using the recording end time as its first captured timestamp.
-- Retry checkpointed live segments before starting a new recording, and refuse to overwrite
-  untracked segment files. Gap-free live resume and stream selection remain unverified.
-- Start exactly one dispatcher per configured download worker.
-- Retry feed items after probe failures or daily quota deferrals before saving feed validators.
-- Drop stale feed validators when a fresh response no longer supplies them.
-- Prevent persistent data-cap usage from wrapping around and restoring spent budget.
-- Reject metadata size estimates that overflow rather than treating wrapped values as small or unknown.
-- Reject unrepresentable transfer estimates and prevent space reservations from wrapping around.
-- Prevent overflow when accumulating channel daily byte estimates or checking the daily limit.
-- Pass a valid 60-second retry interval to yt-dlp when waiting for a live stream.
-- Defer channel items with unknown sizes when a daily byte estimate limit is configured.
-- Overnight channel quiet hours end on the correct morning instead of suppressing scans all day.
-- Persist terminal job state before sending completion notifications, avoiding false success
-  messages when a job was cancelled or its lease was lost.
-- Telegram progress or completion failures no longer cancel, fail or requeue a job whose archive
-  outcome is already known; notification failures are best-effort and logged with the job ID.
-- One invalid Telegram update no longer stops polling or webhook dispatch; handler failures are
-  logged without update data and receive a localized generic reply, while invalid retry and cancel
-  states receive specific replies.
-- Server logging is structured and configurable as text or JSON; job state records include the job
-  ID, site and identifier without message text, tokens, proxy credentials or cookie paths.
-- Telegram output now caps interpolated fields, paginates long lists at Telegram's 4,096-unit
-  UTF-16 message limit and preserves intended line breaks.
-- Telegram previews, expanded links, resolver processes and active per-user queues are bounded and
-  time-limited; expired previews and terminal progress throttles are pruned.
-- Job storage no longer serializes proxy credentials or cookie paths; the server injects current
-  machine-local fetch settings only for each archive run and redacts them from persisted errors.
-- Telegram processing is restricted to private sender-owned chats and ignores edited messages,
-  groups, supergroups and channels.
-- Generic Telegram links are protected by public-host, redirect and dial-time DNS checks, are
-  administrator-only by default, and can be enabled for normal users explicitly.
-- Telegram templates retain intended line breaks while interpolated values replace control
-  characters with safe spacing instead of joining adjacent words.
-- Telegram webhooks now use constant-time secret checks, reject unsupported methods, oversized or
-  malformed bodies, and route library failures through payload-free structured logging.
-- yt-dlp, Deno and ffmpeg now receive an allowlisted child environment; Telegram and Internet
-  Archive credentials are no longer inherited from the server process.
-- Telegram diagnostics are administrator-only, collection prompts no longer swallow commands or
-  live forever, roles are localized, terminal jobs reject retry, and external text cannot inject
-  bidi controls, zero-width characters, mentions, URLs or commands.
-- The Telegram use case now lives in the focused `internal/core/bot` package, split into command,
-  callback, update, state, notification and formatting concerns, with 96.5% package coverage.
-- Server assembly is injectable for lifecycle testing; 1- and 3-worker runs, bot on/off, shutdown,
-  component failure and cleanup are covered, bringing wiring coverage to 90.1%.
-- M1 architecture decisions now document the renewable lease state machine, SQLite schema/migration
-  policy and Telegram roles/private-chat boundary in ADRs 0010–0012.
-- Dispatcher contention is exercised with 1 and 3 real workers, and the full internal test suite
-  passes under the race detector 20 times.
-- Apply the inter-video delay before starting the next same-site job and renew its lease while waiting.
-- Interrupted uploads resume only missing files; per-job persistence/lease errors no longer stop the
-  server; deferrals and explicit retries use bounded attempts; bot-check cooldowns persist and grow
-  across restarts; data caps resume at the next period; inter-job pauses and shutdown completion are
-  preserved; runner construction retries; and queue retries, query escaping, migrations and
-  retention avoid the verified SQL-store edge cases.
-- Service installation keeps Deno executable on systemd, fixes OpenRC supervision and Alpine user
-  creation, runs Unix setup as the service account, and keeps Windows service tools administrator-owned.
-- Refresh expired in-memory site cooldowns from durable storage before allowing new requests.
-- Stop observer probes after bot checks and share a persisted site cooldown with dispatchers.
+Uploads and the queue:
 
-<!-- Development handoff: queue audit Q1/Q3/Q5–Q12 changed archive, dispatcher, sqlstore, budget,
-config and wiring tests; Q4 is M2-only. Next pending M1 review step: repeat race-count after these
-fixes, cross-platform service checks, PR evidence and owner real-service instructions. -->
+- A recording, or an upload of separate streams, that was cut off no longer counts as the archived video. `jobs add`, the bot and
+  `archive` say that a part is missing, and the job that began it can be retried to add the rest.
+- What the queue knows about uploads and recordings survives a power failure.
+- Videos that a crash, `kill -9` or a power failure left in the work directory or on the RAM disk are deleted when `serve`,
+  `archive` or `jobs run` starts the next time. Files that another running yt2aorg uses, and live recordings, are never touched.
+  Directories left by an older version are only reported.
+- While archive.org is still processing an upload, or does not answer after a complete one, a job waits up to 24 hours without
+  using up its attempts.
+- A queued job that has already uploaded its video ends as done even if the video has been removed from its site in the
+  meantime. One that somebody else archived after a failed download is skipped instead of waiting for a decision.
+- Cancelling a job stops its download or upload promptly, and the same video no longer runs twice at the same time.
+- A server stop no longer counts as a failed attempt, and the interrupted video keeps its place in the queue. A run that made
+  progress no longer uses up an attempt, also when it ends with a crash.
+- The server keeps running when the job database is busy, and no job is lost or run twice after the computer slept longer than
+  the job lease.
+- `yt2aorg serve` no longer crashes when a job finishes while the Telegram bot is off, and reports a fatal error with a non-zero
+  exit code.
+- With several workers, the same archive.org item is never uploaded by two videos at the same time.
+- Verification fails when a local or remote file is missing, unreadable, listed twice or of another size or checksum, instead of
+  reporting success.
+
+Downloads:
+
+- A video with a missing HLS or DASH segment, a skipped stream or streams that were not joined is no longer uploaded as complete.
+  The download fails and is tried again.
+- Without ffmpeg, a video that needs joining fails at once with a clear message instead of being downloaded in full first.
+- A subtitle or thumbnail that cannot be downloaded no longer stops the video from being archived.
+- Videos whose size the site does not report can be archived when there is room, and the download stops when it outgrows the free
+  space, `max_work` or the data cap, also for HLS and DASH.
+- Two downloads never share a directory, and HLS downloads claim the disk space that they need instead of half of it.
+- The data cap counts cancelled downloads and repeated uploads, refuses a usage file that is damaged or from the future, and is
+  checked again before the upload. After you raise or remove it and restart the server, the waiting jobs that fit run at once. A
+  video that needs more than the whole cap is blocked instead of being postponed in every period.
+- Ctrl+C during `yt2aorg archive` says what is on archive.org already and how to finish it. At the questions of `yt2aorg setup`
+  it works at once, also while the secret key is hidden.
+
+Finding videos:
+
+- Different videos with the same file name, or pages that differ only in a private part of their address such as a token, are no
+  longer dropped silently or taken for the same video.
+- An incomplete, contradictory or outdated answer of archive.org's search is no longer taken as "not archived" or as proof that a
+  video is archived.
+- Direct links whose file name is a common word can be archived again; the archive search no longer looks for that word.
+- A channel without a Shorts, Live or other requested tab no longer makes the whole run fail.
+- Videos that a site lists without an ID, such as podcast feeds and Niconico channels, are no longer dropped, and names that
+  contain `.part.` or `.temp.` are no longer rejected as unfinished.
+- Captcha and IP-block messages from YouTube are treated as a bot check. Page or channel names such as "premium" no longer cause a
+  wrong diagnosis. A site that does not answer is reported as such.
+- Custom metadata such as `--meta Title=...` always replaces the generated value, whatever the capitalisation, also for live
+  recordings.
+- SoundCloud tracks archived into your own collection are uploaded as audio instead of video.
+
+Live recordings:
+
+- Streams with separate video and audio, such as those on YouTube, are recorded with both.
+- A restart, a network error, a short pause of the stream or an archive.org outage no longer ends a recording. The next attempt
+  hands over what is on disk and continues near the point where it stopped. When the stream ends while the server is off, the rest
+  is taken from the finished video.
+- Rejected archive.org keys or a refused collection no longer end a running recording. The footage waits on disk and is uploaded
+  after the repair.
+- Fragments are no longer lost after an interruption on some file systems, or when the site refuses several of them in a row.
+- Footage that was public when it was recorded is archived even if the video is deleted or restricted afterwards.
+- A stream that is already recorded is not recorded again when a later step fails or the server is killed.
+- Recordings respect the free-space reserve and the storage cap and work with `threads.fragments` above 1.
+- The live chat no longer delays the video or gets lost, and its page needs little memory.
+- The item says that a stream was recorded from its beginning only when that is proved.
+- A job for a scheduled stream, or for a finished stream that the site is still processing, waits without using up attempts and is
+  no longer skipped for good.
+
+Channels:
+
+- Videos over the daily limit are not lost, a backfill finishes, and one broken video does not hold back the others. Pausing,
+  removing or changing a channel during a check takes effect.
+- A stream of a watched channel is archived even when its recording failed, never started, or had already ended when it was found.
+  The publication delay no longer postpones recordings.
+- Quiet hours over midnight end in the correct morning instead of suppressing all checks of the day.
+- Adding a channel by its handle no longer picks another channel from a playlist or a joint upload.
+- Twitch: the second live stream of a channel no longer counts as archived, and every form of a link to the same video finds the
+  same job.
+- Twitch: a harmless warning about preview pictures no longer pauses the site. Links that are deleted, offline or for subscribers
+  only say so.
+
+Bot, tools and installers:
+
+- A Telegram outage at startup, a rejected token or a refused webhook address no longer stops the server, and a message that
+  cannot be sent never changes the outcome of a job.
+- Expired buttons, links that already have a job, links that cannot be archived and deleted progress messages all get a clear
+  answer. Long lists are split at Telegram's limit.
+- Your cookies file is never changed and may be read-only; relative cookies paths work everywhere. `jobs add` and `channels add`
+  work with a proxy before the work directory exists.
+- The configured proxy is also used for YouTube channel feeds and chat profile images.
+- White space around the archive.org keys in environment variables is ignored.
+- On Windows, tools that were installed while the server runs are found without a restart.
+- `install.sh` keeps the installed program when the new one does not start, stops when it is interrupted, and never starts the
+  interactive setup without a terminal.
+- The Google Colab notebook works without a published release.
+
+### Security
+
+- The metadata of a video is checked again right before the upload. One that became private or members-only since the first look is
+  not published, also by `yt2aorg archive`.
+- Videos that a site shows only to certain accounts are recognised also where the site does not say so. They are never published
+  without a confirmation.
+- Temporary media links, IP addresses in every notation, login tokens and passwords are removed from the uploaded `info.json` and
+  the item's metadata. The parts of a link that identify the video are kept.
+- A direct link whose signature, token or address would become the public item name is refused before archive.org is asked and
+  before anything is downloaded.
+- Adding files to an existing archive.org item never replaces a file of somebody else, and no job adds to an item that it did not
+  create unless you say that it is yours.
+- Stored logins are encrypted. The bot deletes messages in which it recognises a login, whatever their caption or file name is, and
+  never repeats their content.
+- Cookies are not handed to ffmpeg as arguments, where other users of the computer could read them. A download or live stream that
+  needs that is refused or stopped.
+- The metadata that yt-dlp loads for a video can hold cookies of the site. It lies in the directory of the video and is deleted
+  with it, also after the program was killed.
+- yt-dlp, Deno and ffmpeg get only the environment variables that they need, never tokens, archive.org keys or the secret key. A
+  proxy password does not appear in the process list.
+- The web interface can be reached from other computers only with HTTPS. Its login links work once, and only hashes of them are
+  stored.
+- Links to other sites that bot users send, and channels that users add, are checked for internal network addresses, also at every
+  later look. A user can no longer take over a channel that somebody else watches.
+- The Telegram bot answers only private chats of allowlisted users. Its webhook refuses unauthorized requests at once and limits
+  the size and time of a request.
+- Text of websites and users cannot inject control characters, links or commands into the terminal or the chat. The offline chat
+  page blocks scripts and all network access.
+- Unsafe video IDs, feed entries and redirects of a channel's feed are refused before they become file names or requests.
+- The log shortens web addresses to their host and names no tokens, cookies paths or proxy passwords. The check of a watched
+  source sends only the public part of an address to archive.org.
+- The job database, the keys, the RAM disk directory and the state of the web interface are readable only by their owner.
 
 [Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main

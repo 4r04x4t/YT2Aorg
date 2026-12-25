@@ -19,9 +19,10 @@ const watchInterval = time.Second
 // transferInRoom claims room for the video and transfers it. A video of
 // unknown size may turn out larger than its first share of the room; it is
 // then tried once more with all the room there is.
-func (a *Archiver) transferInRoom(ctx context.Context, res Result, info domain.Info, opts Options, existing []string) Result {
+func (a *Archiver) transferInRoom(ctx context.Context, res Result, info domain.Info, opts Options, existing existingState) Result {
 	mode := opts.Fetch.Mode()
-	cl, err := a.claim(ctx, info, mode)
+	opts.lasting = expires(info)
+	cl, err := a.claimFor(ctx, info, opts)
 	if err != nil {
 		return res.fail(err)
 	}
@@ -41,8 +42,25 @@ func (a *Archiver) transferInRoom(ctx context.Context, res Result, info domain.I
 	return reportOverRoom(out, cl)
 }
 
+// claimFor claims the room of the video. What an earlier attempt has downloaded
+// takes no new room, and a part of it goes when the whole video does not fit next
+// to it.
+func (a *Archiver) claimFor(ctx context.Context, info domain.Info, opts Options) (claim, error) {
+	if opts.kept != nil {
+		return a.claimKept(ctx, opts.kept)
+	}
+	cl, err := a.claim(ctx, info, opts.Fetch.Mode())
+	if dir := a.keptDir(opts); errors.Is(err, domain.ErrNeedsSpace) && dir != "" && fileExists(dir) {
+		if err := os.RemoveAll(dir); err != nil {
+			return claim{}, fmt.Errorf("delete a part of the video: %w", err)
+		}
+		return a.claim(ctx, info, opts.Fetch.Mode())
+	}
+	return cl, err
+}
+
 // transferWith transfers the video within cl and releases it.
-func (a *Archiver) transferWith(ctx context.Context, res Result, opts Options, cl claim, existing []string) Result {
+func (a *Archiver) transferWith(ctx context.Context, res Result, opts Options, cl claim, existing existingState) Result {
 	defer func() { a.release(cl) }() // the extras may have enlarged it
 	opts.claim = &cl
 	if cl.maxFilesize > 0 {
@@ -90,7 +108,7 @@ func (a *Archiver) download(ctx context.Context, url, dir string, opts Options) 
 // to files whose size the server announces, not to fragmented streams.
 func (a *Archiver) downloadWithin(ctx context.Context, url, dir string, opts Options) (ports.Download, error) {
 	if opts.maxDownload == 0 {
-		return a.Downloader.Download(ctx, url, dir, opts.Fetch)
+		return a.fetch(ctx, url, dir, opts)
 	}
 	watched, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -114,7 +132,7 @@ func (a *Archiver) downloadWithin(ctx context.Context, url, dir string, opts Opt
 			}
 		}
 	}()
-	dl, err := a.Downloader.Download(watched, url, dir, opts.Fetch)
+	dl, err := a.fetch(watched, url, dir, opts)
 	close(ended)
 	<-watcher
 	if cause := context.Cause(watched); err != nil && ctx.Err() == nil && cause != nil {

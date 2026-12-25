@@ -54,7 +54,7 @@ func TestLongArchiveReplyKeepsEveryLine(t *testing.T) {
 				wantText(t, all, "URL: "+watchURL(i)+"\n")
 			}
 			wantText(t, all, bot.moreText(lang, 1))
-			if got := strings.Count(all, bot.t(lang, "bot.step_bot_check")); got != blocked {
+			if got := strings.Count(all, bot.t(lang, "bot.step_bot_check", map[string]string{"site": "youtube.com"})); got != blocked {
 				t.Errorf("%d of %d blocked jobs name the whole next step", got, blocked)
 			}
 			if jobs := storedJobs(t, store); len(jobs) != blocked+4 {

@@ -1,0 +1,19 @@
+{
+  "role": "none",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/overview",
+    "body": null
+  },
+  "response": {
+    "status": 401,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "login_required",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

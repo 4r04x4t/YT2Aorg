@@ -15,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/sqlstore"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
@@ -57,7 +58,7 @@ func (f *fakeResolver) Probe(_ context.Context, url string, _ domain.FetchOption
 
 func openDispatchStore(t *testing.T, now func() time.Time) *sqlstore.Store {
 	t.Helper()
-	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithNow(now))
+	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithNow(now), sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -490,7 +491,8 @@ func TestBotPreviewAndDocumentFailures(t *testing.T) {
 		info.RequestedFormats = []domain.Format{{Filesize: math.MaxInt64}, {Filesize: 1}}
 		resolver.infos[videoURL] = info
 		bot := mustBot(t, store, resolver, &fakeTelegramClient{}, nil)
-		if _, err := bot.preview(t.Context(), User{ID: 1, Role: RoleAdmin}, 100, videoURL, "en"); !errors.Is(err, domain.ErrInvalidInfo) {
+		target := app.ParseLinkText(videoURL).Links[0]
+		if _, err := bot.intake.Lookup(t.Context(), app.LocalAdmin(), target); !errors.Is(err, domain.ErrInvalidInfo) {
 			t.Fatalf("preview error = %v, want invalid info", err)
 		}
 	})
@@ -578,7 +580,7 @@ func TestBotReportsCommandAndOwnershipErrors(t *testing.T) {
 	_ = other
 
 	checkErr := errors.New("check failed")
-	bot.check = func(context.Context) (string, error) { return "", checkErr }
+	bot.check = func(context.Context, string) (string, error) { return "", checkErr }
 	if err := bot.Handle(t.Context(), telegramUserUpdate("/check")); !errors.Is(err, checkErr) {
 		t.Fatalf("check error = %v", err)
 	}
@@ -614,6 +616,29 @@ func TestBotReportsInvalidJobTransitions(t *testing.T) {
 		if !strings.Contains(strings.ToLower(combined), want) {
 			t.Fatalf("transition replies %q lack %q", combined, want)
 		}
+	}
+}
+
+// A user who asks the administrator to raise the data cap does not have to
+// cancel the job first to run it earlier.
+func TestBotRetriesAJobThatWaitsForTheDataCap(t *testing.T) {
+	t.Parallel()
+
+	bot, client, store := newTestBot(t)
+	next := bot.now().AddDate(0, 1, 0)
+	mustDispatchEnqueue(t, store, domain.Job{URL: "https://example.test/capped", UserID: 1, ChatID: 100})
+	job, ok, err := store.Lease(t.Context(), "worker", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("lease: %t %v", ok, err)
+	}
+	job.ErrorKind, job.ErrorMessage = "data_cap", "data cap reached: need 9 bytes, 1 left"
+	if err := store.Defer(t.Context(), job, next); err != nil {
+		t.Fatal(err)
+	}
+	send(t, bot, 1, "/retry "+job.ID)
+	wantText(t, lastSent(t, client).message.Text, "queued for retry")
+	if stored, err := store.Get(t.Context(), job.ID); err != nil || stored.NotBefore.After(bot.now()) {
+		t.Errorf("job = %+v, %v; want it to run now", stored, err)
 	}
 }
 
@@ -697,11 +722,12 @@ func TestBotLimitsAbuse(t *testing.T) {
 		if err := bot.Handle(t.Context(), telegramUserUpdate(video2URL)); err != nil {
 			t.Fatal(err)
 		}
-		bot.mu.Lock()
-		previews := len(bot.previews)
-		bot.mu.Unlock()
-		if previews != 1 {
-			t.Fatalf("expired previews retained capacity: %d", previews)
+		if err := bot.Handle(t.Context(), telegramUserUpdate(videoURL)); err != nil {
+			t.Fatal(err)
+		}
+		sent, _, _ = client.snapshot()
+		if !strings.Contains(sent[len(sent)-1].message.Text, "pending previews") {
+			t.Fatal("the preview that replaced the expired one does not count")
 		}
 	})
 
@@ -719,7 +745,7 @@ func TestBotLimitsAbuse(t *testing.T) {
 		if !strings.Contains(sent[len(sent)-1].message.Text, "too many videos") {
 			t.Fatalf("entry limit reply = %q", sent[len(sent)-1].message.Text)
 		}
-		if len(bot.previews) != 0 {
+		if len(bot.messages) != 0 || openPreviews(t, bot, 1) != 0 {
 			t.Fatal("over-limit entry list was retained")
 		}
 	})
@@ -865,7 +891,7 @@ func TestBotSanitizesValuesWithoutFlatteningTemplates(t *testing.T) {
 	t.Parallel()
 
 	bot, client, _ := newTestBot(t)
-	bot.check = func(context.Context) (string, error) {
+	bot.check = func(context.Context, string) (string, error) {
 		return "first line\nsecond line", nil
 	}
 	if err := bot.Handle(t.Context(), telegramUserUpdate("/check")); err != nil {
@@ -908,7 +934,7 @@ func TestBotClosesAuthorizationAndTextEdgeCases(t *testing.T) {
 	t.Run("global diagnostics require admin", func(t *testing.T) {
 		bot, client, _ := newTestBot(t)
 		checks := 0
-		bot.check = func(context.Context) (string, error) {
+		bot.check = func(context.Context, string) (string, error) {
 			checks++
 			return "secret configuration", nil
 		}
@@ -1180,32 +1206,19 @@ func TestBotHelpers(t *testing.T) {
 	if got := humanBytes(512); got != "512 B" {
 		t.Fatalf("small bytes = %q", got)
 	}
-	if got := humanBytes(1536); got != "1.5 KiB" {
-		t.Fatalf("KiB = %q", got)
+	if got := humanBytes(1536); got != "1.5 kB" {
+		t.Fatalf("kB = %q", got)
 	}
 	for collection, want := range map[string]bool{
 		"": false, "good.collection-1": true, "with space": false, "slash/name": false,
 	} {
-		if got := validTelegramCollection(collection); got != want {
+		if got := app.ValidCollection(collection); got != want {
 			t.Errorf("collection %q = %t, want %t", collection, got, want)
 		}
 	}
-	entries := []ports.Entry{{}, {URL: videoURL}}
-	if got := firstURL(entries, "fallback"); got != videoURL {
-		t.Fatalf("first URL = %q", got)
-	}
-	if got := telegramSite("not a URL", "fallback"); got != "fallback" {
-		t.Fatalf("site = %q", got)
-	}
-	links := messageLinks(videoURL + " and " + video2URL + " and " + videoURL).links
+	links := app.ParseLinkText(videoURL + " and " + video2URL + " and " + videoURL).Links
 	if len(links) != 2 {
 		t.Fatalf("links = %v", links)
-	}
-	original := domain.JobOptions{Meta: map[string][]string{"subject": {"one"}}}
-	cloned := cloneJobOptions(original)
-	cloned.Meta["subject"][0] = "two"
-	if original.Meta["subject"][0] != "one" {
-		t.Fatal("metadata clone shares storage")
 	}
 }
 
@@ -1214,12 +1227,12 @@ func TestBotCoversStoreAndMissingPreviewBranches(t *testing.T) {
 
 	bot, _, base := newTestBot(t)
 	store := &failingBotStore{JobStore: base}
-	bot.store = store
+	useStore(bot, store)
 	update := telegramUserUpdate("x")
 	user := bot.users[1]
 
 	store.listErr = errors.New("list failed")
-	if err := bot.commandQueue(t.Context(), user, update, "en", false); !errors.Is(err, store.listErr) {
+	if err := bot.showQueue(t.Context(), user, update.ChatID, "en"); !errors.Is(err, store.listErr) {
 		t.Fatalf("queue list error = %v", err)
 	}
 	store.listErr = nil
@@ -1275,16 +1288,35 @@ func TestBotCoversStoreAndMissingPreviewBranches(t *testing.T) {
 		}
 	}
 
-	preview := &telegramPreview{Entries: []ports.Entry{{URL: "https://example.test/new"}}}
+	preview := &app.Preview{Token: "kept", UserID: 1, Entries: []ports.Entry{{URL: "https://example.test/new"}}}
+	bot.intake.Keep(preview)
 	store.listErr = errors.New("preview list failed")
-	if _, err := bot.enqueuePreview(t.Context(), 1, 100, preview); !errors.Is(err, store.listErr) {
+	if _, err := bot.intake.Archive(t.Context(), user.actor(), "kept", app.ArchiveChoice{}, 100); !errors.Is(err, store.listErr) {
 		t.Fatalf("enqueue list error = %v", err)
 	}
 	store.listErr = nil
 	store.enqueueErr = errors.New("enqueue failed")
-	if _, err := bot.enqueuePreview(t.Context(), 1, 100, preview); !errors.Is(err, store.enqueueErr) {
+	if _, err := bot.intake.Archive(t.Context(), user.actor(), "kept", app.ArchiveChoice{}, 100); !errors.Is(err, store.enqueueErr) {
 		t.Fatalf("enqueue error = %v", err)
 	}
+}
+
+// useStore replaces the job store of a bot that is already built.
+func useStore(bot *Bot, store ports.JobStore) {
+	bot.store, bot.jobs.Store, bot.intake.Store = store, store, store
+}
+
+// openPreviews counts the previews and reservations of a user.
+func openPreviews(t *testing.T, bot *Bot, userID int64) int {
+	t.Helper()
+	actor, free := bot.users[userID].actor(), 0
+	for bot.intake.Reserve(actor) == nil {
+		free++
+	}
+	for range free {
+		bot.intake.Release(actor)
+	}
+	return bot.intake.Bounds().Previews - free
 }
 
 func TestBotTextAndStateHelperBranches(t *testing.T) {
@@ -1296,25 +1328,22 @@ func TestBotTextAndStateHelperBranches(t *testing.T) {
 			t.Fatalf("spoof rune %U not detected", r)
 		}
 	}
-	if got := firstURL([]ports.Entry{{ID: "one"}}, "fallback"); got != "fallback" {
-		t.Fatalf("firstURL fallback = %q", got)
-	}
 	if err := bot.jobAccessError(t.Context(), 100, "en", errors.New("unexpected")); err == nil {
 		t.Fatal("unexpected store error was swallowed")
 	}
 
+	bot.intake.Keep(&app.Preview{
+		Token: "expired", UserID: 1, CreatedAt: bot.now().Add(-2 * bot.intake.Bounds().PreviewTTL),
+	})
 	bot.mu.Lock()
-	bot.awaiting["1:100"] = "expired"
-	bot.previews["expired"] = &telegramPreview{
-		UserID: 1, CreatedAt: bot.now().Add(-2 * bot.previewTTL),
-	}
+	bot.awaiting["1:100"], bot.messages["expired"] = "expired", 7
 	bot.mu.Unlock()
 	bot.prunePreviews()
 	bot.mu.Lock()
-	_, hasPreview := bot.previews["expired"]
+	_, hasPreview := bot.messages["expired"]
 	_, hasAwaiting := bot.awaiting["1:100"]
 	bot.mu.Unlock()
-	if hasPreview || hasAwaiting {
+	if hasPreview || hasAwaiting || bot.intake.Open("expired") {
 		t.Fatal("expired preview or awaiting state retained")
 	}
 
@@ -1367,7 +1396,9 @@ func newTestBot(t *testing.T) (*Bot, *fakeTelegramClient, interface {
 			Collection: "preservation",
 			Fetch:      domain.FetchOptions{Streams: domain.StreamsMux},
 		},
-		Check: func(context.Context) (string, error) { return "Everything is ready.", nil },
+		Check: func(_ context.Context, lang string) (string, error) {
+			return "Everything is ready (" + lang + ").", nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

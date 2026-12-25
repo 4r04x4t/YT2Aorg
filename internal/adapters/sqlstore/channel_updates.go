@@ -12,8 +12,8 @@ import (
 )
 
 // UpdateChannelPolicy replaces what the user decides about a channel and when
-// it is checked next. Owner, feed validators, daily counters and the backfill
-// progress inside options stay.
+// it is checked next. Owner, feed validators, daily counters and, inside
+// options, the backfill progress and the name stay.
 func (s *Store) UpdateChannelPolicy(ctx context.Context, channel domain.Channel) error {
 	if strings.TrimSpace(channel.Collection) == "" {
 		return errors.New("update channel policy: collection is required")
@@ -25,7 +25,7 @@ func (s *Store) UpdateChannelPolicy(ctx context.Context, channel domain.Channel)
 	result, err := s.db.ExecContext(ctx, `UPDATE channels
 		SET collection = ?, auto = ?, paused = ?, next_check = ?, updated_at = ?,
 			options = json_patch(?, json_object('backfill_checks',
-				json_extract(options, '$.backfill_checks')))
+				json_extract(options, '$.backfill_checks'), 'name', json_extract(options, '$.name')))
 		WHERE id = ?`,
 		channel.Collection, boolValue(channel.Auto), boolValue(channel.Paused),
 		timeValue(channel.NextCheck), timeValue(s.now()), string(options), channel.ID)

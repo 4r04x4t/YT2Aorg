@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
@@ -74,6 +75,15 @@ func (r *RunningJobs) cancel(id string) {
 	if job, running := r.jobs[id]; running {
 		job.stop(domain.ErrJobLeaseLost)
 	}
+}
+
+// CountJobs implements ports.JobCounter when the wrapped store does.
+func (s cancellingJobStore) CountJobs(ctx context.Context, filter domain.JobFilter) (domain.JobStats, error) {
+	counter, ok := s.JobStore.(ports.JobCounter)
+	if !ok {
+		return domain.JobStats{}, errors.New("this job store cannot count jobs")
+	}
+	return counter.CountJobs(ctx, filter)
 }
 
 // Store returns store with a Cancel that also stops the job's worker in this

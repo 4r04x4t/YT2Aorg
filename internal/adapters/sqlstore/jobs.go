@@ -14,7 +14,8 @@ import (
 )
 
 // Enqueue persists job once. A matching unfinished URL returns the existing
-// job and preserves its original options and owner. An explicitly requested
+// job and preserves its original options and owner, unless that job waits for a
+// login of somebody else. An explicitly requested
 // kind replaces the kind of an existing job that is not running, and a stream
 // that begins earlier than planned moves its waiting live job forward.
 func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error) {
@@ -32,7 +33,7 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 		return domain.Job{}, fmt.Errorf("enqueue job: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	stored, ok, err := findUnfinished(ctx, tx, job.URL)
+	stored, ok, err := findUnfinished(ctx, tx, job.URL, job.UserID)
 	if err != nil {
 		return domain.Job{}, err
 	}
@@ -51,6 +52,15 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) (domain.Job, error)
 	return stored, nil
 }
 
+// placeOf returns the place in the queue that a new job keeps, see
+// domain.JobOptions.Place.
+func placeOf(job domain.Job, now time.Time) time.Time {
+	if job.Kind == domain.JobVideo && job.NotBefore.Before(now) {
+		return job.NotBefore.UTC()
+	}
+	return time.Time{}
+}
+
 func insertJob(ctx context.Context, tx *sql.Tx, job domain.Job, now time.Time) (domain.Job, error) {
 	if job.ID == "" {
 		id, err := newID()
@@ -65,6 +75,7 @@ func insertJob(ctx context.Context, tx *sql.Tx, job domain.Job, now time.Time) (
 	}
 	job.Attempts = 0
 	job.NotBefore = job.NotBefore.UTC()
+	job.Options.Place = placeOf(job, now)
 	job.LeaseOwner = ""
 	job.LeaseExpires = time.Time{}
 	job.CreatedAt = now
@@ -161,9 +172,17 @@ func convertKind(
 	if _, err := tx.ExecContext(ctx, `UPDATE jobs
 		SET kind = ?, state = 'queued', attempts = 0, not_before = ?,
 			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
-		WHERE id = ? AND state IN ('queued', 'blocked')`,
+		WHERE id = ? AND state IN ('queued', 'blocked', 'needs_session')`,
 		existing.Kind, timeValue(existing.NotBefore), timeValue(now), existing.ID); err != nil {
 		return domain.Job{}, fmt.Errorf("enqueue job: change kind: %w", err)
+	}
+	place := placeOf(existing, now)
+	if err := changeOptions(ctx, tx, existing.ID, func(options *domain.JobOptions) bool {
+		changed := !options.Place.Equal(place)
+		options.Place, existing.Options.Place = place, place
+		return changed
+	}); err != nil {
+		return domain.Job{}, fmt.Errorf("enqueue job: %w", err)
 	}
 	return existing, nil
 }
@@ -194,10 +213,15 @@ func (s *Store) Lease(
 				args = append(args, kind)
 			}
 		}
-		if len(f.Except) > 0 {
-			conditions += " AND id NOT IN (" + placeholders(len(f.Except)) + ")"
-			for _, id := range f.Except {
-				args = append(args, id)
+		for _, list := range []struct {
+			condition string
+			ids       []string
+		}{{" AND id NOT IN (", f.Except}, {" AND id IN (", f.Only}} {
+			if len(list.ids) > 0 {
+				conditions += list.condition + placeholders(len(list.ids)) + ")"
+				for _, id := range list.ids {
+					args = append(args, id)
+				}
 			}
 		}
 	}
@@ -216,7 +240,7 @@ func (s *Store) Lease(
 			   OR (state IN ('leased', 'downloading', 'uploading', 'verifying')
 			        AND lease_expires <> ''
 			        AND julianday(lease_expires) <= julianday(?)))`+conditions+`
-			ORDER BY CASE WHEN not_before = '' THEN created_at ELSE not_before END, created_at, id
+			ORDER BY `+queuePlace+`, created_at, id
 			LIMIT 1
 		)
 		RETURNING `+jobColumns, args...)
@@ -250,7 +274,8 @@ func (s *Store) Heartbeat(ctx context.Context, id, owner string, ttl time.Durati
 }
 
 // Update stores progress for a live lease. A stale owner cannot overwrite a
-// cancelled or newly leased job.
+// cancelled or newly leased job. The number of attempts can only go down, which
+// starts a new series of them with this one.
 func (s *Store) Update(ctx context.Context, job domain.Job) error {
 	if !activeState(job.State) {
 		return fmt.Errorf("update job: state %q is not active", job.State)
@@ -263,12 +288,12 @@ func (s *Store) Update(ctx context.Context, job domain.Job) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
 		SET state = ?, options = ?, identifier = ?, item_url = ?, error_kind = ?,
 			error_message = ?, message_id = ?, live_from_start = ?,
-			first_captured_at = ?, updated_at = ?
+			first_captured_at = ?, attempts = MIN(attempts, MAX(?, 1)), updated_at = ?
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')`,
 		job.State, string(options), job.Identifier, job.ItemURL,
 		job.ErrorKind, job.ErrorMessage, job.MessageID, boolValue(job.LiveFromStart),
-		timeValue(job.FirstCapturedAt), timeValue(now),
+		timeValue(job.FirstCapturedAt), job.Attempts, timeValue(now),
 		job.ID, job.LeaseOwner)
 	return leaseResult("update job", result, err)
 }
@@ -279,17 +304,25 @@ func (s *Store) Complete(ctx context.Context, job domain.Job) error {
 	if !terminalState(job.State) {
 		return fmt.Errorf("complete job: state %q is not terminal", job.State)
 	}
+	extras := "null"
+	if job.State == domain.JobDone && job.ExtrasNoted {
+		encoded, err := json.Marshal(job.Extras)
+		if err != nil {
+			return fmt.Errorf("complete job: encode extras: %w", err)
+		}
+		extras = string(encoded)
+	}
 	now := s.now().UTC()
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs
 		SET state = ?, identifier = ?, item_url = ?, error_kind = ?,
 			error_message = ?, message_id = ?, live_from_start = ?,
 			first_captured_at = ?, lease_owner = '', lease_expires = '',
-			updated_at = ?, finished_at = ?
+			updated_at = ?, finished_at = ?, options = json_set(options, '$.extras', json(?))
 		WHERE id = ? AND lease_owner = ?
 		  AND state IN ('leased', 'downloading', 'uploading', 'verifying')`,
 		job.State, job.Identifier, job.ItemURL, job.ErrorKind, job.ErrorMessage,
 		job.MessageID, boolValue(job.LiveFromStart), timeValue(job.FirstCapturedAt),
-		timeValue(now), timeValue(now), job.ID, job.LeaseOwner)
+		timeValue(now), timeValue(now), extras, job.ID, job.LeaseOwner)
 	return leaseResult("complete job", result, err)
 }
 
@@ -342,53 +375,6 @@ func (s *Store) Defer(ctx context.Context, job domain.Job, notBefore time.Time) 
 	return leaseResult("defer job", result, err)
 }
 
-// Retry makes a non-active job runnable again with a fresh attempt budget.
-func (s *Store) Retry(ctx context.Context, id string, notBefore time.Time) error {
-	now := s.now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("retry job: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var url, state string
-	if err := tx.QueryRowContext(ctx, `SELECT url, state FROM jobs WHERE id = ?`, id).Scan(&url, &state); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.ErrJobNotFound
-		}
-		return fmt.Errorf("retry job: read: %w", err)
-	}
-	switch domain.JobState(state) {
-	case domain.JobDone, domain.JobFailed, domain.JobSkipped, domain.JobBlocked, domain.JobCancelled:
-	default:
-		return domain.ErrJobNotFound
-	}
-	var unfinished int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs
-		WHERE url = ? AND id <> ? AND state IN
-		('queued', 'leased', 'downloading', 'uploading', 'verifying', 'blocked')`,
-		url, id).Scan(&unfinished); err != nil {
-		return fmt.Errorf("retry job: conflict: %w", err)
-	}
-	if unfinished > 0 {
-		return fmt.Errorf("%w: %s", domain.ErrJobAlreadyQueued, id)
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE jobs
-		SET state = 'queued', attempts = 0, not_before = ?, lease_owner = '', lease_expires = '',
-			error_kind = '', error_message = '', updated_at = ?, finished_at = ''
-		WHERE id = ? AND state IN ('done', 'failed', 'skipped', 'blocked', 'cancelled')`,
-		timeValue(notBefore.UTC()), timeValue(now), id)
-	if err != nil {
-		return fmt.Errorf("retry job: %w", err)
-	}
-	if err := requireRows("retry job", result, domain.ErrJobNotFound); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("retry job: commit: %w", err)
-	}
-	return nil
-}
-
 // Cancel marks a job cancelled and invalidates any worker currently holding it.
 func (s *Store) Cancel(ctx context.Context, id string) error {
 	now := s.now().UTC()
@@ -403,10 +389,16 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 	return requireRows("cancel job", result, domain.ErrJobNotFound)
 }
 
-func findUnfinished(ctx context.Context, tx *sql.Tx, url string) (domain.Job, bool, error) {
+// unfinishedStates are the states of which a link has at most one job. The jobs
+// that wait for a login are not among them; see findUnfinished.
+const unfinishedStates = `('queued', 'leased', 'downloading', 'uploading', 'verifying', 'blocked')`
+
+// findUnfinished returns the unfinished job of a link. One that waits for a login
+// is found only by its own user: nobody else can help it.
+func findUnfinished(ctx context.Context, tx *sql.Tx, url string, userID int64) (domain.Job, bool, error) {
 	row := tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs
-		WHERE url = ? AND state IN ('queued', 'leased', 'downloading',
-			'uploading', 'verifying', 'blocked')`, url)
+		WHERE url = ? AND (state IN `+unfinishedStates+` OR state = 'needs_session' AND user_id = ?)
+		ORDER BY state = 'needs_session' LIMIT 1`, url, userID)
 	job, err := scanJob(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

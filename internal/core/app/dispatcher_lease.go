@@ -109,8 +109,8 @@ func (d *Dispatcher) wallClock() time.Time {
 }
 
 // persist writes one state change and repeats it while the store fails, for
-// example because another process locks the database. A lost result would make
-// the next run find its own finished item and block. A lost lease is final.
+// example because another process locks the database. Without its result, a
+// finished job would run once more. A lost lease is final.
 func (d *Dispatcher) persist(ctx context.Context, write func(context.Context) error) error {
 	delay := storeRetryDelay
 	for attempt := 0; ; attempt++ {

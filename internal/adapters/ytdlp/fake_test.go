@@ -46,6 +46,8 @@ type fakeConfig struct {
 	ByURL   map[string]fakeResponse `json:"byURL"`
 	// NoFormats, when set, answers every call with --ignore-no-formats-error.
 	NoFormats *fakeResponse `json:"noFormats"`
+	// Loaded, when set, answers every call with --load-info-json.
+	Loaded *fakeResponse `json:"loaded"`
 }
 
 func TestMain(m *testing.M) {
@@ -53,6 +55,9 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(pidFile, []byte(fmt.Sprint(os.Getpid())), 0o600) //nolint:gosec // test helper, path from the test
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	}
+	if cfg := os.Getenv(fakeLiveEnv); cfg != "" {
+		os.Exit(fakeLiveMain(cfg, os.Args[1:]))
 	}
 	if cfg := os.Getenv(fakeFFmpegEnv); cfg != "" {
 		os.Exit(fakeFFmpegMain(cfg, os.Args[1:]))
@@ -69,7 +74,6 @@ type fakeFFmpegConfig struct {
 	Exit     int    `json:"exit"`
 	Stderr   string `json:"stderr"`
 	Sleep    string `json:"sleep"`
-	Output   []byte `json:"output"`
 }
 
 func fakeFFmpegMain(cfgPath string, args []string) int {
@@ -97,11 +101,6 @@ func fakeFFmpegMain(cfgPath string, args []string) int {
 			if err := os.WriteFile(path, []byte(fmt.Sprintf("segment-%d", sequence)), 0o600); err != nil { //nolint:gosec // test path
 				return 99
 			}
-		}
-	}
-	if len(args) > 0 && cfg.Output != nil {
-		if err := os.WriteFile(args[len(args)-1], cfg.Output, 0o600); err != nil {
-			return 99
 		}
 	}
 	fmt.Fprint(os.Stderr, cfg.Stderr)
@@ -150,6 +149,9 @@ func fakeMain(cfgPath string, args []string) int {
 	}
 	if cfg.NoFormats != nil && slices.Contains(args, "--ignore-no-formats-error") {
 		resp = *cfg.NoFormats
+	}
+	if cfg.Loaded != nil && slices.Contains(args, "--load-info-json") {
+		resp = *cfg.Loaded
 	}
 	if err := fakeAct(resp, argValue(args, "-P")); err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
@@ -238,12 +240,13 @@ func fakeAct(resp fakeResponse, dir string) error {
 		if err != nil {
 			return err
 		}
-		return fakeSleep(resp, dir, d)
+		return fakeSleepAsTold(resp, dir, d)
 	}
 	return nil
 }
 
-func fakeSleep(resp fakeResponse, dir string, d time.Duration) error {
+// fakeSleepAsTold sleeps for d, or until an interrupt that resp reacts to.
+func fakeSleepAsTold(resp fakeResponse, dir string, d time.Duration) error {
 	interrupts := make(chan os.Signal, 1)
 	if len(resp.Interrupted) > 0 || resp.Deaf {
 		signal.Notify(interrupts, os.Interrupt)

@@ -14,9 +14,11 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/budget"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/disk"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/iarchive"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/itemclaim"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/telegram"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/terminal"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tools"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/workdir"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/ytdlp"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
@@ -44,6 +46,8 @@ type System struct {
 	LogOutput io.Writer
 	// BuildServer replaces the production server assembly in lifecycle tests.
 	BuildServer func(context.Context, config.Config, config.Paths, *slog.Logger) ([]ServerComponent, io.Closer, error)
+	// Host replaces what the web interface asks of the computer.
+	Host Host
 }
 
 // ServerComponent runs until context cancellation or a fatal runtime failure.
@@ -63,17 +67,23 @@ func OS() System {
 
 // Deps returns the command-line dependencies wired to the real adapters.
 func Deps(sys System, info buildinfo.Info) cli.Deps {
-	w := &wiring{sys: sys, info: info}
+	w := &wiring{sys: sys, info: info, pace: &ytdlp.Pace{}}
 	return cli.Deps{
 		Paths:        w.paths,
-		NewRunner:    w.newRunner,
+		NewRunner:    w.newLocalRunner,
 		Checker:      w,
 		Setup:        w,
 		Prompt:       terminal.New(os.Stdin, os.Stdout, int(os.Stdin.Fd())), // #nosec G115 -- small file descriptor
 		NewJobs:      w.newJobService,
+		NewQueueRun:  w.newQueueRun,
+		RestoreQueue: w.restoreQueue,
 		NewChannels:  w.newChannelService,
+		NewAccess:    w.newAccess,
 		Serve:        w.serve,
 		ServerStatus: w.serverStatus,
+		WebLogin:     w.webLogin,
+
+		ServiceCommand: w.serviceCommand,
 	}
 }
 
@@ -81,6 +91,11 @@ func Deps(sys System, info buildinfo.Info) cli.Deps {
 type wiring struct {
 	sys  System
 	info buildinfo.Info
+	// knownTools are tools that toolItem does not have to run again.
+	knownTools map[string]cli.CheckItem
+	// pace is shared by every yt-dlp runner of the process: those of the jobs, the bot,
+	// the web interface and the observer.
+	pace *ytdlp.Pace
 }
 
 // paths returns the platform directories.
@@ -103,9 +118,52 @@ func (w *wiring) credentials() (iarchive.Credentials, error) {
 	return iarchive.LoadCredentials(w.sys.Getenv, iarchive.DefaultConfigPaths(w.sys.Getenv, home))
 }
 
-// newRunner builds the archiving engine for cfg.
+// archiveClient builds the Internet Archive client for creds.
+func (w *wiring) archiveClient(creds iarchive.Credentials, uploadLimit config.ByteSize) (*iarchive.Client, error) {
+	return iarchive.New(creds, append([]iarchive.Option{
+		iarchive.WithIdentifier(items{}.Identifier),
+		iarchive.WithUserAgent("YT2Aorg/" + w.info.Version),
+		iarchive.WithUploadRateLimit(int64(min(uint64(uploadLimit), 1<<62))),
+	}, w.sys.ArchiveOptions...)...)
+}
+
+// archivedVideos finds what archive.org has already. That needs no access keys.
+func (w *wiring) archivedVideos() (app.ArchivedVideos, error) {
+	store, err := w.archiveClient(iarchive.Credentials{}, 0)
+	return app.ArchivedVideos{Archive: twitchArchive{store}, Items: w.items()}, err
+}
+
+func (w *wiring) items() items {
+	return items{scanner: "YT2Aorg " + w.info.Version, now: w.sys.Now}
+}
+
+// newRunner builds the archiving engine for one command. What yt-dlp leaves out
+// is reported to onEvent.
 func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.Paths, upload bool, onEvent func(app.Event)) (cli.Runner, error) {
-	yt, err := w.newYtDlp(ctx, cfg, paths)
+	var a *app.Archiver
+	built, err := w.newArchiver(ctx, cfg, paths, upload, func(text string) { a.Warn(text) })
+	if err != nil {
+		return nil, err
+	}
+	a = built
+	a.OnEvent = onEvent
+	a.Pause = a.AnnouncedPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std())
+	if upload {
+		w.showLeftovers(cfg, paths, onEvent)
+	}
+	return a, nil
+}
+
+// newArchiver builds the archiving engine for cfg. onWarning receives what
+// yt-dlp leaves out.
+func (w *wiring) newArchiver(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	upload bool,
+	onWarning func(string),
+) (*app.Archiver, error) {
+	yt, err := w.newYtDlp(ctx, cfg, paths, onWarning)
 	if err != nil {
 		return nil, err
 	}
@@ -116,12 +174,7 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 	case err != nil && !errors.Is(err, iarchive.ErrNoCredentials):
 		return nil, err
 	}
-	opts := append([]iarchive.Option{
-		iarchive.WithIdentifier(items{}.Identifier),
-		iarchive.WithUserAgent("YT2Aorg/" + w.info.Version),
-		iarchive.WithUploadRateLimit(int64(min(uint64(cfg.RateLimit.Upload), 1<<62))),
-	}, w.sys.ArchiveOptions...)
-	store, err := iarchive.New(creds, opts...)
+	store, err := w.archiveClient(creds, cfg.RateLimit.Upload)
 	if err != nil {
 		return nil, err
 	}
@@ -132,35 +185,46 @@ func (w *wiring) newRunner(ctx context.Context, cfg config.Config, paths config.
 	if err := ensureDirs(workDir, paths.Data); err != nil {
 		return nil, err
 	}
+	jobList, err := jobDatabasePath(cfg.Server.Database, paths.Data)
+	if err != nil {
+		return nil, err
+	}
 	extras, err := w.extras(cfg, yt)
 	if err != nil {
 		return nil, err
 	}
 	ramDir := w.ramDir(cfg)
+	sites := newSiteRunner(yt, cfg, w.sys.Now)
 	a := &app.Archiver{
-		Resolver:     yt,
-		Downloader:   yt,
-		Store:        store,
+		Resolver:     sites,
+		Downloader:   sites,
+		Store:        twitchArchive{store},
 		Disk:         disk.Space{},
-		Items:        items{scanner: "YT2Aorg " + w.info.Version, now: w.sys.Now},
+		Items:        w.items(),
 		WorkDir:      workDir,
+		JobList:      jobList,
+		Dirs:         workdir.Dirs{},
+		Claims:       itemclaim.Dir{Path: filepath.Join(paths.Data, "items")},
 		RAMDir:       ramDir,
 		ReserveBytes: uint64(cfg.Reserve),
 		MaxWorkBytes: uint64(cfg.MaxWork),
 		Workers:      cfg.Threads.Downloads,
 		Uploads:      cfg.Threads.Uploads,
-		OnEvent:      onEvent,
 		Pause:        app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
 		Extras:       extras,
 	}
-	if cfg.DataCap.Limit > 0 {
-		a.Budget = budget.New(filepath.Join(paths.Data, "usage.json"),
-			int64(min(uint64(cfg.DataCap.Limit), 1<<62)), budget.Period(cfg.DataCap.Period))
-	}
+	a.Budget = dataBudget(cfg, paths)
 	return a, nil
 }
 
-func (w *wiring) newYtDlp(ctx context.Context, cfg config.Config, paths config.Paths) (*ytdlp.Runner, error) {
+// newYtDlp finds yt-dlp and prepares its work directory. onWarning receives what
+// a successful call left out; it may be called from several goroutines.
+func (w *wiring) newYtDlp(
+	ctx context.Context,
+	cfg config.Config,
+	paths config.Paths,
+	onWarning func(string),
+) (*ytdlp.Runner, error) {
 	ytdlpTool, err := w.tools(paths).Detect(ctx, tools.YtDlp)
 	if err != nil {
 		return nil, fmt.Errorf("yt-dlp not found (run `yt2aorg setup`): %w", err)
@@ -169,13 +233,20 @@ func (w *wiring) newYtDlp(ctx context.Context, cfg config.Config, paths config.P
 	if err != nil {
 		return nil, err
 	}
+	// Commands such as `jobs add` may run before the first archive run.
+	if err := ensureDirs(workDir); err != nil {
+		return nil, err
+	}
 	return ytdlp.New(ytdlp.Options{
 		Binary:    ytdlpTool.Path,
 		ExtraArgs: ytdlpArgs(cfg),
 		Env:       toolEnv(w.tools(paths).BinDir()),
 		// The private yt-dlp config that carries a proxy password lives in
 		// the owner-only work directory.
-		TempDir: workDir,
+		TempDir:       workDir,
+		OnWarning:     onWarning,
+		SleepRequests: cfg.RateLimit.SleepRequests.Std(),
+		Pace:          w.pace,
 	}), nil
 }
 

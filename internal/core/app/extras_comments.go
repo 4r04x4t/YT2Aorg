@@ -181,7 +181,7 @@ func (r *extrasRun) addComments(
 	}
 	r.dl.Files = slices.Clone(r.dl.Files)
 	r.dl.Files[index] = info
-	page := comments.Page{Title: r.dl.Info.Title, Source: r.a.published(r.dl.Info, Options{}).WebpageURL,
+	page := comments.Page{Title: r.dl.Info.Title, Source: published(r.a.Items, r.dl.Info, Options{}).WebpageURL,
 		Mode: r.res.Plan.Comments.Mode, Report: report, FetchedAt: r.a.Extras.now()}
 	html, err := r.fromList(list, stem+".comments.html", page.Write)
 	if err == nil {

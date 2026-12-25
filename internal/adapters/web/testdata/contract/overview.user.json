@@ -1,0 +1,77 @@
+{
+  "role": "user",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/overview",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "server": {
+        "version": "0.3.0",
+        "started_at": "2026-12-23T08:00:00Z",
+        "time": "2026-12-23T12:00:00Z",
+        "ready": true,
+        "look_up": true,
+        "queue": "running",
+        "hold": null,
+        "telegram": true,
+        "workers": {
+          "video": {
+            "busy": 1,
+            "total": 1
+          },
+          "live": {
+            "busy": 1,
+            "total": 1
+          }
+        }
+      },
+      "notices": [],
+      "disk": null,
+      "data_cap": null,
+      "counts": null,
+      "running": [
+        {
+          "id": "000000000000000000000000005eed00",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0001",
+          "title": "Harbour at dawn",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "downloading",
+          "collection": null,
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0001",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 123456789,
+            "local": false
+          },
+          "progress": {
+            "step": "download",
+            "file": "EXAMPLE0001.f137.mp4",
+            "done_bytes": 157286400,
+            "total_bytes": 419430400,
+            "total_estimated": false,
+            "bytes_per_second": 5242880,
+            "seconds_left": 50,
+            "updated_at": "2026-12-23T11:59:59Z"
+          },
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": null
+        }
+      ],
+      "recent": []
+    }
+  }
+}

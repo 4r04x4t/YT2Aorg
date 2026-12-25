@@ -26,16 +26,37 @@ var (
 	ErrAlreadyArchived = errors.New("already archived")
 	// ErrBotCheck reports a "confirm you're not a bot" block or a rate limit.
 	ErrBotCheck = errors.New("blocked by bot check")
-	// ErrAgeRestricted reports a video that needs an age-verified session.
-	ErrAgeRestricted = errors.New("age-restricted content needs an age-verified session")
+	// ErrAgeRestricted reports a video that the site shows only to signed-in
+	// users, in most cases because of its age limit.
+	ErrAgeRestricted = errors.New("age-restricted or login-only content needs the cookies of a signed-in account")
 	// ErrMembersOnly reports content that needs a membership or subscription.
 	ErrMembersOnly = errors.New("members-only content")
-	// ErrAccessUnverified reports content whose access conditions cannot be established.
-	ErrAccessUnverified = errors.New("content access policy cannot be verified")
+	// ErrAccessUnverified reports a video that is private, whose access the
+	// program does not understand, or that is not the expected one any more.
+	ErrAccessUnverified = errors.New("the video is not open to everyone, or it is not the expected one")
 	// ErrUnavailable reports a removed, private or geo-blocked video.
 	ErrUnavailable = errors.New("video unavailable")
+	// ErrUploadLost reports a video that archive.org had accepted and does not hold, and
+	// that its site does not have any more either.
+	ErrUploadLost = errors.New("archive.org had accepted this video, but it is not there")
+	// ErrSiteUnreachable reports that the site of a video did not answer or could not be
+	// found, which says nothing about the video.
+	ErrSiteUnreachable = errors.New("the site cannot be reached")
+	// ErrPartialItem reports an existing item that holds only a part of the video, such
+	// as the first hour of a recording or one of two separate streams.
+	ErrPartialItem = errors.New("existing item holds only a part of the video")
+	// ErrLoginUnused reports an answer to a request that was made without the login it
+	// was given, because the program never uses one for such content. It says nothing
+	// about the login.
+	ErrLoginUnused = errors.New("not requested with the login")
+	// ErrNotLive reports a channel without a running stream, or a stream that is
+	// over and of which the site keeps no video.
+	ErrNotLive = errors.New("the stream is not running")
 	// ErrNeedsSpace reports that the video does not fit the free disk space.
 	ErrNeedsSpace = errors.New("not enough free disk space")
+	// ErrDiskFull is an ErrNeedsSpace that every video meets: not even the reserve is
+	// free.
+	ErrDiskFull = fmt.Errorf("%w, not even the reserve", ErrNeedsSpace)
 	// ErrIncompleteDownload reports leftover partial files after a download.
 	ErrIncompleteDownload = errors.New("download incomplete")
 	// ErrDataCap reports that the configured data cap for the period is used up.
@@ -44,14 +65,23 @@ var (
 	// file, for example after an interrupted upload.
 	ErrIncompleteItem = errors.New("item exists but has no media file")
 	// ErrItemOwnershipUnverified prevents a retry from modifying an item it may not own.
-	ErrItemOwnershipUnverified = errors.New("existing item ownership cannot be verified; inspect before retrying")
+	ErrItemOwnershipUnverified = errors.New("the item exists already and there is no proof that this job created it")
 	// ErrRemoteFileDiffers reports an archived file whose name matches a local
 	// file but whose content does not, so writing it would destroy data.
 	ErrRemoteFileDiffers = errors.New("archived file has different content")
+	// ErrOtherStreams reports an unfinished item with a separate video or audio
+	// stream that the site no longer delivers. The new streams beside it would
+	// leave the item with one stream too many.
+	ErrOtherStreams = errors.New("the unfinished item holds a stream that the site no longer delivers")
 	// ErrIdentifierTaken reports an archive item that has the video's identifier
 	// but comes from a different source, so this video is not archived yet and
 	// must not be uploaded into that item.
 	ErrIdentifierTaken = errors.New("archive.org item belongs to a different video")
+	// ErrItemUncertain reports an archive item with the public address of the
+	// video's page, although a part of the link that may name the video is private
+	// and not published. The item may hold this video or another one; only the
+	// user can tell.
+	ErrItemUncertain = errors.New("archive.org has an item with the same public address, which may hold this video or another one")
 	// ErrNothingUploaded reports an upload that the Internet Archive turned down
 	// before it stored anything, so the upload created no item. Without it, a
 	// failed upload may have left files behind.
@@ -66,16 +96,27 @@ var (
 	// ErrSectionMissing reports a channel section (such as Shorts) that the
 	// channel does not have. It means an empty listing, not a failure.
 	ErrSectionMissing = errors.New("channel has no such section")
+	// ErrCookiesFile reports that the configured cookies file is missing or not
+	// usable. It concerns every video until the user repairs the file.
+	ErrCookiesFile = errors.New("cookies file cannot be used")
 	// ErrInvalidInfo reports yt-dlp metadata that lacks required fields.
 	ErrInvalidInfo = errors.New("invalid video metadata")
 	// ErrUnsupportedURL reports a link that cannot be resolved.
 	ErrUnsupportedURL = errors.New("unsupported URL")
+	// ErrPrivateLink is the ErrUnsupportedURL for a direct media link whose
+	// signature, token or address would become the public name of the item. It is
+	// permanent for this link.
+	ErrPrivateLink = fmt.Errorf("%w: a direct link to a media file whose name would publish a signature, token or address;"+
+		" use the address of the page that shows the video", ErrUnsupportedURL)
 	// ErrLinkNotAllowed reports a generic site restricted to administrators.
 	ErrLinkNotAllowed = errors.New("link requires administrator access")
 	// ErrUnsafeLink reports a URL that resolves to a non-public network target.
 	ErrUnsafeLink = errors.New("link target is unsafe")
 	// ErrJobNotFound reports an unknown persisted job ID.
 	ErrJobNotFound = errors.New("job not found")
+	// ErrNoOwnershipQuestion reports a job that did not stop because the owner of
+	// an existing item is unknown, so there is nothing for the user to confirm.
+	ErrNoOwnershipQuestion = errors.New("job is not blocked by an item whose owner is unknown")
 	// ErrJobAlreadyQueued reports that a newer unfinished job owns this URL.
 	ErrJobAlreadyQueued = errors.New("job URL is already queued")
 	// ErrJobLeaseLost reports a heartbeat or update by a stale or cancelled

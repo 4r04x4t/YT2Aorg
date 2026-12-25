@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/twitch"
 )
 
 // maxIdentifierLen is the longest identifier the Internet Archive accepts.
@@ -21,9 +22,13 @@ const maxIdentifierLen = 100
 // would contain non-ASCII characters, the id is used instead of display_id;
 // if that is still not ASCII, the remaining non-ASCII characters become "-".
 // Identifiers longer than 100 characters are truncated.
+//
+// A running Twitch stream is the one other exception: its display_id is the name
+// of the channel, which would be the same for every stream, so the number of the
+// stream is used.
 func Identifier(info domain.Info) string {
 	name := info.DisplayID
-	if name == "" {
+	if name == "" || twitch.IsStream(info) {
 		name = info.ID
 	}
 	id := sanitize(info.Extractor + "-" + name)

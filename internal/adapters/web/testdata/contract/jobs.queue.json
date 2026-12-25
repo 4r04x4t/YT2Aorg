@@ -1,0 +1,143 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs?view=queue&limit=50&offset=0",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "jobs": [
+        {
+          "id": "000000000000000000000000005eed02",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0003",
+          "title": "Town council, live",
+          "site": "www.youtube.com",
+          "kind": "live",
+          "state": "downloading",
+          "collection": null,
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0003",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": null,
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": null
+        },
+        {
+          "id": "000000000000000000000000005eed01",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0002",
+          "title": "Night train, part 2",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "uploading",
+          "collection": "test_collection",
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0002",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": {
+            "step": "upload",
+            "file": "EXAMPLE0002.webm",
+            "done_bytes": 73400320,
+            "total_bytes": 209715200,
+            "total_estimated": false,
+            "bytes_per_second": 2097152,
+            "seconds_left": 65,
+            "updated_at": "2026-12-23T11:59:58Z"
+          },
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": null
+        },
+        {
+          "id": "000000000000000000000000005eed00",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0001",
+          "title": "Harbour at dawn",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "downloading",
+          "collection": null,
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0001",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": {
+            "step": "download",
+            "file": "EXAMPLE0001.f137.mp4",
+            "done_bytes": 157286400,
+            "total_bytes": 419430400,
+            "total_estimated": false,
+            "bytes_per_second": 5242880,
+            "seconds_left": 50,
+            "updated_at": "2026-12-23T11:59:59Z"
+          },
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": null
+        },
+        {
+          "id": "000000000000000000000000005eed03",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0004",
+          "title": "Lantern workshop",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "queued",
+          "collection": null,
+          "streams": "mux",
+          "identifier": null,
+          "item_url": null,
+          "attempts": 0,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": null,
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:40:00Z",
+          "started_at": null,
+          "finished_at": null
+        }
+      ],
+      "has_more": false
+    }
+  }
+}

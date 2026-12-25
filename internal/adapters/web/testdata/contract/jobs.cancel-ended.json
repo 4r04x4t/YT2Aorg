@@ -1,0 +1,19 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/jobs/000000000000000000000000005eed06/cancel",
+    "body": null
+  },
+  "response": {
+    "status": 409,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "job_not_cancellable",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

@@ -63,7 +63,7 @@ func (endlessDisk) Free(string) (uint64, error) { return math.MaxInt64, nil }
 
 func (s *extrasSite) archive(t *testing.T) (app.Result, *memoryArchive) {
 	t.Helper()
-	return s.archiveWith(t, "/watch/video-1", nil, app.Options{RequirePublicAvailability: true,
+	return s.archiveWith(t, "/watch/video-1", nil, app.Options{
 		Comments: domain.CommentOptions{Mode: domain.CommentsAll, Limit: 7}, Chat: domain.ChatMessages})
 }
 
@@ -151,7 +151,7 @@ func TestIntegrationExtrasCommentsOfAnotherVideo(t *testing.T) {
 		}
 		return "video-1"
 	}
-	res, store := site.archiveWith(t, "/latest", nil, app.Options{RequirePublicAvailability: true,
+	res, store := site.archiveWith(t, "/latest", nil, app.Options{
 		Comments: domain.CommentOptions{Mode: domain.CommentsAll}})
 	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Error(), "another video by now (fakeextras video-2)") {
 		t.Errorf("warnings = %v", res.Warnings)

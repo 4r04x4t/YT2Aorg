@@ -91,7 +91,7 @@ func (r *channelResolver) Probe(context.Context, string, domain.FetchOptions) (d
 
 func newChannelChat(t *testing.T, configure func(*Options)) *channelChat {
 	t.Helper()
-	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"))
+	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestChannelsAddDoesNotTakeOverAChannel(t *testing.T) {
 	for user, want := range map[int64][]string{
 		channelOwner:    {"already watched", "/channels set " + watchedID},
 		channelAdmin:    {"already watched", "/channels set " + watchedID},
-		channelStranger: {"már figyelve van"},
+		channelStranger: {"másik felhasználója már figyelteti", "semmi sem változott"},
 	} {
 		answer := c.say(user, "/channels add "+watchedURL+" other_coll")
 		wantAnswer(t, answer, want...)
@@ -308,7 +308,11 @@ func TestChannelsAddGivesUpOnASlowLookup(t *testing.T) {
 	// When all lookups are busy, a new one does not start at all, and the wait
 	// for a free one ends as well.
 	c.resolver.wait, c.resolver.peak = nil, 0
-	c.bot.resolveSlots <- struct{}{}
+	release, err := c.bot.intake.ReserveLookup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	wantAnswer(t, c.say(channelOwner, "/channels add @example collection"), "took too long")
 	if c.resolver.peak != 0 {
 		t.Fatal("a lookup started beyond the limit")
@@ -345,6 +349,8 @@ func TestChannelsAddExplainsFailures(t *testing.T) {
 		want string
 	}{
 		"bot check":   {domain.ErrBotCheck, "bot check"},
+		"no videos":   {domain.ErrSectionMissing, "permanent address"},
+		"no cookies":  {domain.ErrCookiesFile, "cookies file is missing"},
 		"unavailable": {domain.ErrUnavailable, "permanent address"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -355,7 +361,9 @@ func TestChannelsAddExplainsFailures(t *testing.T) {
 	}
 	c := newChannelChat(t, nil)
 	wantAnswer(t, c.say(channelOwner, "/channels add "+watchedURL+" bad!collection"), "Invalid channel setting")
-	wantAnswer(t, c.say(channelOwner, "/channels add "+watchedURL), "Use /channels")
+	wantAnswer(t, c.say(channelOwner, "/channels add"), "Use /channels")
+	wantAnswer(t, c.say(channelOwner, "/channels add "+watchedURL),
+		"/channels add "+watchedURL+" <collection>", "opensource_movies", "test_collection", "at least 50 items")
 	wantAnswer(t, c.say(channelOwner, "/channels list"), "No watched channels")
 	wantAnswer(t, c.say(channelOwner, "/channels remove"), "Use /channels")
 	wantAnswer(t, c.say(channelOwner, "/channels set "+watchedID), "Use /channels")

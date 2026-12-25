@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 
@@ -31,80 +30,6 @@ const (
 	searchMaxPages = 20
 )
 
-// itemMetadata is the part of a Metadata API document the client uses.
-type itemMetadata struct {
-	Files    []iaFile `json:"files"`
-	Metadata struct {
-		OriginalURL json.RawMessage `json:"originalurl"`
-	} `json:"metadata"`
-}
-
-// iaFile is one entry of an item's file list.
-type iaFile struct {
-	Name   string    `json:"name"`
-	Size   flexInt64 `json:"size"`
-	MD5    string    `json:"md5"`
-	Format string    `json:"format"`
-}
-
-// flexInt64 tracks whether archive.org supplied a number or a string size.
-type flexInt64 struct {
-	value int64
-	known bool
-}
-
-// UnmarshalJSON accepts 12, "12", "" and null.
-func (n *flexInt64) UnmarshalJSON(b []byte) error {
-	s := strings.Trim(string(b), `"`)
-	if s == "" || s == "null" {
-		*n = flexInt64{}
-		return nil
-	}
-	v, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		return fmt.Errorf("size %s: %w", b, err)
-	}
-	*n = flexInt64{value: v, known: true}
-	return nil
-}
-
-// isMediaExt reports whether ext (lower case, with dot) is a video or audio
-// container.
-func isMediaExt(ext string) bool {
-	switch ext {
-	case ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".avi", ".flv", ".3gp", ".ts", ".mpg",
-		".mpeg", ".ogv", ".wmv", ".m4a", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav",
-		".aac", ".weba", ".wma":
-		return true
-	}
-	return false
-}
-
-// isMediaFormat reports whether an archive.org format name is video or audio.
-func isMediaFormat(format string) bool {
-	format = strings.ToLower(format)
-	for _, mf := range []string{
-		"mpeg", "h.264", "h.265", "webm", "matroska", "quicktime", "mp3", "ogg", "flac",
-		"opus", "aac", "wave", "avi", "flash video", "windows media", "mp4",
-	} {
-		if strings.Contains(format, mf) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasMedia reports whether any file is a video or audio file, by extension
-// or by archive.org's format name.
-func (m itemMetadata) hasMedia() bool {
-	for _, f := range m.Files {
-		if isMediaExt(strings.ToLower(path.Ext(f.Name))) || isMediaFormat(f.Format) {
-			return true
-		}
-	}
-	return false
-}
-
 // Find reports whether info is already archived: first under its tubeup
 // identifier through the Metadata API, then by searching originalurl for the
 // page URL or the video ID under any identifier.
@@ -114,22 +39,9 @@ func (m itemMetadata) hasMedia() bool {
 // error is domain.ErrIdentifierTaken: the video is not archived, and
 // uploading it would write into that other item.
 func (c *Client) Find(ctx context.Context, info domain.Info) (domain.ExistingItem, bool, error) {
-	if c.identifier == nil {
-		return domain.ExistingItem{}, false, ErrNoIdentifier
-	}
-	var taken error
-	if id := c.identifier(info); id != "" {
-		md, found, err := c.metadata(ctx, id)
-		if err != nil {
-			return domain.ExistingItem{}, false, err
-		}
-		if found {
-			source := md.takenByOther(id, info)
-			if source == "" {
-				return c.existing(id, md), true, nil
-			}
-			taken = identifierTaken(id, source, info)
-		}
+	item, found, taken := c.FindOwn(ctx, info)
+	if found || taken != nil && !errors.Is(taken, domain.ErrIdentifierTaken) {
+		return item, found, taken
 	}
 	id, err := c.search(ctx, info)
 	if err != nil {
@@ -154,11 +66,45 @@ func (c *Client) existing(id string, md itemMetadata) domain.ExistingItem {
 		files = append(files, file.Name)
 	}
 	return domain.ExistingItem{
-		Identifier: id,
-		URL:        c.archiveURL + "/details/" + id,
-		HasMedia:   md.hasMedia(),
-		Files:      files,
+		Identifier:  id,
+		URL:         c.archiveURL + "/details/" + id,
+		HasMedia:    md.hasMedia(),
+		Sources:     md.sources(),
+		Collections: md.collections(),
+		Files:       files,
+		Originals:   md.originals(id),
 	}
+}
+
+// FindOwn is Find without the search: it looks only at the item that has the
+// video's identifier. One that holds a different video is
+// domain.ErrIdentifierTaken.
+func (c *Client) FindOwn(ctx context.Context, info domain.Info) (domain.ExistingItem, bool, error) {
+	if c.identifier == nil {
+		return domain.ExistingItem{}, false, ErrNoIdentifier
+	}
+	id := c.identifier(info)
+	if id == "" {
+		return domain.ExistingItem{}, false, nil
+	}
+	md, found, err := c.metadata(ctx, id)
+	if err != nil || !found {
+		return domain.ExistingItem{}, false, err
+	}
+	if source := md.takenByOther(id, info); source != "" {
+		return domain.ExistingItem{}, false, identifierTaken(id, source, info)
+	}
+	return c.existing(id, md), true, nil
+}
+
+// Item returns the item with this identifier without checking which video it
+// holds.
+func (c *Client) Item(ctx context.Context, id string) (domain.ExistingItem, bool, error) {
+	md, found, err := c.metadata(ctx, id)
+	if err != nil || !found {
+		return domain.ExistingItem{}, false, err
+	}
+	return c.existing(id, md), true, nil
 }
 
 // metadata fetches an item's Metadata API document. found is false when the
@@ -204,7 +150,7 @@ func (c *Client) metadata(ctx context.Context, id string) (itemMetadata, bool, e
 // the video (see matchesVideo), or "" when there is none.
 func (c *Client) search(ctx context.Context, info domain.Info) (string, error) {
 	id := info.ID
-	if info.WebpageURL != "" && namesFiles(info.Extractor) {
+	if info.WebpageURL != "" && domain.NamedByFile(info.Extractor) {
 		// A file name such as "video" matches thousands of unrelated items.
 		id = ""
 	}
@@ -331,7 +277,7 @@ func matchesVideo(u string, info domain.Info) (bool, bool) {
 	if info.WebpageURL != "" && u == info.WebpageURL {
 		return true, false
 	}
-	if info.WebpageURL != "" && namesFiles(info.Extractor) {
+	if info.WebpageURL != "" && domain.NamedByFile(info.Extractor) {
 		return sameSource(u, info), false
 	}
 	if info.ID == "" || !strings.Contains(u, info.ID) {

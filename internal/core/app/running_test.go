@@ -138,7 +138,7 @@ func TestDispatcherDefersJobThatStillRunsHere(t *testing.T) {
 	if err != nil || !ok || !running.start(job, func(error) {}) {
 		t.Fatalf("prepare: ok=%t err=%v", ok, err)
 	}
-	if err := d.process(t.Context(), leased, false); err != nil {
+	if err := d.process(t.Context(), leased, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	stored := mustGetJob(t, store, job.ID)

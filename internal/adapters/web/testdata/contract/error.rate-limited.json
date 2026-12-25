@@ -1,0 +1,23 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs?view=queue",
+    "body": null
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "Retry-After": "5"
+    },
+    "body": {
+      "error": {
+        "code": "rate_limited",
+        "field": null,
+        "params": {
+          "seconds": 5
+        }
+      }
+    }
+  }
+}

@@ -35,6 +35,12 @@ func TestDispatchersShareOneOfEach(t *testing.T) {
 		if d.Cooldown != parts.cooldown || d.Pacer != parts.pacer || d.Running != parts.running {
 			t.Errorf("worker %s has its own cooldown, pacer or running jobs", d.Owner)
 		}
+		if d.Sweep == nil || d.Sweep != dispatchers[0].Sweep {
+			t.Error("the workers do not share what archive.org said about the videos of a paused site")
+		}
+		if d.Hold == nil || d.Hold != dispatchers[0].Hold {
+			t.Errorf("worker %s has its own hold on the queue", d.Owner)
+		}
 		if d.DataCap != 5_000_000_000 {
 			t.Errorf("worker %s has a data cap of %d", d.Owner, d.DataCap)
 		}

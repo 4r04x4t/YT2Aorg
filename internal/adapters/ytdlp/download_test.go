@@ -82,7 +82,7 @@ func TestDownloadArguments(t *testing.T) {
 	}{
 		{"mux default", domain.FetchOptions{}, append(slices.Clone(mux), "--", videoURL)},
 		{"mux explicit with session", domain.FetchOptions{Streams: domain.StreamsMux, CookiesFile: writeCookies(t), Proxy: "http://p:8080"},
-			append(slices.Clone(mux), "--cookies", "<cookies>", "--config-locations", "<cfg>", "--", videoURL)},
+			append(slices.Clone(mux), "--downloader", "m3u8:native", "--cookies", "<cookies>", "--config-locations", "<cfg>", "--", videoURL)},
 		{"separate", domain.FetchOptions{Streams: domain.StreamsSeparate}, append(slices.Clone(separate), "--", videoURL)},
 	}
 	for _, tt := range tests {

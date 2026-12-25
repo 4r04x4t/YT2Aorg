@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,8 +48,8 @@ type claim struct {
 // need describes the room one video requires.
 type need struct {
 	// disk is the working space: merging keeps the separate streams and the
-	// merged file on disk at the same time, so it is twice the media size.
-	// For an unknown size it also covers rewriting, see rewritten.
+	// merged file on disk at the same time, and so does rewriting (see
+	// rewritten), so it is twice the media size then.
 	disk uint64
 	// data is the traffic: downloaded once and uploaded once.
 	data int64
@@ -59,6 +61,8 @@ type need struct {
 	// disk at the same time.
 	media  int64
 	copies uint64
+	// lasting means that the download has to survive a restart of the computer.
+	lasting bool
 }
 
 // errWait means the claim fits only after other claims are released.
@@ -79,14 +83,11 @@ func (a *Archiver) needFor(info domain.Info, mode domain.StreamMode) (need, erro
 	if err != nil {
 		return need{}, err
 	}
-	n := need{known: size > 0, copies: 1}
-	if mode == domain.StreamsMux && info.Streams() > 1 {
+	n := need{known: size > 0, copies: 1, lasting: expires(info)}
+	if mode == domain.StreamsMux && info.Streams() > 1 || rewritten(info) {
 		n.copies = 2
 	}
 	if !n.known {
-		if rewritten(info) {
-			n.copies = 2
-		}
 		size = a.UnknownSize
 		if size <= 0 {
 			size = DefaultUnknownSize
@@ -108,7 +109,9 @@ func rewritten(info domain.Info) bool {
 	if len(info.Raw) == 0 || json.Unmarshal(info.Raw, &raw) != nil {
 		return false
 	}
-	return raw.Protocol != "" && raw.Protocol != "http" && raw.Protocol != "https"
+	// Two formats that are merged have both protocols: "https+m3u8_native".
+	return raw.Protocol != "" && slices.ContainsFunc(strings.Split(raw.Protocol, "+"),
+		func(protocol string) bool { return protocol != "http" && protocol != "https" })
 }
 
 // sized returns n for a video of media bytes.
@@ -287,6 +290,9 @@ func (a *Archiver) roomFor(ctx context.Context, copies uint64) (roomLeft, error)
 	}
 	space := less(less(free, a.ReserveBytes), c.disk[a.WorkDir])
 	short := fmt.Errorf("%w: %d bytes free, of which %d stay in reserve", domain.ErrNeedsSpace, free, a.ReserveBytes)
+	if free <= a.ReserveBytes {
+		short = a.diskFull(free)
+	}
 	if a.MaxWorkBytes > 0 && less(a.MaxWorkBytes, c.total) < space {
 		space = less(a.MaxWorkBytes, c.total)
 		short = fmt.Errorf("%w: storage cap is %d", domain.ErrNeedsSpace, a.MaxWorkBytes)
@@ -340,7 +346,7 @@ func (a *Archiver) chooseDir(n need, claimed map[string]uint64) (string, error) 
 		return "", fmt.Errorf("%w: working space and reserve exceed supported range", domain.ErrNeedsSpace)
 	}
 	want := a.ReserveBytes + n.disk
-	if a.RAMDir != "" && n.known {
+	if a.RAMDir != "" && n.known && !n.lasting {
 		if free, err := a.Disk.Free(a.RAMDir); err == nil && fitsDiskClaim(free, want, claimed[a.RAMDir]) {
 			return a.RAMDir, nil
 		}
@@ -354,8 +360,55 @@ func (a *Archiver) chooseDir(n need, claimed map[string]uint64) (string, error) 
 		return a.WorkDir, nil
 	case claimed[a.WorkDir] > 0:
 		return "", errWait
+	case free <= a.ReserveBytes:
+		return "", a.diskFull(free)
 	}
-	return "", fmt.Errorf("%w: need %d bytes, %d free", domain.ErrNeedsSpace, want, free)
+	err = fmt.Errorf("%w: "+spaceNeedFormat, domain.ErrNeedsSpace, want, free)
+	if free+keptBytes(a.WorkDir) >= want {
+		return "", &roomTakenError{err}
+	}
+	return "", err
+}
+
+// spaceNeedFormat is stored with a job, and SpaceNeed reads the numbers back.
+const spaceNeedFormat = "need %d bytes, %d free"
+
+// SpaceNeed returns the numbers in the message of a video that does not fit the free
+// disk space.
+func SpaceNeed(message string) (need, free uint64, ok bool) {
+	_, text, _ := strings.Cut(message, domain.ErrNeedsSpace.Error()+": ")
+	_, err := fmt.Sscanf(text, spaceNeedFormat, &need, &free)
+	return need, free, err == nil
+}
+
+func (a *Archiver) diskFull(free uint64) error {
+	return fmt.Errorf("%w: %d bytes free, of which %d stay in reserve", domain.ErrDiskFull, free, a.ReserveBytes)
+}
+
+// checkDisk fails when the disk is so full that no video fits, whatever its size.
+// It comes before the site of a video is asked. Videos in progress give room back,
+// so while there are any, the next one waits for them instead.
+func (a *Archiver) checkDisk() error {
+	c := &a.claims
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, claimed := range c.disk {
+		if claimed > 0 {
+			return nil
+		}
+	}
+	var most uint64
+	for _, dir := range []string{a.RAMDir, a.WorkDir} {
+		if dir == "" {
+			continue
+		}
+		free, err := a.Disk.Free(dir)
+		if err != nil || free > a.ReserveBytes {
+			return nil
+		}
+		most = max(most, free)
+	}
+	return a.diskFull(most)
 }
 
 func fitsDiskClaim(free, want, claimed uint64) bool {

@@ -1,6 +1,6 @@
 # ADR-0016: Comments and chat replays next to a video
 
-- Status: Accepted
+- Status: Accepted; changed by [ADR-0022](0022-archive-first.md) (the row "Requests")
 - Date: 2026-12-23
 - Plan decisions: D5, D7, D23, D28, D32, D33, D34; proposal P3 (comments), accepted by the owner
 - Supersedes: the last point of [ADR-0004](0004-internet-archive-format.md) (no `live_chat` for
@@ -29,7 +29,7 @@ The media, the comments and the chat replay are fetched by three runs, one after
 | Signed media URLs | grow old while thousands of comments load; they are valid for some hours | used at once |
 | An error or a time limit | ends the run, and with it the download | costs only that extra |
 | A bot check | cannot be told apart from one for the video | known to concern the extra |
-| Requests | none in addition | comments: one more look at the video page and its player data. Chat: none, because yt-dlp gets the metadata of the download (`--load-info-json`) |
+| Requests | none in addition | comments: the video page once more, without its player ([ADR-0022](0022-archive-first.md)). Chat: none, because yt-dlp gets the metadata of the download (`--load-info-json`) |
 
 Most requests are for the comments themselves, page by page and once per thread of replies, and they are
 the same in both cases. `rate_limit.sleep_requests` applies to them. The additional lookup is
@@ -89,7 +89,9 @@ with yt-dlp's own YouTube code and made-up answers: 3 of 4,000 comments, exit co
 - `<id>.comments.html`: a page without script, links or external requests; everything is escaped. It
   shows names as text and no pictures.
 - `<id>.live_chat.json` as the site sent it, `<id>.live_chat.html` and, with `messages+avatars`,
-  `<id>.chat_avatars.zip`, made by the same code as for live recordings.
+  `<id>.chat_avatars.zip`, made by the same code as for live recordings. The page has the video's title, shows
+  emojis as characters (one that a channel made only by its name) and gives messages from before the start a
+  negative time. YouTube puts all of these at the position 0 and tells the time only as text.
 - When a limit, a lack of room or an error left something out, the page and the item's `notes` field say how
   many of how many comments there are and which of these was the reason. Complete items get no note and stay
   exactly like tubeup's.

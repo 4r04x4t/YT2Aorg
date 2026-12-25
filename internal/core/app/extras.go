@@ -15,6 +15,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+	"github.com/4r04x4t/YT2Aorg/internal/core/twitch"
 )
 
 const (
@@ -33,7 +34,8 @@ type ExtrasPipeline struct {
 	// Chat renders the replay page and collects the pictures.
 	Chat *livechat.Processor
 	// Timeout ends the comments, the chat replay and the collecting of its
-	// pictures, each on its own; 0 means DefaultExtrasTimeout.
+	// pictures, each on its own; 0 means DefaultExtrasTimeout. A long chat of
+	// Twitch gets more, see chatTimeout.
 	Timeout time.Duration
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
@@ -58,6 +60,13 @@ type ExtrasPlan struct {
 	Chat domain.ChatMode
 	// Recording means that the video is recorded live, and its chat with it.
 	Recording bool
+	// Twitch means that the chat comes from Twitch. It is fetched after the end,
+	// also that of a recording, and its pictures show emotes and no people.
+	Twitch bool
+	// NoComments means that comments were wanted from a site that has none, and NoChat
+	// the same for the chat of a stream that Twitch does not keep.
+	NoComments bool
+	NoChat     bool
 }
 
 // PlanRecording says what a live recording gets besides the video. Comments
@@ -69,6 +78,9 @@ func PlanRecording(chat domain.ChatMode) ExtrasPlan {
 // PlanExtras decides from the metadata of a video what there is to archive
 // under the given settings.
 func PlanExtras(info domain.Info, comments domain.CommentOptions, chat domain.ChatMode) ExtrasPlan {
+	if twitch.FromHere(info.Extractor) {
+		return planTwitch(info, comments, chat)
+	}
 	var page struct {
 		Comments  any                          `json:"comment_count"`
 		Subtitles map[string][]json.RawMessage `json:"subtitles"`

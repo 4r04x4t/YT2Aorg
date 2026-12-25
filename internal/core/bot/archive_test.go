@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
@@ -171,7 +172,7 @@ func TestSecondTapKeepsTheResult(t *testing.T) {
 		t.Parallel()
 		bot, client, base := newTestBot(t)
 		store := &gatedStore{JobStore: base, entered: make(chan struct{}), release: make(chan struct{})}
-		bot.store = store
+		useStore(bot, store)
 		send(t, bot, 1, videoURL)
 		preview := lastSent(t, client)
 		update := callbackByPrefix(t, preview.message, "archive:")
@@ -196,7 +197,7 @@ func TestSecondTapKeepsTheResult(t *testing.T) {
 		t.Parallel()
 		bot, client, base := newTestBot(t)
 		store := &failingBotStore{JobStore: base, enqueueErr: errors.New("disk full")}
-		bot.store = store
+		useStore(bot, store)
 		send(t, bot, 1, videoURL)
 		preview := lastSent(t, client)
 		update := callbackByPrefix(t, preview.message, "archive:")
@@ -228,7 +229,7 @@ func (s *gatedStore) Enqueue(ctx context.Context, job domain.Job) (domain.Job, e
 func TestQueueLimitLargerThanOnePage(t *testing.T) {
 	t.Parallel()
 
-	const waiting = jobPageSize + 20
+	const waiting = 100 + 20
 	for _, test := range []struct {
 		limit  int
 		queued bool
@@ -385,7 +386,7 @@ func TestLiveLinksBecomeLiveJobs(t *testing.T) {
 		},
 		{
 			name: "scheduled stream", link: videoURL, resolver: stream("is_upcoming", start), kind: domain.JobLive,
-			notBefore: start.Add(-streamLeadTime),
+			notBefore: start.Add(-app.StreamLeadTime),
 			preview:   []string{"not started", "2026-12-23 15:00 UTC"}, reply: []string{"2026-12-23 15:00 UTC"},
 		},
 		{
@@ -395,13 +396,13 @@ func TestLiveLinksBecomeLiveJobs(t *testing.T) {
 		{
 			name: "lookup reports the start", link: videoURL, kind: domain.JobLive,
 			resolver:  &fakeResolver{probeErr: map[string]error{videoURL: fmt.Errorf("probe: %w", notStarted)}},
-			notBefore: start.Add(-streamLeadTime),
+			notBefore: start.Add(-app.StreamLeadTime),
 			preview:   []string{"2026-12-23 15:00 UTC"}, reply: []string{"2026-12-23 15:00 UTC"},
 		},
 		{
 			name: "listing reports the start", link: other, kind: domain.JobLive,
 			resolver:  &fakeResolver{entriesErr: notStarted},
-			notBefore: start.Add(-streamLeadTime),
+			notBefore: start.Add(-app.StreamLeadTime),
 			preview:   []string{"2026-12-23 15:00 UTC", "live.example.test"}, reply: []string{"2026-12-23 15:00 UTC"},
 		},
 		{
@@ -446,25 +447,43 @@ func TestLiveLinkOfARunningVideoJobIsExplained(t *testing.T) {
 	wantText(t, lastEdit(t, client).message.Text, "Downloading:", "no live recording was started")
 }
 
-func TestPreviewWarnsAboutVideosThatWillNotBePublished(t *testing.T) {
+func TestPreviewWarnsAboutClosedVideos(t *testing.T) {
 	t.Parallel()
 
-	for availability, want := range map[string]string{
-		"public": "", "": "does not say that this video is public", "unlisted": "does not say that this video is public",
-		"subscriber_only": "paying members",
+	for _, tt := range []struct {
+		availability string
+		age          int
+		cookies      string
+		want         string
+	}{
+		{availability: "public"},
+		// Most sites do not say who may see a video.
+		{availability: ""},
+		{availability: "", cookies: "/session/cookies.txt"},
+		{availability: "unlisted"},
+		{availability: "needs_auth", cookies: "/session/cookies.txt"},
+		{availability: "public", age: 18, cookies: "/session/cookies.txt"},
+		{availability: "needs_auth", want: "waits until you add one"},
+		{availability: "public", age: 18, want: "waits until you add the login of an age-verified account"},
+		{availability: "private", want: "It is skipped, unless"},
+		{availability: "private", cookies: "/session/cookies.txt", want: "It is skipped, unless"},
+		{availability: "subscriber_only", want: "It is skipped, unless"},
+		{availability: "subscriber_only", cookies: "/session/cookies.txt", want: "It is skipped, unless"},
 	} {
 		resolver := previewResolver()
 		info := resolver.infos[videoURL]
-		info.Availability = availability
+		info.Availability, info.AgeLimit = tt.availability, tt.age
 		resolver.infos[videoURL] = info
-		bot, client, _ := telegramBotWithLimits(t, resolver, nil)
+		bot, client, _ := telegramBotWithLimits(t, resolver, func(options *Options) {
+			options.DefaultOptions.Fetch.CookiesFile = tt.cookies
+		})
 		send(t, bot, 1, videoURL)
 		text := lastSent(t, client).message.Text
-		if want == "" {
-			rejectText(t, text, "public", "members")
+		if tt.want == "" {
+			rejectText(t, text, "Needs attention", "skipped", "members", "waits", "cookies")
 			continue
 		}
-		wantText(t, text, want)
+		wantText(t, text, tt.want)
 	}
 }
 
@@ -472,8 +491,8 @@ func TestPlaylistPreviewSurvivesItsFirstVideo(t *testing.T) {
 	t.Parallel()
 
 	const list = "https://www.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaa"
-	for err, shown := range map[error]bool{
-		domain.ErrUnavailable: true, domain.ErrMembersOnly: true, domain.ErrBotCheck: false,
+	for err, note := range map[error]string{
+		domain.ErrUnavailable: "", domain.ErrMembersOnly: "", domain.ErrBotCheck: "youtube.com asked for a bot check",
 	} {
 		resolver := previewResolver()
 		resolver.entries[list] = []ports.Entry{
@@ -483,10 +502,6 @@ func TestPlaylistPreviewSurvivesItsFirstVideo(t *testing.T) {
 		bot, client, _ := telegramBotWithLimits(t, resolver, nil)
 		send(t, bot, 1, list)
 		text := lastSent(t, client).message.Text
-		if shown {
-			wantText(t, text, "Archive preview", "First title", "Videos: 2")
-		} else {
-			wantText(t, text, "Not accepted: 1", "bot check")
-		}
+		wantText(t, text, "Archive preview", "First title", "Videos: 2", note)
 	}
 }

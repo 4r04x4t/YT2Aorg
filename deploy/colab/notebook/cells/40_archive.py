@@ -1,0 +1,390 @@
+# @title [[archive.title]] { display-mode: "form" }
+# @markdown **[[archive.links_head]]** [[archive.links_help]]
+links = ""  # @param {type:"string", placeholder:"[[archive.links_example]]"}
+links_from_file = False  # @param {type:"boolean"}
+# @markdown **[[archive.collection_head]]** [[archive.collection_test]]
+# @markdown [[archive.collection_stays]]
+# @markdown [[archive.collection_own]]
+collection = "test_collection"  # @param ["test_collection", "opensource_movies"] {allow-input: true}
+allow_whole_channel = False  # @param {type:"boolean"}
+# @markdown [[archive.channel_help]]
+# @markdown **[[archive.extras_head]]** [[archive.extras_help]]
+# @markdown [[archive.chat_help]]
+comments = "all"  # @param ["all", "top", "off"]
+chat = "messages"  # @param ["messages", "messages+avatars", "off"]
+# @markdown **[[archive.limit_head]]** [[archive.limit_help]]
+limit = 10  # @param {type:"integer"}
+# @markdown [[archive.every_help]]
+look_at_every_video = False  # @param {type:"boolean"}
+# @markdown **[[archive.dry_run_head]]** [[archive.dry_run_help]]
+dry_run = True  # @param {type:"boolean"}
+
+if not globals().get("installed"):
+    raise type("Stop", (Exception,), {"_render_traceback_": lambda self: [str(self)]})([[need.install]])
+
+import hashlib
+
+LINKS, SETTINGS, PLANNED, REPORT = (HOME / name for name in ("links.txt", "settings.json", "planned.json", "report.txt"))
+# The form as it comes from GitHub.
+FRESH = {"collection": "test_collection", "allow_whole_channel": False, "comments": "all", "chat": "messages", "limit": 10, "look_at_every_video": False}
+# Explanations that fit this notebook better than those of the program.
+ADVICE = {
+    "bot_check": [[advice.bot_check]],
+    "age_restricted": [[advice.age_restricted]],
+    "session_age": [[advice.age_restricted]],
+    "session_login": [[advice.login]],
+    "session_member": [[advice.members_only]],
+    "members_only": [[advice.members_only]],
+    "private_content": [[advice.private]],
+    "access_unverified": [[advice.access_unverified]],
+    "access_unclear": [[advice.access_unverified]],
+    "live_not_finished": [[advice.live]],
+    "archive_keys": [[advice.archive_keys]],
+    "archive_access": [[advice.archive_access]],
+    "needs_space": [[advice.needs_space]],
+}
+# Why the work ended. The program says it too, but for people who use it in a terminal.
+ENDS = {
+    "waits": [[end.waits]],
+    "waits bot_check": [[end.waits_bot_check]],
+    "waits live_not_finished": [[end.waits_live]],
+    "held archive_keys": [[end.held_archive_keys]],
+    "refused": [[end.refused]],
+    "stopped": [[end.stopped]],
+    "taken_over": [[drive.taken_over]],
+}
+unproven = globals().get("unproven", {})  # unfinished items that nobody knows the owner of, for step 5
+completed = globals().get("completed", set())  # items that were archived in this session
+saving, drive_problems = threading.Thread(), []
+
+
+def list_is_ours():
+    """Tells whether the list in Google Drive still belongs to this session."""
+    try:
+        owner = json.loads((drive_folder / "session.json").read_text(encoding="utf-8"))["session"]
+        return owner == (HOME / "jobs.sqlite.session").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError, KeyError):
+        return True  # nothing says that somebody else has it
+
+
+def save_to_drive():
+    """Copies the list and the notes beside the copy of the queue. The program itself writes that."""
+
+    def copy():
+        if not list_is_ours():
+            return
+        try:
+            with LOG.open(encoding="utf-8") as log:
+                began = log.readline()[:19].replace(" ", "-").replace(":", "")
+            if not PLANNED.exists():
+                (drive_folder / PLANNED.name).unlink(missing_ok=True)
+            for file in (LINKS, SETTINGS, PLANNED, REPORT):
+                if file.exists():
+                    shutil.copyfile(file, drive_folder / file.name)
+            shutil.copyfile(LOG, drive_folder / f"log-{began}.txt")
+        except OSError as problem:
+            drive_problems.append(problem)
+
+    global saving
+    if globals().get("drive_folder") is None or saving.is_alive():
+        return  # a slow Google Drive must not hold up the work; the next result tries again
+    saving = threading.Thread(target=copy, daemon=True)
+    saving.start()
+    saving.join(30)
+    if len(drive_problems) == 1:  # say it once
+        print([[drive.not_saved]].format(reason=drive_problems[0]))
+        drive_problems.append(None)
+
+
+def follow(arguments, environment=None):
+    """Works on the queue and shows how it goes: one line that changes, and one for each video.
+    Returns the results and the last news."""
+    status, results, more, existing = Status(), [], [], []
+    backup = ["--backup", drive_folder] if globals().get("drive_folder") else []
+
+    def on_news(news):
+        reason = news.get("reason")
+        if news["type"] != "result":
+            more.append(reason == "limit")
+            # The end says it too, and the plan in words that fit this notebook.
+            if reason not in ("bot_check", "listing") and not (environment and reason == "limit"):
+                print(news["text"])
+            return
+        results.append(news)
+        if environment and news["status"] in ("done", "blocked", "failed"):
+            note(news)
+        if reason == "already_archived":
+            existing.append(news)
+            if environment or len(existing) > 10:
+                return  # the plan has shown some of them, and the summary counts them all
+        name = news.get("title") or news.get("identifier") or news["url"]
+        if reason in ("incomplete_item", "item_ownership_unverified"):
+            print([[archive.not_now]].format(name=name))
+            print("  " + [[advice.cut_off]])
+            if not backup:
+                print("  " + [[advice.cut_off_drive]])
+            if environment:
+                print("  " + [[advice.cut_off_mine]])
+        elif reason in ADVICE:
+            print([[archive.not_now]].format(name=name))
+            print("  " + ADVICE[reason])
+        else:
+            print(news["text"])
+            if "hint" in news:
+                print("  " + news["hint"])
+        if "item_url" in news:
+            print("  " + news["item_url"])
+
+    try:
+        end, code = ask(["jobs", "run", *arguments, *backup], on_news, status, environment)
+    finally:
+        save_to_drive()
+    status.show([[run.finished]])
+    refusals = {
+        "copy_in_use": [[drive.in_use]],
+        "copy_taken_over": [[drive.taken_over]],
+        "copy_unreachable": [[drive.gone]],
+        "not_ready": [[archive.not_ready]],
+    }
+    if end.get("reason") in ("work directory", "disk_full"):
+        raise disk_is_full()
+    if not end or end["status"] in refusals:
+        raise Stop(refusals.get(end.get("status"), [[run.failed]].format(code=code)))
+    return results, {**end, "more": any(more)}
+
+
+def note(news):
+    """Keeps a result for later sessions."""
+    text = news["text"]
+    if news.get("reason") in ("item_ownership_unverified", "incomplete_item") and "job" in news:
+        unproven[news["identifier"]] = news["job"]
+        text = [[advice.cut_off]]
+    if news["status"] == "done":
+        completed.add(news.get("identifier"))
+        plan = read_notes(PLANNED)
+        if plan:
+            PLANNED.write_text(json.dumps({**plan, "left": plan["left"] - 1}))
+    with REPORT.open("a", encoding="utf-8") as report:
+        report.write("\t".join([time.strftime("%Y-%m-%d %H:%M"), news["status"],
+                                news.get("item_url") or news.get("url", ""), text]) + "\n")
+    save_to_drive()
+
+
+def read_notes(file):
+    """Returns what an earlier run wrote into file, or nothing."""
+    try:
+        return json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def find_links(text):
+    """Picks the links out of what people paste or keep in a file. Returns them and the words that
+    are none."""
+    links, rest = [], text
+    # Two links without a space between them. A link inside of another one stays.
+    rest = re.sub(r"(?<=[^\s=/&?])(?=https?://)", " ", rest)
+    # http is often damaged when a link is copied by hand.
+    rest = re.sub(r"(?i)(?<![\w/])h*t+ps?(?::/{1,3}|//+)(?=[\w-]+\.)", lambda start: (
+        start[0].lower() if start[0].lower() in ("http://", "https://") else "https://"), rest)
+    beginning = r"(?:https?://|(?:[a-z0-9-]+\.)+[a-z]{2,}/)"
+    marks = r"\s<>\"'`{}|\\^„“”«»‚‘’"
+    rest = re.sub(rf"(?i)[,;](?={beginning})", " ", rest)
+
+    def keep(match):
+        link = match[0].rstrip(".,;:!?*")
+        while link[-1] in ")]" and link.count(link[-1]) > link.count({")": "(", "]": "["}[link[-1]]):
+            link = link[:-1].rstrip(".,;:!?*")
+        links.append(link)
+        return " " + match[0][len(link):].lstrip(",;.:!?*)]")
+
+    rest = re.sub(rf"(?i)(?<![\w@./-]){beginning}[^{marks}]+", keep, rest)
+    others = []
+    for line in rest.splitlines():
+        words = [word for word in line.split() if re.search(r"\w", word) and not re.fullmatch(r"[\d.)]+", word)]
+        if all(re.fullmatch(r"@[\w.-]{3,}", word) for word in words):
+            links.extend(words)  # channels by their handle, when nothing else is in the line
+        else:
+            others.extend(words)
+    return list(dict.fromkeys(links)), others
+
+
+def read_file(content):
+    """Returns the text of a file, whatever program wrote it."""
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return content.decode("utf-16", errors="replace")
+    if content.count(b"\0") > len(content) // 4:
+        return content.decode("utf-16-le", errors="replace")
+    return content.decode("utf-8-sig", errors="replace")
+
+
+def read_links():
+    """Returns the links of the form and the chosen file, or those of the last run, and whether
+    they are those."""
+    text = links
+    if links_from_file:
+        from google.colab import files
+
+        chosen = files.upload()
+        if not chosen:
+            raise Stop([[archive.no_file]])
+        for content in chosen.values():
+            text += "\n" + "\n".join(line for line in read_file(content).splitlines() if not line.lstrip().startswith("#"))
+        if not find_links(text)[0]:
+            raise Stop([[archive.no_links_in_file]].format(name=", ".join(chosen)))
+    found, others = find_links(text)
+    if not found and others:
+        raise Stop([[archive.not_a_link]].format(words=" ".join(others[:8])))
+    if others:
+        print([[archive.ignored]].format(words=" ".join(others[:8]) + (" ..." if len(others) > 8 else "")))
+    if found:
+        return found, False
+    if not LINKS.exists():
+        raise Stop([[archive.no_links]])
+    print([[archive.same_links]])
+    return LINKS.read_text(encoding="utf-8").split(), True
+
+
+def read_collection(text):
+    """Returns the name of a collection, also from its address."""
+    name = re.sub(r"^.*archive\.org/details/|[/?#].*$", "", text.strip())
+    if not name:
+        raise Stop([[archive.no_collection]])
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise Stop([[archive.bad_collection]].format(name=text.strip()))
+    return name
+
+
+def read_settings(go_on):
+    """Returns the settings of the form. When the last list goes on, its settings do too, except
+    for fields that were changed since: a new session begins with a fresh form."""
+    global form_before
+    form = {name: globals()[name] for name in FRESH}
+    settings, before = dict(form), globals().get("form_before", FRESH)
+    if go_on:
+        kept = read_notes(SETTINGS)
+        settings.update({name: kept[name] for name in form if name in kept and form[name] == before[name]})
+    form_before = form
+    settings["collection"] = read_collection(settings["collection"])
+    if not isinstance(settings["limit"], int) or settings["limit"] < 1:
+        raise Stop([[archive.bad_limit]])
+    return settings
+
+
+def show_existing(results):
+    """Tells how many videos archive.org has already, and which of them it will delete."""
+    print([[summary.already]].format(videos=sum(news["status"] == "skipped" for news in results)))
+    trial = sum("test_collection" in news.get("collections", []) for news in results)
+    if trial:
+        print([[summary.trial]].format(videos=trial))
+
+
+def show_plan(arguments):
+    """Shows what would be archived. Returns a note about it for the upload."""
+    results, end = follow(["--dry-run", *arguments])
+    plan, minutes = end["plan"], -(-end["plan"]["seconds"] // 60)
+    count = lambda *statuses: sum(news["status"] in statuses for news in results)
+    print("\n" + [[plan.sum]].format(
+        videos=plan["videos"], hours=minutes // 60, minutes=minutes % 60, gigabytes=f"{plan['bytes'] / 1e9:.2f}"))
+    unknown = max(plan.get("unknown_length", 0), plan.get("unknown_size", 0))
+    if unknown:
+        print([[plan.unknown]].format(videos=unknown))
+    if plan.get("guessed_size"):
+        print([[plan.guessed]].format(videos=plan["guessed_size"]))
+    if plan.get("from_listing"):
+        print([[plan.from_listing]].format(videos=plan["from_listing"]))
+    if plan.get("unfinished"):
+        print([[plan.unfinished]].format(videos=plan["unfinished"]))
+    show_existing(results)
+    if count("blocked", "failed"):
+        print([[summary.problems]].format(videos=count("blocked", "failed")))
+    waits = end.get("reason") == "bot_check"
+    if waits:
+        minutes = -(-end["wait_seconds"] // 60)
+        print("\n" + [[plan.bot_check]].format(hours=minutes // 60, minutes=minutes % 60))
+    return {
+        # The upload takes the same videos: as many of the list as were looked at now.
+        "left": plan.get("taken", 0), "more": end["more"],
+        "videos": plan["videos"], "unfinished": plan.get("unfinished", 0), "lists": plan.get("lists", 0),
+        "cut_off": sum(news.get("reason") in ("incomplete_item", "item_ownership_unverified") for news in results),
+        "problems": count("blocked", "failed"), "waits": waits,
+    }
+
+
+def work(arguments):
+    """Archives what waits in the queue and sums up."""
+    results, end = follow(arguments, keys.environment())
+    done = [news for news in results if news["status"] == "done"]
+    problems = sum(news["status"] in ("blocked", "failed") for news in results)
+    print("\n" + [[summary.head]].format(videos=len(done)))
+    for news in done:
+        print(f"  {news.get('title') or news['identifier']}\n    {news['item_url']}")
+    show_existing(results)
+    print([[summary.problems]].format(videos=problems))
+    print([[summary.left]].format(videos=end.get("left", 0)))
+    if end.get("need_login"):
+        print([[summary.need_login]].format(videos=end["need_login"]))
+    if end["status"] == "finished":
+        PLANNED.unlink(missing_ok=True)  # the next run takes other videos, so it needs a plan of its own
+        last = []
+        if problems:
+            last.append([[end.problems]].format(videos=problems))
+        if any(news.get("identifier") in unproven for news in results if news["status"] == "blocked"):
+            last.append([[end.cut_off]])
+        if end["more"]:
+            last.append([[end.more]])
+        print("\n" + (" ".join(last) or [[end.finished]]))
+        save_to_drive()
+        return
+    if end["status"] == "refused":
+        kept = read_notes(SETTINGS)
+        kept.pop("collection", None)  # the next run must not go on with it
+        SETTINGS.write_text(json.dumps(kept))
+        save_to_drive()
+    minutes = -(-end.get("wait_seconds", 0) // 60)
+    reason = f"{end['status']} {end.get('reason', '')}".strip()
+    print("\n" + ENDS.get(reason, ENDS.get(end["status"], end["text"])).format(hours=minutes // 60, minutes=minutes % 60))
+
+
+def archive():
+    if globals().get("drive_missing"):
+        raise Stop([[need.drive]])
+    if not dry_run and globals().get("keys") is None:
+        raise Stop([[archive.no_keys]])
+    if shutil.disk_usage(HOME).free < 1.1e9:  # the program keeps 1 GB free, so no video would fit
+        raise disk_is_full()
+    wanted, go_on = read_links()
+    settings = read_settings(go_on)
+    print([[archive.settings]].format(**settings))
+    if settings["collection"] == "test_collection":
+        print([[archive.only_a_trial]])
+    LINKS.write_text("\n".join(wanted) + "\n", encoding="utf-8")
+    SETTINGS.write_text(json.dumps(settings))
+    arguments = ["--batch-file", LINKS, "--collection", settings["collection"],
+                 "--comments", settings["comments"], "--chat", settings["chat"], "--limit"]
+    allowed, every = settings.pop("allow_whole_channel"), settings.pop("look_at_every_video")
+    identity = hashlib.sha256(json.dumps([wanted, settings]).encode()).hexdigest()
+    plan = read_notes(PLANNED)
+    if dry_run or plan.get("identity") != identity or plan["left"] < 1:
+        plan = {"identity": identity, **show_plan([*arguments, settings["limit"], *(["--plan-details"] if every else [])])}
+        PLANNED.unlink(missing_ok=True)
+        # A plan without anything to do is made again, and so is one after a bot check: more videos
+        # come into it as soon as the site may be asked again.
+        if (plan["videos"] or plan["unfinished"] or plan["cut_off"]) and not plan["waits"]:
+            PLANNED.write_text(json.dumps(plan))
+        save_to_drive()
+    community = plan["lists"] and re.match("open_?source", settings["collection"])
+    if community:
+        print("\n" + [[archive.channel_warning]].format(collection=settings["collection"]))
+    if not plan["videos"] and not plan["unfinished"] and not plan["cut_off"]:
+        print("\n" + ([[archive.nothing_possible]] if plan["problems"] or plan["waits"] else [[archive.nothing_new]]))
+    elif dry_run:
+        print("\n" + ([[archive.next_step]] if plan["videos"] or plan["unfinished"] else [[archive.next_step_cut_off]]))
+    elif community and not allowed:
+        raise Stop([[archive.channel_not_allowed]])
+    else:
+        # Without anything behind the limit, the whole list was in the plan.
+        work(["--replace-waiting", *arguments, plan["left"] if plan["more"] else settings["limit"]])
+
+
+carry_out(archive)

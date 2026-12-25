@@ -9,10 +9,10 @@ GORELEASER    := go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION
 GOBIN         := $(shell go env GOPATH)/bin
 
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover check hooks snapshot tidy
+.PHONY: help build fmt lint test cover check hooks snapshot tidy web web-check release-check
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the yt2aorg binary into ./bin
 	CGO_ENABLED=0 go build -trimpath -o bin/yt2aorg ./cmd/yt2aorg
@@ -25,7 +25,7 @@ lint: ## Run go vet and golangci-lint
 	$(GOLANGCI_LINT) run
 
 test: ## Run all tests with the race detector
-	go test -race ./...
+	go test -race -timeout 20m ./...
 
 cover: ## Run tests and enforce the coverage threshold
 	scripts/coverage.sh
@@ -42,3 +42,14 @@ hooks: ## Install the git hooks (lefthook)
 snapshot: ## Build release artifacts locally without publishing
 	$(GORELEASER) check
 	$(GORELEASER) build --snapshot --clean
+
+web: ## Build the web interface into the Go package that embeds it
+	cd web && npm ci --ignore-scripts && npm run build
+
+web-check: web ## Run every check of the web interface (needs a Playwright Chromium)
+	cd web && npm run lint && npm run check && npm run legacy && npm test && npm run size && npm run e2e && npm run e2e:server
+	@test -z "$$(git status --porcelain -- internal/adapters/web/dist)" || \
+		{ echo "internal/adapters/web/dist differs from the sources; commit the result of 'make web'"; exit 1; }
+
+release-check: ## Check that VERSION=x.y.z can be tagged; publishes nothing
+	@sh scripts/release-check.sh "$(VERSION)"

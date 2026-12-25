@@ -1,0 +1,25 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "PUT",
+    "path": "/api/v1/settings/archive-keys",
+    "body": {
+      "access_key": "EXAMPLEaccess001",
+      "secret_key": "EXAMPLEsecret001"
+    }
+  },
+  "response": {
+    "status": 500,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "keys_not_saved",
+        "field": null,
+        "params": {
+          "path": "/var/lib/yt2aorg/ia.ini",
+          "command": "cd / && sudo -u yt2aorg env HOME=/var/lib/yt2aorg YT2AORG_HOME=/var/lib/yt2aorg IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini /usr/local/bin/yt2aorg setup --skip-tools"
+        }
+      }
+    }
+  }
+}

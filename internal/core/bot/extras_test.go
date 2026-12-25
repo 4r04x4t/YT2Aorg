@@ -79,15 +79,15 @@ func TestPreviewOfAStreamThatHasNotStarted(t *testing.T) {
 
 func TestExtrasNotesOfSeveralVideos(t *testing.T) {
 	bot := mustBot(t, openDispatchStore(t, time.Now), previewResolver(), &fakeTelegramClient{}, withExtras)
-	live, video := videoState{Kind: domain.JobLive}, videoState{Kind: domain.JobVideo}
-	preview := &telegramPreview{Entries: []ports.Entry{{URL: "a"}, {URL: "b"}}, Options: bot.defaultOptions}
+	live, video := app.VideoState{Kind: domain.JobLive}, app.VideoState{Kind: domain.JobVideo}
+	preview := &app.Preview{Entries: []ports.Entry{{URL: "a"}, {URL: "b"}}, Options: bot.intake.Defaults}
 	for name, test := range map[string]struct {
-		videos map[string]videoState
+		videos map[string]app.VideoState
 		want   string
 	}{
-		"only streams":  {map[string]videoState{"a": live, "b": live}, "Also archived: the live chat."},
-		"mixed":         {map[string]videoState{"a": live, "b": video}, "the most relevant comments (at most 70); the chat replay"},
-		"not looked up": {map[string]videoState{"a": live}, "the most relevant comments (at most 70); the chat replay"},
+		"only streams":  {map[string]app.VideoState{"a": live, "b": live}, "Also archived: the live chat."},
+		"mixed":         {map[string]app.VideoState{"a": live, "b": video}, "the most relevant comments (at most 70); the chat replay"},
+		"not looked up": {map[string]app.VideoState{"a": live}, "the most relevant comments (at most 70); the chat replay"},
 	} {
 		preview.Videos = test.videos
 		if notes := bot.extrasNotes("en", preview); len(notes) != 1 || !strings.Contains(notes[0], test.want) {
@@ -109,7 +109,7 @@ func TestResultSaysWhichExtrasWereArchived(t *testing.T) {
 	}
 	job.ErrorKind, job.ErrorMessage = app.ExtrasIncompleteKind, "yt-dlp: /srv/secret/path"
 	for lang, want := range map[string]string{"en": "yt2aorg jobs show", "hu": "Nem sikerült mindent archiválni"} {
-		for _, text := range []string{bot.completionText(lang, job), bot.formatTelegramJob(lang, job)} {
+		for _, text := range []string{bot.completionText(lang, job), bot.formatTelegramJob(lang, 1, job)} {
 			if !strings.Contains(text, want) || strings.Contains(text, "secret") {
 				t.Errorf("%s = %q", lang, text)
 			}

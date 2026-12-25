@@ -1,0 +1,207 @@
+/** @typedef {import('./api/types.js').Job} Job */
+/** @typedef {import('./api/types.js').ServerState} ServerState */
+
+/** Only somebody with access to the server can solve these. */
+const forAdmins = new Set([
+  'space',
+  'disk_full',
+  'archive_keys',
+  'archive_access',
+  'cookies_file',
+  'data_cap',
+  'unproven_item',
+  'item_uncertain',
+  'incomplete_item',
+  'other_streams',
+  'members_only',
+  'subscribers_only',
+  'private_content',
+  'kept_private',
+  'session_unreadable',
+  'attempts_exhausted'
+]);
+
+/** A login solves these. Whoever uses the Telegram bot adds it there, an administrator also on the server. */
+const byLogin = new Set(['age', 'bot_check', 'session_age', 'session_login', 'session_member']);
+
+/** What a skipped job tells about its next step itself. */
+const skippedSteps = new Set([
+  'members_only',
+  'subscribers_only',
+  'private_content',
+  'kept_private',
+  'not_live',
+  'live_handed_over'
+]);
+
+/** The video is archived, but something that belongs to it is missing. */
+const gaps = new Set(['extras_incomplete', 'recording_incomplete']);
+
+/** Here an item of archive.org stands in the way, and the text says "open it". */
+const byItem = new Set([
+  'identifier_taken',
+  'item_uncertain',
+  'unproven_item',
+  'incomplete_item',
+  'partial_item',
+  'other_streams',
+  'remote_file_differs'
+]);
+
+/**
+ * @typedef {object} Explanation
+ * @property {string} reason key of a text
+ * @property {string | null} step key of a text
+ * @property {string | null} command
+ * @property {boolean} item the item in the way has to be linked
+ * @property {boolean} keys the page for the archive.org keys solves it
+ * @property {boolean} login a login solves it
+ */
+
+/**
+ * Says why a job stands still and what to do. The server sends only a key.
+ * @param {Job} job
+ * @param {boolean} isAdmin
+ * @param {(key: string) => boolean} exists whether there is a text
+ * @returns {Explanation | null} null when nothing is wrong
+ */
+export function explain(job, isAdmin, exists) {
+  const { state, problem } = job;
+  if (!problem) return needsUser(job) ? plain('generic', isAdmin) : null;
+  if (state === 'skipped') return explainSkipped(problem, isAdmin, exists);
+  const key = exists(`web.problem.${problem.key}.reason`) ? problem.key : 'generic';
+  const explanation = plain(key, isAdmin);
+  // The step leads to the part of the page that names the gaps, if they are known.
+  if (state === 'done' && key === 'extras_incomplete' && !job.extras?.gaps.length) explanation.step = null;
+  // A job that is tried again has not stopped.
+  if (key === 'generic' && state === 'queued') explanation.reason = 'web.problem.generic.waiting';
+  if (!isAdmin) return explanation;
+  return { ...explanation, command: problem.command, keys: key === 'archive_keys' };
+}
+
+/**
+ * @param {string} key
+ * @param {boolean} isAdmin
+ * @returns {Explanation}
+ */
+function plain(key, isAdmin) {
+  let step = `web.problem.${key}.step`;
+  if (!isAdmin && key === 'generic') step = 'web.problem.generic_user.step';
+  if (!isAdmin && forAdmins.has(key)) step = 'web.problem.admin_step';
+  return {
+    reason: `web.problem.${key}.reason`,
+    step,
+    command: null,
+    item: byItem.has(key),
+    keys: false,
+    login: byLogin.has(key)
+  };
+}
+
+/**
+ * @param {import('./api/types.js').Problem} problem
+ * @param {boolean} isAdmin
+ * @param {(key: string) => boolean} exists
+ * @returns {Explanation}
+ */
+function explainSkipped({ key, command }, isAdmin, exists) {
+  const none = { command: null, item: false, keys: false, login: false };
+  if (skippedSteps.has(key)) return { ...plain(key, isAdmin), ...none, command: isAdmin ? command : null };
+  if (key === 'already_archived') return { reason: 'web.skipped.already_archived', step: null, ...none };
+  const reason = exists(`web.problem.${key}.reason`) ? key : 'generic';
+  return { reason: `web.problem.${reason}.reason`, step: 'web.skipped.other', ...none };
+}
+
+/**
+ * Whether the login that a job needs can be added in the Telegram bot: a job uses only the logins of the
+ * person that it belongs to.
+ * @param {Job} job
+ * @param {import('./api/types.js').Session | null} session
+ * @param {ServerState | null} server
+ */
+export const botTakesLogin = (job, session, server) =>
+  Boolean(server?.telegram && !job.owner.local && job.owner.id === session?.user.id);
+
+/**
+ * Says when a waiting job starts.
+ * @param {Job} job
+ * @param {ServerState | null} server
+ * @param {number} now
+ * @param {boolean} [withAdvice] also what helps when the reason comes back
+ * @returns {{key: string, time: string | null} | null}
+ */
+export function waiting(job, server, now, withAdvice = false) {
+  if (job.state !== 'queued') return null;
+  if (job.problem?.on_hold) return { key: 'web.job.on_hold', time: null };
+  if (server && !server.ready) return { key: 'web.job.waiting_setup', time: null };
+  if (server?.queue === 'held') return { key: 'web.job.on_hold', time: null };
+  if (job.next_run_at && Date.parse(job.next_run_at) > now) {
+    if (losesStream(job)) return { key: 'web.job.stream_lost', time: job.next_run_at };
+    return { key: laterText(job.problem?.key, withAdvice), time: job.next_run_at };
+  }
+  return { key: 'web.job.waiting', time: null };
+}
+
+/**
+ * Whether nobody can fetch later what is not recorded now: Twitch keeps such a stream not at all.
+ * @param {Job} job
+ */
+function losesStream({ kind, site, problem }) {
+  const waits = ['bot_check', 'live_interrupted'].includes(problem?.key ?? '');
+  return waits && kind === 'live' && /(^|\.)twitch\.tv$/.test(site);
+}
+
+/** @param {string | undefined} problem @param {boolean} withAdvice */
+function laterText(problem, withAdvice) {
+  if (!problem) return 'web.job.waiting_until';
+  if (problem === 'data_cap') return 'web.job.paused_until';
+  return problem === 'bot_check' && withAdvice ? 'web.job.site_paused' : 'web.job.retries_at';
+}
+
+/** @typedef {'check' | 'download' | 'record' | 'upload' | 'verify' | 'done'} StepName */
+
+/** @type {Record<string, number>} */
+const positions = { queued: -1, leased: 0, downloading: 1, uploading: 2, verifying: 3, done: 5 };
+
+/**
+ * The way of a job from the link to the archive.
+ * @param {Job} job
+ * @returns {{name: StepName, state: 'done' | 'current' | 'ahead'}[] | null} null when it left this way
+ */
+export function steps(job) {
+  const position = positions[job.state];
+  if (position === undefined) return null;
+  /** @type {StepName[]} */
+  const names = ['check', job.kind === 'live' ? 'record' : 'download', 'upload', 'verify', 'done'];
+  return names.map((name, index) => ({
+    name,
+    state: index < position ? 'done' : index === position ? 'current' : 'ahead'
+  }));
+}
+
+/**
+ * @param {Job} job
+ * @returns {string} key of the text for its state
+ */
+export function stateText(job) {
+  return job.kind === 'live' && job.state === 'downloading'
+    ? 'web.state.recording'
+    : `web.state.${job.state}`;
+}
+
+const active = new Set(['leased', 'downloading', 'uploading', 'verifying']);
+
+/** @param {Job} job */
+export const isActive = (job) => active.has(job.state);
+
+/**
+ * Whether a job has stopped until somebody does something.
+ * @param {Job} job
+ */
+export const needsUser = (job) => ['blocked', 'failed', 'needs_session'].includes(job.state);
+
+/**
+ * Whether the video of a job is archived without something that belongs to it.
+ * @param {Job} job
+ */
+export const hasGap = (job) => job.state === 'done' && gaps.has(job.problem?.key ?? '');

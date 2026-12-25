@@ -44,6 +44,31 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
+// pageOnly keeps yt-dlp from asking YouTube's player, whose answers the comments do
+// not need.
+const pageOnly = ";player_client=web,-web_embedded,-web_creator;player_skip=js,configs;skip=hls,dash,translated_subs"
+
+// Without the player, a page that asks for a bot check is only a warning. The run
+// must end there, or it would go on asking a site that wants to be left alone.
+func TestCommentsStopAtABotCheckOfThePage(t *testing.T) {
+	const page = "WARNING: [youtube] Sign in to confirm you\u2019re not a bot. Use --cookies for the authentication\n"
+	started := time.Now()
+	content, calls, err := fetchComments(t, fakeResponse{Stderr: page, Sleep: "1m",
+		Files: map[string]string{commentsFile: twoComments}}, time.Minute)
+	if !errors.Is(err, domain.ErrBotCheck) || len(calls) != 1 || time.Since(started) > 30*time.Second {
+		t.Fatalf("Comments = %q, %v after %s", content, err, time.Since(started))
+	}
+	if text := err.Error(); !strings.Contains(text, "Sign in to confirm") || strings.Contains(text, "WARNING") {
+		t.Errorf("error = %q", text)
+	}
+	// A request that yt-dlp repeats by itself is no reason to stop.
+	content, _, err = fetchComments(t, fakeResponse{Stderr: "WARNING: [youtube] HTTP Error 429: Too Many Requests. Retrying (1/3)...\n",
+		Files: map[string]string{commentsFile: twoComments}}, time.Minute)
+	if err != nil || content != twoComments {
+		t.Errorf("Comments after a repeated request = %q, %v", content, err)
+	}
+}
+
 func TestCommentsArguments(t *testing.T) {
 	content, calls, err := fetchComments(t, fakeResponse{Files: map[string]string{commentsFile: twoComments}}, time.Minute)
 	if err != nil || content != twoComments {
@@ -51,13 +76,13 @@ func TestCommentsArguments(t *testing.T) {
 	}
 	want := append(commonArgs(), "--quiet", "--skip-download", "--no-playlist", "--write-comments", "--no-write-info-json",
 		"--print-to-file", "video:%(.{id,extractor,comments,comment_count})j", "comments.json",
-		"--extractor-args", "youtube:raise_incomplete_data=1;comment_sort=top;max_comments=70,all,all,10",
-		"--ignore-errors", "--sleep-requests", "1", "--", videoURL)
+		"--extractor-args", "youtube:raise_incomplete_data=1;comment_sort=top;max_comments=70,all,all,10"+pageOnly,
+		"--ignore-no-formats-error", "--ignore-errors", "--sleep-requests", "1", "--", videoURL)
 	if len(calls) != 1 || !slices.Equal(calls[0], want) {
 		t.Fatalf("calls = %q\nwant %q", calls, want)
 	}
 	args := commentsArgs(domain.CommentOptions{Mode: domain.CommentsAll})
-	if !slices.Contains(args, "youtube:raise_incomplete_data=1;comment_sort=new;max_comments=5000,all,all,all") {
+	if !slices.Contains(args, "youtube:raise_incomplete_data=1;comment_sort=new;max_comments=5000,all,all,all"+pageOnly) {
 		t.Errorf("args of all comments = %q", args)
 	}
 }
@@ -182,6 +207,28 @@ func fetchChat(t *testing.T, resp fakeResponse, timeout time.Duration) (content 
 		t.Errorf("files = %v", files)
 	}
 	return readFile(t, path), fake.calls(), err
+}
+
+// The metadata can hold cookies of the site. In the directory of the video it is
+// deleted at the next start when this process is killed; in the directory for
+// private files it would stay for an hour or more.
+func TestChatReplayMetadataGoesWithTheVideo(t *testing.T) {
+	private, video := t.TempDir(), t.TempDir()
+	r, fake := newFake(t, fakeConfig{Default: fakeResponse{Files: map[string]string{chatFile: chatLines}}}, Options{TempDir: private})
+	info, err := domain.ParseInfo([]byte(tinyInfo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ChatReplay(t.Context(), ports.ChatReplayRequest{Info: info, Dir: filepath.Join(video, "chat"), VideoDir: video}); err != nil {
+		t.Fatal(err)
+	}
+	given := fake.privateFiles("info")
+	if len(given) != 1 || given[0].Content != tinyInfo || filepath.Dir(given[0].Path) != video || !strings.HasPrefix(filepath.Base(given[0].Path), ".") {
+		t.Errorf("metadata for yt-dlp = %+v, want a hidden file in %s", given, video)
+	}
+	if left, _ := os.ReadDir(video); len(left) != 1 {
+		t.Errorf("the metadata stays behind: %v", left)
+	}
 }
 
 func TestChatReplayArguments(t *testing.T) {

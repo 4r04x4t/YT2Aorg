@@ -18,6 +18,9 @@ type FetchOptions struct {
 	// CookiesFile is a local Netscape cookies.txt for a logged-in session.
 	// It is never part of serialized job options.
 	CookiesFile string `json:"-"`
+	// Session names a stored login session, which takes the place of CookiesFile.
+	// It is chosen for every run and never part of serialized job options.
+	Session SessionRef `json:"-"`
 	// Proxy is a local http://, https:// or socks5:// proxy URL.
 	// It is never part of serialized job options.
 	Proxy string `json:"-"`
@@ -35,6 +38,7 @@ type FetchOptions struct {
 // Durable returns fetch settings that are safe to persist with a queued job.
 func (o FetchOptions) Durable() FetchOptions {
 	o.CookiesFile = ""
+	o.Session = SessionRef{}
 	o.Proxy = ""
 	return o
 }

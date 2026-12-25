@@ -39,6 +39,11 @@ type channelScan struct {
 	// probes is how many videos may still be looked at.
 	probes int
 	looked map[string]bool
+	// began is when the check started.
+	began time.Time
+	// searched holds the videos that this check has looked for in the archive, and
+	// held those that it has.
+	searched, held map[string]bool
 	// more reports that open videos were left because probes ran out.
 	more bool
 	// misses counts the videos that did not fit into the rest of the day's bytes.
@@ -54,6 +59,12 @@ type channelScan struct {
 	quiet bool
 	// gone reports that the channel this scan started with no longer exists.
 	gone bool
+	// mayArchive tells for the videos that were looked at whether the rules for
+	// closed videos allow a job. reachable is when that may have changed last.
+	mayArchive map[string]bool
+	reachable  time.Time
+	// twitch is set for a Twitch channel only.
+	twitch *twitchScan
 }
 
 func newChannelScan(o *Observer, channel domain.Channel) *channelScan {
@@ -63,7 +74,8 @@ func newChannelScan(o *Observer, channel domain.Channel) *channelScan {
 	}
 	return &channelScan{
 		observer: o, channel: channel, nextSeen: channel.NextCheck,
-		probes: probes, looked: make(map[string]bool),
+		probes: probes, looked: make(map[string]bool), mayArchive: make(map[string]bool), began: o.now(),
+		searched: make(map[string]bool), held: make(map[string]bool), twitch: newTwitchScan(channel),
 	}
 }
 
@@ -83,10 +95,12 @@ func (s *channelScan) run(ctx context.Context, now time.Time) (ObserverReport, e
 		return s.report, errors.Join(err, saveErr)
 	}
 	err = errors.Join(err, s.readFeed(ctx))
-	err = errors.Join(err, s.lookAtVideos(ctx))
+	if s.twitch == nil { // the lists of Twitch say what to do with its videos
+		err = errors.Join(err, s.lookAtVideos(ctx))
+	}
 	listed, listErr := s.listSections(ctx)
 	err = errors.Join(err, listErr)
-	if listed {
+	if listed || s.twitch != nil {
 		err = errors.Join(err, s.lookAtVideos(ctx))
 	}
 	if ctx.Err() != nil {
@@ -248,7 +262,7 @@ func (s *channelScan) readFeed(ctx context.Context) error {
 	var itemErr error
 	if !feed.NotModified {
 		items, err := s.usableItems(feed.Items, true)
-		itemErr = err
+		itemErr = errors.Join(err, s.rename(ctx, feed.Title))
 		if err := s.store(ctx, items); err != nil || s.stop {
 			return errors.Join(itemErr, err)
 		}

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 )
 
@@ -37,7 +40,8 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, info 
 		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
 		return ExitError
 	}
-	root := newRootCmd(info, deps, &ui{bundle: bundle, lang: i18n.Fallback})
+	u := &ui{bundle: bundle, lang: i18n.Fallback}
+	root := newRootCmd(info, deps, u)
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -46,11 +50,62 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, info 
 		if errors.Is(err, errIncomplete) {
 			return ExitIncomplete
 		}
-		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
+		if ctx.Err() != nil {
+			// The user pressed Ctrl+C. Whatever failed did so because of that.
+			_, _ = fmt.Fprintln(stderr, u.t("cli.stopped"))
+			return ExitError
+		}
+		_, _ = fmt.Fprintf(stderr, "Error: %s\n", u.errorText(err))
 		return ExitError
 	}
 	return ExitOK
 }
+
+// errorText returns the message for an error that ends a command.
+func (u *ui) errorText(err error) string {
+	var cookies *cookiesError
+	if errors.As(err, &cookies) {
+		return u.t("cli.cookies_unusable", "path", cookies.path, "reason", cookies.cause.Error())
+	}
+	if errors.Is(err, app.ErrCollectionRequired) {
+		return u.t("cli.collection_required", "choices", u.t("cli.collection_choices"))
+	}
+	var (
+		state  *jobStateError
+		paused *app.SitePausedError
+		failed *configError
+	)
+	switch {
+	case errors.Is(err, errNoLinks):
+		return u.t("cli.error.no_links")
+	case errors.Is(err, errBothKeys):
+		return u.t("cli.error.both_keys")
+	case errors.Is(err, domain.ErrJobNotFound):
+		return u.t("cli.error.job_not_found")
+	case errors.As(err, &state):
+		return u.t("cli.error.job_state", "state", sanitize(state.state), "states", strings.Join(u.stateNames(), ", "))
+	case errors.As(err, &paused):
+		return u.pausedText(paused)
+	case errors.As(err, &failed):
+		return u.t("cli.error.config", "error", failed.Error())
+	}
+	return err.Error()
+}
+
+// pausedText says until when a site is left alone after a bot check.
+func (u *ui) pausedText(paused *app.SitePausedError) string {
+	return u.t("cli.reason.site_paused", "site", sanitize(paused.Site), "time", u.timeLeft(paused.Until))
+}
+
+var (
+	errNoLinks  = errors.New("give at least one URL or --batch-file")
+	errBothKeys = errors.New("both the access key and the secret key are required")
+)
+
+// configError is a mistake in config.yaml.
+type configError struct{ error }
+
+func (e *configError) Unwrap() error { return e.error }
 
 // newRootCmd returns the root command with every subcommand attached.
 func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
@@ -72,8 +127,11 @@ func newRootCmd(info buildinfo.Info, deps Deps, u *ui) *cobra.Command {
 		newCheckCmd(deps, u),
 		newSetupCmd(deps, u),
 		newServeCmd(deps, u),
+		newWebCmd(deps, u),
 		newJobsCmd(deps, u),
 		newChannelsCmd(deps, u),
+		newSessionsCmd(deps, u),
+		newPrivateCmd(deps, u),
 	)
 	return root
 }

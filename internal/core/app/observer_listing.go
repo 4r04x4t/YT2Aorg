@@ -26,6 +26,9 @@ const (
 type channelListing struct {
 	section links.Section
 	url     string
+	// twitch is the section of a Twitch channel. It never becomes a part of the
+	// stored addresses, as section does.
+	twitch links.TwitchSection
 	// first reports that the section was never stored completely before.
 	first bool
 }
@@ -43,7 +46,7 @@ func (s *channelScan) listSections(ctx context.Context) (listed bool, err error)
 	for _, listing := range listings {
 		ok, listErr := s.ready(ctx, listing.url)
 		if ok {
-			listErr = s.list(ctx, listing)
+			listErr = s.listPage(ctx, listing)
 			listed = true
 		}
 		err = errors.Join(err, listErr)
@@ -58,6 +61,9 @@ func (s *channelScan) listSections(ctx context.Context) (listed bool, err error)
 // one, the feed's own sections are listed for a backfill only, and the sections
 // it never shows (playlists, podcasts...) on their own slow schedule.
 func (s *channelScan) dueListings(ctx context.Context) ([]channelListing, error) {
+	if s.twitch != nil {
+		return s.twitchListings(ctx)
+	}
 	target, err := links.Parse(s.channel.URL)
 	if err != nil {
 		return nil, err
@@ -89,6 +95,14 @@ func (s *channelScan) dueListings(ctx context.Context) ([]channelListing, error)
 func (s *channelScan) lists(section links.Section) bool {
 	return sectionSelected(s.channel, section) &&
 		(!s.feed || !shownInFeed(section) || s.channel.Options.Backfill)
+}
+
+// listPage reads one page of a source and stores its videos.
+func (s *channelScan) listPage(ctx context.Context, listing channelListing) error {
+	if listing.twitch != "" {
+		return s.listTwitch(ctx, listing)
+	}
+	return s.list(ctx, listing)
 }
 
 func (s *channelScan) list(ctx context.Context, listing channelListing) error {

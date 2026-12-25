@@ -24,19 +24,8 @@ func (b *Bot) extrasText(lang string) app.ExtrasText {
 // extrasNotes says what will be archived next to the previewed videos. For one
 // video that was looked up it is what the page really has, otherwise what the
 // settings ask for.
-func (b *Bot) extrasNotes(lang string, preview *telegramPreview) []string {
-	kind := domain.JobLive
-	for _, entry := range preview.Entries {
-		if preview.Videos[entry.URL].Kind != domain.JobLive {
-			kind = domain.JobVideo
-		}
-	}
-	text := b.extrasText(lang).Settings(kind, preview.Options.Comments, preview.Options.Chat)
-	if len(preview.Entries) == 1 {
-		if video, known := preview.Videos[preview.Entries[0].URL]; known {
-			text = b.extrasText(lang).Plan(video.Extras)
-		}
-	}
+func (b *Bot) extrasNotes(lang string, preview *app.Preview) []string {
+	text := b.extrasText(lang).Plan(preview.Extras())
 	if text == "" {
 		return nil
 	}
@@ -50,8 +39,14 @@ func (b *Bot) extrasResult(lang string, job domain.Job) string {
 	if extras := b.extrasText(lang).Archived(job.Extras); extras != "" {
 		text = "\n" + b.t(lang, "bot.done_extras", map[string]string{"extras": extras})
 	}
-	if job.ErrorKind == app.ExtrasIncompleteKind {
+	switch job.ErrorKind {
+	case app.ExtrasIncompleteKind:
 		text += "\n" + b.t(lang, "bot.done_extras_incomplete", problemArgs(job))
+	case app.RecordingIncompleteKind:
+		text += "\n" + b.t(lang, "bot.done_end_missing")
+	}
+	if directStream(job) && job.Options.Chat.Enabled() {
+		text += "\n" + b.t(lang, "bot.done_no_chat")
 	}
 	return text
 }

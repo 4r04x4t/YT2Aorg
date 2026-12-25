@@ -25,7 +25,17 @@ below apply to every change.
 | `make test` | Tests with the race detector |
 | `make cover` | Tests + coverage gate |
 | `make check` | Everything CI runs |
+| `make hooks` | Install the git hooks |
+| `make tidy` | Check that `go.mod` and `go.sum` are tidy |
 | `make snapshot` | Build release artifacts locally |
+| `make web` | Build the web interface into `internal/adapters/web/dist`; commit the result (needs Node 24) |
+| `make web-check` | Everything CI checks for the web interface, see [web/README.md](web/README.md) |
+| `make release-check VERSION=x.y.z` | Check that this version can be tagged; publishes nothing |
+| `go test -count=1 -v -timeout 40m -tags journeys ./test/journeys` | Use the finished program like a person does, against copies of all sites; Linux, see [its page](test/journeys/README.md) |
+| `go run ./deploy/colab/notebook` | Write the Google Colab notebooks after a change of their [source](docs/deploy/colab.md#for-maintainers) |
+
+The tests of `internal/wire` start the server, which wants 1 GB of free space by default. Point
+`TMPDIR` at a disk with more than that when `/tmp` is small.
 
 ## Definition of Done
 
@@ -75,4 +85,6 @@ The `commit-msg` hook checks this. Keep each commit to one concern.
 Versions follow [Semantic Versioning](https://semver.org/). To release, move the `[Unreleased]`
 entries to a new `## [x.y.z] - YYYY-MM-DD` section, update the compare links at the bottom of the
 changelog, and push the tag `vx.y.z`. The release workflow builds the artifacts with GoReleaser and
-uses that changelog section as the release notes.
+uses that changelog section as the release notes. The steps are in
+[Publishing a release](docs/deploy/README.md#publishing-a-release-owner); run
+`make release-check VERSION=x.y.z` before you push the tag.

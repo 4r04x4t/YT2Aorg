@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const maxScanLine = 8 << 20
@@ -22,11 +23,14 @@ type Message struct {
 	ChannelURL string
 	Badges     []string
 	Text       string
-	Offset     time.Duration
-	AvatarURL  string
+	// Parts are the pieces of Text when the site tells which of them are emotes.
+	Parts     []Part
+	Offset    time.Duration
+	AvatarURL string
 }
 
-// Parse reads yt-dlp's newline-delimited public live-chat JSON.
+// Parse reads newline-delimited public live-chat JSON, as yt-dlp writes it for
+// YouTube or as Twitch sends it.
 func Parse(data []byte) ([]Message, error) {
 	var messages []Message
 	_, err := scan(bytes.NewReader(data), time.Time{}, func(message Message) bool {
@@ -56,23 +60,25 @@ func (r recording) each(yield func(Message) bool) (cutOff bool, err error) {
 	return scan(f, r.streamStart, yield)
 }
 
-// avatarURLs returns the first picture URL of every author who has one. It
-// reads the whole file, so it also proves that the chat can be rendered.
-func (r recording) avatarURLs() (urls map[string]string, warnings []error, err error) {
-	urls = make(map[string]string)
+// pictures returns the first picture URL of every author who has one, and how
+// often each emote is used. It reads the whole file, so it also proves that the
+// chat can be rendered.
+func (r recording) pictures() (urls map[string]string, emotes map[string]int, warnings []error, err error) {
+	urls, emotes = make(map[string]string), make(map[string]int)
 	cutOff, err := r.each(func(message Message) bool {
+		countEmotes(emotes, message)
 		if author := authorKey(message); message.AvatarURL != "" && urls[author] == "" {
 			urls[author] = message.AvatarURL
 		}
 		return true
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if cutOff {
 		warnings = append(warnings, errors.New("live chat ends with an incomplete line, which the replay leaves out"))
 	}
-	return urls, warnings, nil
+	return urls, emotes, warnings, nil
 }
 
 // chatLine is one line of the file. In a chat replay the time is part of the
@@ -82,6 +88,8 @@ type chatLine struct {
 	Replay chatReplay `json:"replayChatItemAction"`
 	Offset string     `json:"videoOffsetTimeMsec"`
 	Live   bool       `json:"isLive"`
+	// Node is the message of a Twitch chat, which has none of the other fields.
+	Node *twitchComment `json:"node"`
 }
 
 type chatReplay struct {
@@ -111,6 +119,8 @@ type chatRenderer struct {
 	AuthorPhoto   thumbnails  `json:"authorPhoto"`
 	AuthorBadges  []chatBadge `json:"authorBadges"`
 	TimestampUsec string      `json:"timestampUsec"`
+	// TimestampText is the time that a replay shows, such as "1:02" or "-0:31".
+	TimestampText simpleText `json:"timestampText"`
 }
 
 type chatRuns struct {
@@ -122,9 +132,12 @@ type chatRun struct {
 	Emoji chatEmoji `json:"emoji"`
 }
 
+// chatEmoji is an emoji. EmojiID is the character itself, but for one that a
+// channel has made it is only a number for its picture.
 type chatEmoji struct {
 	Shortcuts []string `json:"shortcuts"`
 	EmojiID   string   `json:"emojiId"`
+	Custom    bool     `json:"isCustomEmoji"`
 }
 
 type simpleText struct {
@@ -191,6 +204,9 @@ func parseLine(data []byte, streamStart time.Time) ([]Message, error) {
 	if err := json.Unmarshal(data, &line); err != nil {
 		return nil, fmt.Errorf("parse live chat line: %w", err)
 	}
+	if line.Node != nil {
+		return []Message{line.Node.message()}, nil
+	}
 	raw := line.Replay.Offset
 	if raw == "" {
 		raw = line.Offset
@@ -222,15 +238,24 @@ func parseLine(data []byte, streamStart time.Time) ([]Message, error) {
 			ChannelURL: channelURL(renderer.AuthorID),
 			Badges:     badgeNames(renderer.AuthorBadges),
 			Text:       text,
-			Offset:     offset,
+			Offset:     renderer.offset(line.Live, offset, streamStart),
 			AvatarURL:  lastThumbnail(renderer.AuthorPhoto.Thumbnails),
-		}
-		if line.Live && !streamStart.IsZero() {
-			message.Offset = sinceStart(renderer.TimestampUsec, streamStart, offset)
 		}
 		messages = append(messages, message)
 	}
 	return messages, nil
+}
+
+// offset returns the time of a message in the stream. position is what the line
+// says, and streamStart when the stream began, if known.
+func (r *chatRenderer) offset(live bool, position time.Duration, streamStart time.Time) time.Duration {
+	switch {
+	case live && !streamStart.IsZero():
+		return sinceStart(r.TimestampUsec, streamStart, position)
+	case !live && position == 0:
+		return -beforeStart(r.TimestampText.SimpleText)
+	}
+	return position
 }
 
 // sinceStart returns the time of a message in the stream, or fallback when the
@@ -241,6 +266,32 @@ func sinceStart(timestampUsec string, streamStart time.Time, fallback time.Durat
 		return fallback
 	}
 	return time.UnixMicro(sent).Sub(streamStart)
+}
+
+// maxBefore is the longest time before the start that is believed.
+const maxBefore = 1000 * time.Hour
+
+// beforeStart returns how long before the start of the stream a message was
+// written. A replay puts all of these at the position 0 of the video, and only
+// the time that it shows, such as "-1:02:03", tells more. It is 0 for all others.
+func beforeStart(shown string) time.Duration {
+	digits, negative := strings.CutPrefix(strings.Replace(shown, "\u2212", "-", 1), "-")
+	parts := strings.Split(digits, ":")
+	if !negative || len(parts) > 3 {
+		return 0
+	}
+	var seconds uint64
+	for _, part := range parts {
+		number, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return 0
+		}
+		seconds = 60*seconds + number
+	}
+	if seconds > uint64(maxBefore/time.Second) {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second // #nosec G115 -- limited above
 }
 
 func parseOffset(raw string) (time.Duration, error) {
@@ -261,13 +312,18 @@ func renderRuns(runs chatRuns) string {
 			text.WriteString(run.Text)
 			continue
 		}
-		if len(run.Emoji.Shortcuts) > 0 {
-			text.WriteString(run.Emoji.Shortcuts[0])
-		} else {
-			text.WriteString(run.Emoji.EmojiID)
-		}
+		text.WriteString(run.Emoji.text())
 	}
 	return text.String()
+}
+
+// text returns the character, or the name when there is no such character.
+func (e chatEmoji) text() string {
+	isCharacter := strings.ContainsFunc(e.EmojiID, func(r rune) bool { return r > unicode.MaxASCII })
+	if len(e.Shortcuts) > 0 && (e.Custom || !isCharacter) {
+		return e.Shortcuts[0]
+	}
+	return e.EmojiID
 }
 
 func badgeNames(badges []chatBadge) []string {

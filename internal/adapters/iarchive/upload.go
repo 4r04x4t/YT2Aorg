@@ -34,7 +34,7 @@ type localFile struct {
 // Content-MD5. Failed requests are retried per the RetryPolicy. When the
 // archive turned down the first file, the error is domain.ErrNothingUploaded.
 func (c *Client) Upload(ctx context.Context, item domain.Item) error {
-	return c.upload(ctx, item, nil)
+	return c.upload(ctx, item, uploadHooks{})
 }
 
 // UploadWithRetryCharge charges retries and any growth beyond the file sizes
@@ -45,10 +45,53 @@ func (c *Client) UploadWithRetryCharge(
 	if charge == nil {
 		return errors.New("upload: missing retry charge function")
 	}
-	return c.upload(ctx, item, charge)
+	return c.upload(ctx, item, uploadHooks{charge: charge})
 }
 
-func (c *Client) upload(ctx context.Context, item domain.Item, charge func(context.Context, int64) error) error {
+// UploadAnnounced is Upload for a caller that keeps a journal. It calls
+// announce with the name and content of every file right before the first
+// request that sends it. When announce fails, neither that file nor a later one
+// is sent. The next call, and a nil result, mean that the archive confirmed the
+// file before. Unless create is set, the item exists already and its metadata is not
+// sent. charge works as in UploadWithRetryCharge; nil means no data cap.
+func (c *Client) UploadAnnounced(
+	ctx context.Context, item domain.Item, create bool,
+	announce func(context.Context, domain.SentFile) error, charge func(context.Context, int64) error,
+) error {
+	if announce == nil {
+		return errors.New("upload: missing announce function")
+	}
+	return c.upload(ctx, item, uploadHooks{existing: !create, announce: announce, charge: charge})
+}
+
+// uploadHooks adapt an upload to its caller; the zero value creates an item and
+// tells nobody.
+type uploadHooks struct {
+	existing bool
+	announce func(context.Context, domain.SentFile) error
+	charge   func(context.Context, int64) error
+}
+
+// ready prepares the next file and tells the caller about it.
+func (h uploadHooks) ready(ctx context.Context, lf *localFile) error {
+	if err := chargeGrowth(ctx, *lf, h.charge); err != nil {
+		return err
+	}
+	if h.announce == nil {
+		return nil
+	}
+	sum, err := fileMD5(ctx, lf.f, lf.size)
+	if err != nil {
+		return fmt.Errorf("upload %s: %w", lf.Name, err)
+	}
+	lf.md5 = sum
+	if err := h.announce(ctx, domain.SentFile{Name: lf.Name, Size: lf.size, MD5: sum}); err != nil {
+		return fmt.Errorf("announce upload of %s: %w", lf.Name, err)
+	}
+	return nil
+}
+
+func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -69,11 +112,14 @@ func (c *Client) upload(ctx context.Context, item domain.Item, charge func(conte
 		total += lf.size
 	}
 	for i, lf := range files {
-		if err := chargeGrowth(ctx, lf, charge); err != nil {
+		if err := hooks.ready(ctx, &lf); err != nil {
+			if i == 0 {
+				err = fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
+			}
 			return err
 		}
 		h := http.Header{}
-		if i == 0 {
+		if i == 0 && !hooks.existing {
 			h = metadataHeaders(item.Metadata)
 			h.Set("x-amz-auto-make-bucket", "1")
 			h.Set("x-archive-size-hint", strconv.FormatInt(total, 10))
@@ -81,7 +127,7 @@ func (c *Client) upload(ctx context.Context, item domain.Item, charge func(conte
 		if i < len(files)-1 {
 			h.Set("x-archive-queue-derive", "0")
 		}
-		if err := c.putFile(ctx, item.Identifier, lf, h, charge); err != nil {
+		if err := c.putFile(ctx, item.Identifier, lf, h, hooks.charge); err != nil {
 			var refused *refusedError
 			if i == 0 && errors.As(err, &refused) {
 				return fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
@@ -179,7 +225,7 @@ func (c *Client) missingFiles(ctx context.Context, identifier string, files []lo
 }
 
 func (c *Client) checkUpload(item domain.Item) error {
-	if c.creds.AccessKey == "" || c.creds.SecretKey == "" {
+	if creds := c.keys.get(); creds.AccessKey == "" || creds.SecretKey == "" {
 		return ErrNoCredentials
 	}
 	if item.Identifier == "" || item.Identifier == "." || item.Identifier == ".." ||
@@ -290,7 +336,7 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		// attempt's transport goroutine is still finishing.
 		var body io.Reader = http.NoBody
 		if lf.size > 0 {
-			ctx, body = c.watchBody(ctx, c.limitBody(ctx, io.NewSectionReader(lf.f, 0, lf.size)))
+			ctx, body = c.watchBody(ctx, reportUpload(ctx, lf, c.limitBody(ctx, io.NewSectionReader(lf.f, 0, lf.size))))
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
 		if err != nil {

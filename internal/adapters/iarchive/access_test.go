@@ -70,7 +70,7 @@ func TestCheckKeysWithoutKeys(t *testing.T) {
 	c, _ := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("asked the archive without keys")
 	}))
-	c.creds = Credentials{}
+	c.UseCredentials(Credentials{})
 	err := c.CheckKeys(t.Context())
 	if !errors.Is(err, ErrNoCredentials) || !errors.Is(err, domain.ErrArchiveKeys) {
 		t.Errorf("err = %v", err)

@@ -52,6 +52,7 @@ func runSetup(cmd *cobra.Command, deps Deps, u *ui, f setupFlags) error {
 	if err != nil {
 		return err
 	}
+	u.noteService(cmd, deps, paths, "setup")
 	if !f.skipTools {
 		progress := func(msg string) { _, _ = fmt.Fprintln(out, "  "+msg) }
 		_, _ = fmt.Fprintln(out, u.t("cli.setup.installing_into", "dir", paths.Bin))
@@ -69,10 +70,7 @@ func runSetup(cmd *cobra.Command, deps Deps, u *ui, f setupFlags) error {
 	if err != nil {
 		return err
 	}
-	if !u.printChecks(out, items) {
-		return errIncomplete
-	}
-	return nil
+	return u.finishSetup(out, items, f)
 }
 
 // setupKeys stores Internet Archive keys from the environment or the user.
@@ -88,7 +86,7 @@ func setupKeys(cmd *cobra.Command, deps Deps, u *ui, f setupFlags, out io.Writer
 		return saveKeys(cmd, deps, u, out, access, secret)
 	}
 	if deps.Setup.HasCredentials() {
-		answer, err := deps.Prompt.Line(u.t("cli.setup.keys_exist_prompt"))
+		answer, err := deps.Prompt.Line(cmd.Context(), u.t("cli.setup.keys_exist_prompt"))
 		if err != nil {
 			return err
 		}
@@ -97,17 +95,17 @@ func setupKeys(cmd *cobra.Command, deps Deps, u *ui, f setupFlags, out io.Writer
 		}
 	}
 	_, _ = fmt.Fprintln(out, "\n"+u.t("cli.setup.keys_where"))
-	access, err := deps.Prompt.Line(u.t("cli.setup.access_prompt"))
+	access, err := deps.Prompt.Line(cmd.Context(), u.t("cli.setup.access_prompt"))
 	if err != nil {
 		return err
 	}
-	secret, err := deps.Prompt.Secret(u.t("cli.setup.secret_prompt"))
+	secret, err := deps.Prompt.Secret(cmd.Context(), u.t("cli.setup.secret_prompt"))
 	if err != nil {
 		return err
 	}
 	access, secret = strings.TrimSpace(access), strings.TrimSpace(secret)
 	if access == "" || secret == "" {
-		return errors.New("both the access key and the secret key are required")
+		return errBothKeys
 	}
 	return saveKeys(cmd, deps, u, out, access, secret)
 }
