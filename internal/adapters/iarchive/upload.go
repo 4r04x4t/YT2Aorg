@@ -97,6 +97,13 @@ func (h uploadHooks) ready(ctx context.Context, lf *localFile) error {
 	return nil
 }
 
+func totalSize(files []localFile) (total int64) {
+	for _, lf := range files {
+		total += lf.size
+	}
+	return total
+}
+
 func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -116,10 +123,7 @@ func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks
 	if err := c.refusedBefore(ctx, item.Identifier); err != nil {
 		return nothingSent(err, hooks.existing)
 	}
-	var total int64
-	for _, lf := range files {
-		total += lf.size
-	}
+	total := totalSize(files)
 	for i, lf := range files {
 		if err := hooks.ready(ctx, &lf); err != nil {
 			if i == 0 {
