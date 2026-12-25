@@ -20,7 +20,19 @@ type Error struct {
 	Kind     error
 	Message  string
 	ExitCode int
+
+	pieces pieceLoss
 }
+
+// pieceLoss tells whether parts of a file that yt-dlp had located, which it
+// then could not fetch, are the only reason why it failed.
+type pieceLoss int
+
+const (
+	otherFailure  pieceLoss = iota
+	piecesGone              // missing, or refused with a status that a retry with fresh URLs may cure
+	piecesLimited           // refused because of too many requests (429)
+)
 
 // Error implements the error interface.
 func (e *Error) Error() string {
@@ -39,32 +51,37 @@ type rule struct {
 	fragments []string
 }
 
-// rules are checked in order; the first match wins. The bot check comes
-// first because YouTube's rate-limit text starts with "Video unavailable",
-// and members-only comes before unavailable for the same reason.
+// rules are checked in order; the first match wins. They come after the bot
+// check, because YouTube's rate-limit text starts with "Video unavailable", and
+// after refusal, because a members-only text can do so, too.
 func rules() []rule {
 	return []rule{
-		{domain.ErrBotCheck, botFragments()},
-		{domain.ErrAgeRestricted, []string{
-			"sign in to confirm your age", "age-restricted", "inappropriate for some users",
-		}},
-		{domain.ErrMembersOnly, []string{
-			"members-only", "join this channel", "available to this channel's members",
-			"subscriber_only", "premium", "requires payment",
-		}},
 		{domain.ErrUnavailable, []string{
-			"video unavailable", "video is unavailable", "this video is private", "account associated with this video has been terminated", "private video", "has been removed", "available in your country",
+			"video unavailable", "video is unavailable", "account associated with this video has been terminated", "has been removed", "available in your country",
 			"not available from your location", "this live event will begin", "premieres in",
 			"no longer available", "this video is not available",
+			"this live stream recording is not available", "this live event has ended",
 		}},
+		{domain.ErrNotLive, []string{"is not currently live"}},
 		{domain.ErrUnsupportedURL, []string{"unsupported url", "is not a valid url"}},
+		{domain.ErrSiteUnreachable, []string{
+			"timed out", "connection refused", "connection reset", "network is unreachable", "no route to host",
+			"failed to resolve", "name or service not known", "temporary failure in name resolution",
+			"getaddrinfo failed", "nodename nor servname provided", "no address associated with hostname",
+		}},
 	}
 }
 
+// botFragments leave out the apostrophe of "you're not a bot": it is a curly
+// one, which is lost or garbled when the text went through an old code page.
 func botFragments() []string {
+	return append([]string{"http error 429", "http error 403"}, pageRefusals()...)
+}
+
+// pageRefusals are the texts with which YouTube's page itself asks for a bot check.
+func pageRefusals() []string {
 	return []string{
-		"confirm you're not a bot", "http error 429", "http error 403",
-		"rate-limited", "try again later",
+		"re not a bot", "rate-limited", "exceeded the rate-limit", "try again later", "captcha challenge", "ip is likely being blocked",
 	}
 }
 
@@ -73,18 +90,33 @@ func botFragments() []string {
 // (retry notices, warnings) only count as evidence of a bot check, so that a
 // warning such as "premium-only playlists exist" never misclassifies. When
 // there is no ERROR line (a crash), every line except warnings decides.
-// URLs are removed first, so that ".../premium/..." in an "Unsupported URL"
-// message is not read as a members-only error.
+// URLs and the "[extractor] id:" prefix are removed first, so that a page or
+// channel called "premium" is not read as a members-only error. A blocked
+// thumbnail or subtitle says nothing about the video, so those warnings do not
+// count.
 func Classify(stderr string) error {
 	normalized := urlPattern.ReplaceAllString(normalize(stderr), "")
 	var errLines, crashLines, otherLines []string
+	site := ""
 	for _, line := range strings.Split(normalized, "\n") {
+		if site == "" {
+			site = siteName(line)
+		}
+		if twitchPreviewWarning.MatchString(line) {
+			continue
+		}
+		if twitchGone.MatchString(line) {
+			return domain.ErrUnavailable
+		}
+		line = sourcePrefix.ReplaceAllString(line, "$1 ")
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(trimmed, "error:"):
 			errLines = append(errLines, line)
 		case strings.HasPrefix(trimmed, "warning:"):
-			otherLines = append(otherLines, line)
+			if !aboutSideFile(trimmed) {
+				otherLines = append(otherLines, line)
+			}
 		default:
 			crashLines = append(crashLines, line)
 			otherLines = append(otherLines, line)
@@ -94,15 +126,61 @@ func Classify(stderr string) error {
 		errLines = crashLines
 	}
 	errText := strings.Join(errLines, "\n")
+	if missingTab.MatchString(errText) {
+		return domain.ErrSectionMissing
+	}
+	if kind := blocked(errText); kind != nil {
+		return kind
+	}
+	if kind := refusal(site, errText); kind != nil {
+		return kind
+	}
 	for _, r := range rules() {
 		if containsAny(errText, r.fragments) {
 			return r.kind
 		}
 	}
-	if containsAny(strings.Join(otherLines, "\n"), botFragments()) {
+	return blocked(strings.Join(otherLines, "\n"))
+}
+
+// blocked tells a site that asks for a bot check from one that only wants fewer
+// requests, and returns nil for any other text.
+func blocked(text string) error {
+	switch {
+	case containsAny(text, []string{"re not a bot", "captcha challenge", "ip is likely being blocked"}):
 		return domain.ErrBotCheck
+	case containsAny(text, botFragments()):
+		return domain.ErrRateLimited
 	}
 	return nil
+}
+
+// aboutSideFile reports whether a normalized warning concerns a file that is
+// not the video itself.
+func aboutSideFile(line string) bool {
+	return strings.Contains(line, "thumbnail") || strings.Contains(line, "subtitle")
+}
+
+// piecesLost reads from yt-dlp's stderr whether lost parts of a file are the
+// only errors.
+func piecesLost(stderr string) pieceLoss {
+	loss := otherFailure
+	for _, line := range strings.Split(normalize(stderr), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "error:") {
+			continue
+		}
+		if !pieceError.MatchString(line) {
+			return otherFailure
+		}
+		if loss == otherFailure {
+			loss = piecesGone
+		}
+		if strings.Contains(line, "http error 429") {
+			loss = piecesLimited
+		}
+	}
+	return loss
 }
 
 func normalize(s string) string {
@@ -120,8 +198,15 @@ func containsAny(s string, fragments []string) bool {
 	return false
 }
 
-// urlPattern matches URLs in normalized (lowercase) text.
-var urlPattern = regexp.MustCompile(`[a-z][a-z0-9+.-]*://\S+`)
+// These patterns match normalized (lowercase) text.
+var (
+	urlPattern = regexp.MustCompile(`[a-z][a-z0-9+.-]*://\S+`)
+	// sourcePrefix is the "[extractor] id: " in front of a message. IDs have
+	// no spaces, except the page names the generic extractor uses.
+	sourcePrefix = regexp.MustCompile(`^\s*(error:|warning:)\s*\[(?:generic\] [^:]*: |[^\]]*\] (?:\S+: )?)`)
+	missingTab   = regexp.MustCompile(`this channel does not have an? \S+ tab`)
+	pieceError   = regexp.MustCompile(`^error:\s*(?:\[download\] got error: |fragment \d+ not found|write to closed file)`)
+)
 
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
@@ -156,6 +241,10 @@ func message(stderr string, red redactor) string {
 
 var cookieHeader = regexp.MustCompile(`(?i)((?:set-)?cookie:\s*)[^\r\n]*`)
 
+// routeLogin is the login of a loopback proxy in front of a route. It ends with the run, but
+// nobody has to see it before.
+var routeLogin = regexp.MustCompile(`(http://)[0-9a-f]{32}:[0-9a-f]{32}@`)
+
 // redactor removes proxy credentials and cookie values from text.
 type redactor struct {
 	secrets []string
@@ -183,5 +272,6 @@ func (r redactor) redact(s string) string {
 	for _, secret := range r.secrets {
 		s = strings.ReplaceAll(s, secret, "****")
 	}
+	s = routeLogin.ReplaceAllString(s, "${1}****@")
 	return cookieHeader.ReplaceAllString(s, "${1}****")
 }

@@ -24,19 +24,35 @@ type Fetcher struct {
 	maxBytes int64
 }
 
+// Option configures a Fetcher.
+type Option func(*Fetcher)
+
+// WithTransport sends the requests through transport, for example one that uses
+// a proxy. nil keeps the default.
+func WithTransport(transport http.RoundTripper) Option {
+	return func(f *Fetcher) {
+		if transport != nil {
+			f.http.Transport = transport
+		}
+	}
+}
+
 // New returns an avatar fetcher with a per-image byte cap.
-func New(maxBytes int64) *Fetcher {
+func New(maxBytes int64, options ...Option) *Fetcher {
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxBytes
 	}
-	transport := http.DefaultTransport
-	return &Fetcher{
+	fetcher := &Fetcher{
 		maxBytes: maxBytes,
 		http: &http.Client{
 			Timeout:   15 * time.Second,
-			Transport: transport,
+			Transport: http.DefaultTransport,
 		},
 	}
+	for _, option := range options {
+		option(fetcher)
+	}
+	return fetcher
 }
 
 // Fetch implements ports.ChatAvatarFetcher.

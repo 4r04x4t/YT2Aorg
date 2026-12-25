@@ -1,0 +1,23 @@
+{
+  "role": "user",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/v1/channels/UCExample0Channel0000000",
+    "body": {
+      "interval_seconds": 60
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "channel_interval",
+        "field": "interval_seconds",
+        "params": {
+          "minutes": 5
+        }
+      }
+    }
+  }
+}

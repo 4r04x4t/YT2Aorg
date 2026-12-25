@@ -3,6 +3,7 @@ package urlcheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -32,6 +33,8 @@ type Checker struct {
 	dial         DialFunc
 	transport    http.RoundTripper
 	timeout      time.Duration
+	// routed means that the route resolves the names and not this computer.
+	routed bool
 }
 
 // Option configures a Checker.
@@ -57,6 +60,18 @@ func WithTransport(transport http.RoundTripper) Option {
 	return func(checker *Checker) { checker.transport = transport }
 }
 
+// WithRoutes asks through the routes to the video sites. routes returns the transport for
+// that, which sends through direct what may go without a route. A name is then looked up
+// by this computer only when the request goes without one, so that no DNS server here
+// learns of the link. An address in a private network is refused in any case.
+func WithRoutes(routes func(direct http.RoundTripper) http.RoundTripper) Option {
+	return func(checker *Checker) {
+		if routes != nil {
+			checker.transport, checker.routed = routes(checker.ownTransport()), true
+		}
+	}
+}
+
 // New creates a public-network-only URL policy checker.
 func New(options ...Option) *Checker {
 	checker := &Checker{
@@ -71,12 +86,17 @@ func New(options ...Option) *Checker {
 		checker.dial = dialer.DialContext
 	}
 	if checker.transport == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil
-		transport.DialContext = checker.dialContext
-		checker.transport = transport
+		checker.transport = checker.ownTransport()
 	}
 	return checker
+}
+
+// ownTransport connects only to addresses that this computer has checked.
+func (c *Checker) ownTransport() http.RoundTripper {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = c.dialContext
+	return transport
 }
 
 // Validate permits recognized video links without preflight. Generic links must
@@ -111,6 +131,9 @@ func (c *Checker) Validate(ctx context.Context, raw string, admin bool) error {
 		},
 	}
 	response, err := client.Do(request)
+	if errors.Is(err, domain.ErrRouteDown) || errors.Is(err, domain.ErrRouteNotAllowed) || errors.Is(err, domain.ErrBotCheck) {
+		return fmt.Errorf("check the link: %w", err) // that says nothing about the link
+	}
 	if err != nil {
 		return unsafe("public URL probe failed", err)
 	}
@@ -128,7 +151,11 @@ func (c *Checker) checkHost(ctx context.Context, raw string) error {
 	if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
 		return unsafe("unsupported URL scheme", nil)
 	}
-	_, err = c.resolve(ctx, request.URL.Hostname())
+	host := request.URL.Hostname()
+	if _, notAnAddress := netip.ParseAddr(host); c.routed && notAnAddress != nil && host != "" && !strings.HasSuffix(host, ".local") {
+		return nil // the route refuses the other names of private networks
+	}
+	_, err = c.resolve(ctx, host)
 	return err
 }
 
@@ -180,6 +207,9 @@ func (c *Checker) resolve(ctx context.Context, host string) ([]netip.Addr, error
 
 func isPublic(address netip.Addr) bool {
 	address = address.Unmap()
+	if embedded, ok := embeddedIPv4(address); ok {
+		return isPublic(embedded)
+	}
 	if !address.IsValid() || !address.IsGlobalUnicast() || address.IsPrivate() ||
 		address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsLinkLocalMulticast() ||
 		address.IsMulticast() || address.IsUnspecified() {
@@ -193,15 +223,44 @@ func isPublic(address netip.Addr) bool {
 	return true
 }
 
+// embeddedIPv4 returns the IPv4 address that a translating network would
+// contact for address: NAT64 (64:ff9b::/96), which is how an IPv6-only network
+// reaches every IPv4 site, and 6to4 (2002::/16).
+func embeddedIPv4(address netip.Addr) (netip.Addr, bool) {
+	bytes := address.As16()
+	switch {
+	case nat64Prefix.Contains(address):
+		return netip.AddrFrom4([4]byte(bytes[12:16])), true
+	case sixToFourPrefix.Contains(address):
+		return netip.AddrFrom4([4]byte(bytes[2:6])), true
+	default:
+		return netip.Addr{}, false
+	}
+}
+
+var (
+	nat64Prefix     = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFourPrefix = netip.MustParsePrefix("2002::/16")
+)
+
 var nonPublicPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/23"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("fec0::/10"),
 }
 
 func knownVideoHost(raw string) bool {
@@ -219,6 +278,7 @@ func knownVideoHost(raw string) bool {
 }
 
 var knownVideoHosts = []string{
+	"youtube.com", "youtu.be", "youtube-nocookie.com",
 	"vimeo.com", "twitch.tv", "dailymotion.com", "soundcloud.com",
 	"tiktok.com", "instagram.com", "facebook.com", "x.com", "reddit.com",
 	"bilibili.com", "nicovideo.jp", "rutube.ru",

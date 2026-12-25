@@ -1,0 +1,165 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/settings",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "config_file": "/var/lib/yt2aorg/config.yaml",
+      "config_exists": true,
+      "edit_command": "sudo nano /var/lib/yt2aorg/config.yaml",
+      "restart_command": "sudo systemctl restart yt2aorg",
+      "groups": [
+        {
+          "id": "archive",
+          "items": [
+            {
+              "key": "collection",
+              "value": null,
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "streams",
+              "value": "mux",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "work_dir",
+              "value": "/var/lib/yt2aorg/work",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "cookies",
+              "value": null,
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "proxy",
+              "value": null,
+              "is_default": false,
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "limits",
+          "items": [
+            {
+              "key": "reserve",
+              "value": "1GB",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "max_work",
+              "value": null,
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "data_cap.limit",
+              "value": "100GB",
+              "is_default": false,
+              "hidden": false
+            },
+            {
+              "key": "data_cap.period",
+              "value": "month",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "threads.downloads",
+              "value": "1",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "threads.live",
+              "value": "1",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "rate_limit.sleep_requests",
+              "value": "1s",
+              "is_default": true,
+              "hidden": false
+            }
+          ]
+        },
+        {
+          "id": "queue",
+          "items": [
+            {
+              "key": "server.database",
+              "value": "/var/lib/yt2aorg/jobs.sqlite",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "server.max_attempts",
+              "value": "5",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "server.retention",
+              "value": "720h",
+              "is_default": true,
+              "hidden": false
+            }
+          ]
+        },
+        {
+          "id": "telegram",
+          "items": [
+            {
+              "key": "telegram.users",
+              "value": "0",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "telegram.max_queued_jobs",
+              "value": "100",
+              "is_default": true,
+              "hidden": false
+            }
+          ]
+        },
+        {
+          "id": "web",
+          "items": [
+            {
+              "key": "web.listen",
+              "value": "127.0.0.1:8091",
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "web.public_url",
+              "value": null,
+              "is_default": true,
+              "hidden": false
+            },
+            {
+              "key": "web.session_ttl",
+              "value": "720h",
+              "is_default": true,
+              "hidden": false
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

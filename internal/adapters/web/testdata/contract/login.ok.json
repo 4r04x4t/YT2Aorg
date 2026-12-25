@@ -1,0 +1,17 @@
+{
+  "role": "none",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/login",
+    "body": {
+      "token": "EXAMPLE-login-token-EXAMPLE-login-token-000"
+    }
+  },
+  "response": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": "yt2aorg_5eed0001=…; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"
+    },
+    "body": null
+  }
+}

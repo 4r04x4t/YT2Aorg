@@ -31,14 +31,32 @@ type Deps struct {
 	Prompt Prompt
 	// NewJobs opens the persistent queue for `yt2aorg jobs`.
 	NewJobs func(ctx context.Context, cfg config.Config, paths config.Paths) (JobService, error)
+	// NewQueueRun opens the queue for `yt2aorg jobs run`.
+	NewQueueRun func(ctx context.Context, cfg config.Config, paths config.Paths, options QueueRunOptions) (QueueRunner, error)
+	// RestoreQueue lets the queue of this computer go on with the newest copy in a
+	// directory.
+	RestoreQueue func(ctx context.Context, cfg config.Config, paths config.Paths, options RestoreOptions) (Restored, error)
 	// NewChannels opens channel management for `yt2aorg channels`.
 	NewChannels func(ctx context.Context, cfg config.Config, paths config.Paths) (ChannelService, error)
+	// NewAccess opens login sessions, the choices for members-only videos and the
+	// private folder.
+	NewAccess AccessFactory
+	// NewRoutes opens the routes to video sites.
+	NewRoutes func(ctx context.Context, cfg config.Config, paths config.Paths) (*Routes, error)
 	// Serve runs the self-hosted dispatcher and attached interfaces until ctx
 	// is cancelled or a fatal service error occurs.
 	Serve func(ctx context.Context, cfg config.Config, paths config.Paths) error
 	// ServerStatus performs the same readiness checks as serve and builds the
 	// localized startup report without starting long-running components.
 	ServerStatus func(ctx context.Context, cfg config.Config, paths config.Paths) (ServerStatus, error)
+	// WebLogin creates a login link for the web interface of the running server.
+	// The error is a *WebLoginProblem when the user can do something about it.
+	WebLogin func(ctx context.Context, cfg config.Config, paths config.Paths) (WebLink, error)
+	// ServiceCommand returns the command line that runs yt2aorg with args for an
+	// installed service, when paths belong to somebody else; otherwise "".
+	ServiceCommand func(paths config.Paths, args ...string) string
+	// Care looks after the data of a server for `yt2aorg server`.
+	Care ServerCare
 	// Lang forces the message language ("en", "hu"); "" detects it.
 	Lang string
 }
@@ -54,6 +72,22 @@ type ServerStatus struct {
 	BotEnabled bool
 	BotReason  string
 	BotUsers   int
+	// JobsCommand and ChannelsCommand add a job or a channel to this server.
+	JobsCommand, ChannelsCommand string
+	// WebEnabled reports that the web interface will start. Then the server
+	// starts also when Ready is false, and waits for its setup.
+	WebEnabled bool
+	// WebReason names why there is no web interface, WebDir its directory.
+	WebReason string
+	WebDir    string
+	// WebURL is its address, WebLogin the command that prints a login link.
+	WebURL   string
+	WebLogin string
+	// WebTunnel is the command that reaches it from another computer; empty when
+	// the address works there. WebTunnelHost reports that the user has to put the
+	// server into it.
+	WebTunnel     string
+	WebTunnelHost bool
 }
 
 // errNotWired reports a command whose dependency main did not provide.
@@ -71,6 +105,12 @@ type CheckItem struct {
 	Detail string
 	// Hint tells the user how to fix a failed check.
 	Hint string
+	// DetailKey and HintKey name messages that are shown instead of Detail and
+	// Hint in the user's language; Args are their placeholder names and values.
+	DetailKey, HintKey string
+	Args               []string
+	// Free is the free space of a folder in bytes.
+	Free int64
 }
 
 // Checker verifies that tools, keys and directories are ready.
@@ -89,12 +129,13 @@ type Setup interface {
 	SaveCredentials(ctx context.Context, access, secret string) (string, error)
 }
 
-// Prompt reads answers from the user.
+// Prompt reads answers from the user. Both methods return at once when ctx is
+// cancelled, which is what Ctrl+C does.
 type Prompt interface {
 	// Line reads one line of visible input.
-	Line(question string) (string, error)
+	Line(ctx context.Context, question string) (string, error)
 	// Secret reads one line without echoing it.
-	Secret(question string) (string, error)
+	Secret(ctx context.Context, question string) (string, error)
 }
 
 // JobService is the queue subset used by the jobs command.
@@ -105,8 +146,16 @@ type JobService interface {
 	Get(ctx context.Context, id string) (domain.Job, error)
 	// List returns one filtered page of jobs.
 	List(ctx context.Context, filter domain.JobFilter, page domain.JobPage) ([]domain.Job, error)
-	// Retry queues a terminal or blocked job.
+	// SitePauses returns the sites whose jobs wait after a bot check.
+	SitePauses(ctx context.Context) ([]domain.SitePause, error)
+	// Retry queues a terminal or blocked job, or one that waits for the data cap.
 	Retry(ctx context.Context, id string, notBefore time.Time) error
+	// RetryOwnItem is Retry for a job that is blocked by an existing item which
+	// the user declares their own. domain.ErrNoOwnershipQuestion reports a job
+	// that is not blocked by this item for that reason.
+	RetryOwnItem(ctx context.Context, id, identifier string, notBefore time.Time) error
+	// ChangeCollection gives jobs that archive.org holds nothing of another collection.
+	ChangeCollection(ctx context.Context, change domain.CollectionChange) (int, error)
 	// Cancel prevents a job from continuing.
 	Cancel(ctx context.Context, id string) error
 	// Close releases the queue connection.
@@ -122,5 +171,9 @@ type ChannelService interface {
 	Pause(ctx context.Context, id string) error
 	Resume(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
+	// VideoStates counts the videos of a channel that wait or cannot be archived.
+	VideoStates(ctx context.Context, id string) (app.ChannelVideoStates, error)
+	// SitePauses returns the sites that are not checked after a bot check.
+	SitePauses(ctx context.Context) ([]domain.SitePause, error)
 	Close() error
 }

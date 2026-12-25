@@ -3,6 +3,7 @@ package iarchive
 import (
 	"context"
 	"io"
+	"net/http"
 	"time"
 )
 
@@ -47,4 +48,31 @@ func (c *Client) watchBody(ctx context.Context, body io.Reader) (context.Context
 	attempt, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(c.stallTimeout, cancel)
 	return attempt, &stallReader{r: body, timer: timer, idle: c.stallTimeout}
+}
+
+// limitAnswer gives the body of an upload's answer the time that the upload may
+// stand still, and then ends the attempt: a body that never ends would hold the
+// upload forever. What had arrived is read, so the status and a spam verdict
+// stay. Closing the body releases the attempt, and cancel with it.
+func (c *Client) limitAnswer(resp *http.Response, cancel context.CancelFunc) {
+	body := &limitedBody{ReadCloser: resp.Body, cancel: cancel}
+	if c.stallTimeout > 0 {
+		body.timer = time.AfterFunc(c.stallTimeout, cancel)
+	}
+	resp.Body = body
+}
+
+type limitedBody struct {
+	io.ReadCloser
+	timer  *time.Timer
+	cancel context.CancelFunc
+}
+
+// Close implements io.Closer.
+func (b *limitedBody) Close() error {
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }

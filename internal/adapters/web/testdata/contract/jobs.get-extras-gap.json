@@ -1,0 +1,87 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs/000000000000000000000000005eed0c",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "000000000000000000000000005eed0c",
+      "url": "https://www.youtube.com/watch?v=EXAMPLE0012",
+      "title": "New year stream",
+      "site": "www.youtube.com",
+      "kind": "video",
+      "state": "done",
+      "collection": "opensource_movies",
+      "streams": "mux",
+      "identifier": "youtube-EXAMPLE0012",
+      "item_url": "https://archive.org/details/youtube-EXAMPLE0012",
+      "attempts": 1,
+      "max_attempts": 5,
+      "next_run_at": null,
+      "problem": {
+        "key": "extras_incomplete",
+        "on_hold": false,
+        "continues": false,
+        "command": null,
+        "detail": "comments not archived: not requested: blocked by bot check chat replay not complete: download incomplete"
+      },
+      "can_retry": false,
+      "can_cancel": false,
+      "owner": {
+        "id": 0,
+        "local": true
+      },
+      "progress": null,
+      "created_at": "2026-12-23T11:20:00Z",
+      "updated_at": "2026-12-23T11:30:00Z",
+      "started_at": "2026-12-23T11:21:00Z",
+      "finished_at": "2026-12-23T11:30:00Z",
+      "live": null,
+      "extras": {
+        "plan": {
+          "comments": "top",
+          "comment_limits": {
+            "top": 500,
+            "all": 5000
+          },
+          "chat": "messages+avatars",
+          "comment_count": null,
+          "recording": false,
+          "emotes": false,
+          "no_comments": null,
+          "no_chat": null
+        },
+        "held": {
+          "comments": null,
+          "chat": {
+            "events": 48213,
+            "last_seconds": 5400,
+            "length_seconds": 13192,
+            "avatars": true,
+            "emotes": false,
+            "missing_pictures": 3,
+            "incomplete": true
+          }
+        },
+        "gaps": [
+          {
+            "extra": "comments",
+            "gap": "missing",
+            "reason": "bot_check",
+            "pictures": null
+          },
+          {
+            "extra": "chat",
+            "gap": "part",
+            "reason": "incomplete",
+            "pictures": null
+          }
+        ]
+      }
+    }
+  }
+}

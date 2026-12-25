@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +33,10 @@ type fakeResponse struct {
 	Sleep   string            `json:"sleep"`   // time.Duration to sleep before exiting
 	PidFile string            `json:"pidFile"` // start a sleeping child, write its pid here
 	EchoEnv string            `json:"echoEnv"` // print this environment variable to stdout
+	// Interrupted files are written when an interrupt ends the sleep.
+	Interrupted map[string]string `json:"interrupted"`
+	// Deaf makes the sleep ignore interrupts.
+	Deaf bool `json:"deaf"`
 }
 
 // fakeConfig selects a response by the URL (the argument after "--").
@@ -38,6 +44,10 @@ type fakeConfig struct {
 	Log     string                  `json:"log"` // one JSON array of arguments per line
 	Default fakeResponse            `json:"default"`
 	ByURL   map[string]fakeResponse `json:"byURL"`
+	// NoFormats, when set, answers every call with --ignore-no-formats-error.
+	NoFormats *fakeResponse `json:"noFormats"`
+	// Loaded, when set, answers every call with --load-info-json.
+	Loaded *fakeResponse `json:"loaded"`
 }
 
 func TestMain(m *testing.M) {
@@ -45,6 +55,9 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(pidFile, []byte(fmt.Sprint(os.Getpid())), 0o600) //nolint:gosec // test helper, path from the test
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	}
+	if cfg := os.Getenv(fakeLiveEnv); cfg != "" {
+		os.Exit(fakeLiveMain(cfg, os.Args[1:]))
 	}
 	if cfg := os.Getenv(fakeFFmpegEnv); cfg != "" {
 		os.Exit(fakeFFmpegMain(cfg, os.Args[1:]))
@@ -61,6 +74,7 @@ type fakeFFmpegConfig struct {
 	Exit     int    `json:"exit"`
 	Stderr   string `json:"stderr"`
 	Sleep    string `json:"sleep"`
+	Output   []byte `json:"output"` // what the last argument, a file, gets
 }
 
 func fakeFFmpegMain(cfgPath string, args []string) int {
@@ -88,6 +102,11 @@ func fakeFFmpegMain(cfgPath string, args []string) int {
 			if err := os.WriteFile(path, []byte(fmt.Sprintf("segment-%d", sequence)), 0o600); err != nil { //nolint:gosec // test path
 				return 99
 			}
+		}
+	}
+	if len(args) > 0 && cfg.Output != nil {
+		if err := os.WriteFile(args[len(args)-1], cfg.Output, 0o600); err != nil { //nolint:gosec // test path
+			return 99
 		}
 	}
 	fmt.Fprint(os.Stderr, cfg.Stderr)
@@ -120,13 +139,25 @@ func fakeMain(cfgPath string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
 	}
-	if err := fakeLogConfig(cfg.Log, argValue(args, "--config-locations")); err != nil {
+	for kind, flag := range map[string]string{"config": "--config-locations", "info": "--load-info-json"} {
+		if err := fakeLogConfig(cfg.Log, kind, argValue(args, flag)); err != nil {
+			fmt.Fprintln(os.Stderr, "fake:", err)
+			return 99
+		}
+	}
+	if err := fakeUseCookies(cfg.Log, argValue(args, "--cookies")); err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
 		return 99
 	}
 	resp, ok := cfg.ByURL[args[len(args)-1]]
 	if !ok {
 		resp = cfg.Default
+	}
+	if cfg.NoFormats != nil && slices.Contains(args, "--ignore-no-formats-error") {
+		resp = *cfg.NoFormats
+	}
+	if cfg.Loaded != nil && slices.Contains(args, "--load-info-json") {
+		resp = *cfg.Loaded
 	}
 	if err := fakeAct(resp, argValue(args, "-P")); err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
@@ -170,9 +201,9 @@ type fakeConfigFile struct {
 	Mode    os.FileMode
 }
 
-// fakeLogConfig records the config file named by --config-locations, which
-// the Runner deletes once the call ends.
-func fakeLogConfig(log, path string) error {
+// fakeLogConfig records the file named by --config-locations or a similar
+// option, which the Runner deletes once the call ends.
+func fakeLogConfig(log, kind, path string) error {
 	if log == "" || path == "" {
 		return nil
 	}
@@ -184,7 +215,7 @@ func fakeLogConfig(log, path string) error {
 	if err != nil {
 		return err
 	}
-	return fakeLog(log+".config", []string{path, string(content), fmt.Sprint(uint32(st.Mode().Perm()))})
+	return fakeLog(log+"."+kind, []string{path, string(content), fmt.Sprint(uint32(st.Mode().Perm()))})
 }
 
 func fakeAct(resp fakeResponse, dir string) error {
@@ -215,9 +246,29 @@ func fakeAct(resp fakeResponse, dir string) error {
 		if err != nil {
 			return err
 		}
-		time.Sleep(d)
+		return fakeSleepAsTold(resp, dir, d)
 	}
 	return nil
+}
+
+// fakeSleepAsTold sleeps for d, or until an interrupt that resp reacts to.
+func fakeSleepAsTold(resp fakeResponse, dir string, d time.Duration) error {
+	interrupts := make(chan os.Signal, 1)
+	if len(resp.Interrupted) > 0 || resp.Deaf {
+		signal.Notify(interrupts, os.Interrupt)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return nil
+		case <-interrupts:
+			if !resp.Deaf {
+				return fakeAct(fakeResponse{Files: resp.Interrupted}, dir)
+			}
+		}
+	}
 }
 
 // argValue returns the value after flag, or "".
@@ -259,10 +310,13 @@ func newFake(t *testing.T, cfg fakeConfig, opts Options) (*Runner, *fake) {
 }
 
 // configs returns the config files given to the calls made so far.
-func (f *fake) configs() []fakeConfigFile {
+func (f *fake) configs() []fakeConfigFile { return f.privateFiles("config") }
+
+// privateFiles returns the files of one kind given to the calls made so far.
+func (f *fake) privateFiles(kind string) []fakeConfigFile {
 	f.t.Helper()
 	var out []fakeConfigFile
-	for _, rec := range f.readLog(f.log + ".config") {
+	for _, rec := range f.readLog(f.log + "." + kind) {
 		var mode uint32
 		if _, err := fmt.Sscan(rec[2], &mode); err != nil {
 			f.t.Fatal(err)

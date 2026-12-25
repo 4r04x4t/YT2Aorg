@@ -1,0 +1,3 @@
+# The built page is compared byte by byte, so Git must not change its line ends.
+internal/adapters/web/dist/** -text linguist-generated
+web/package-lock.json linguist-generated

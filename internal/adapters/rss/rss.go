@@ -17,7 +17,10 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
-const maxFeedBytes = 2 << 20
+const (
+	maxFeedBytes = 2 << 20
+	shortsURL    = "https://www.youtube.com/shorts/"
+)
 
 // ErrFeedTooLarge reports a feed body above the defensive byte bound.
 var ErrFeedTooLarge = errors.New("channel feed is too large")
@@ -99,6 +102,10 @@ func (c *Client) Fetch(
 		result.NotModified = true
 		return result, nil
 	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		return ports.ChannelFeedResult{}, fmt.Errorf(
+			"fetch channel feed: %w: HTTP status %d", domain.ErrRateLimited, response.StatusCode)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return ports.ChannelFeedResult{}, fmt.Errorf(
 			"fetch channel feed: HTTP status %d", response.StatusCode)
@@ -110,6 +117,7 @@ func (c *Client) Fetch(
 	if len(data) > maxFeedBytes {
 		return ports.ChannelFeedResult{}, ErrFeedTooLarge
 	}
+	result.Title = feedTitle(data)
 	result.Items, err = parseFeed(data)
 	return result, err
 }
@@ -165,6 +173,18 @@ type atomLink struct {
 	Href string `xml:"href,attr"`
 }
 
+// feedTitle is what the channel calls itself, or "" when the feed cannot be
+// read; parseFeed reports why.
+func feedTitle(data []byte) string {
+	var feed struct {
+		Title string `xml:"title"`
+	}
+	if err := xml.Unmarshal(data, &feed); err != nil {
+		return ""
+	}
+	return feed.Title
+}
+
 func parseFeed(data []byte) ([]ports.ChannelFeedItem, error) {
 	var feed atomFeed
 	if err := xml.Unmarshal(data, &feed); err != nil {
@@ -194,8 +214,14 @@ func parseFeed(data []byte) ([]ports.ChannelFeedItem, error) {
 		if err != nil || target.Kind != links.KindVideo || target.VideoID != entry.VideoID {
 			return nil, errors.New("parse channel feed: invalid video ID")
 		}
+		// The address is built from the checked ID. Only its form is taken from
+		// the feed, because nothing else there tells a Short from a video.
+		address := target.Canonical
+		if strings.HasPrefix(link, shortsURL) {
+			address = shortsURL + target.VideoID
+		}
 		items = append(items, ports.ChannelFeedItem{
-			ID: target.VideoID, URL: target.Canonical, Title: entry.Title,
+			ID: target.VideoID, URL: address, Title: entry.Title,
 			PublishedAt: published, UpdatedAt: updated,
 		})
 	}

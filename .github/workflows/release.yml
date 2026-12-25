@@ -15,11 +15,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # Fails before anything is built or published. Run the same check before
+      # tagging: make release-check VERSION=x.y.z (see docs/deploy/README.md).
+      - name: Check the tag and read its notes from CHANGELOG.md
+        run: sh scripts/release-check.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Extract release notes from CHANGELOG.md
-        run: scripts/changelog-extract.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/release-notes.md"
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.20.5

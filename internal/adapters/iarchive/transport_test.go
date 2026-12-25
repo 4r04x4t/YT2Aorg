@@ -95,7 +95,7 @@ func TestDoKeepsNetworkErrorChain(t *testing.T) {
 }
 
 func TestRedactedErrorRemovesKeys(t *testing.T) {
-	c := &Client{creds: Credentials{AccessKey: testAccess, SecretKey: testSecret}}
+	c := &Client{keys: newKeyring(Credentials{AccessKey: testAccess, SecretKey: testSecret})}
 	inner := errors.New("boom " + testAccess + ":" + testSecret)
 	err := c.redactErr(inner)
 	assertNoSecret(t, err.Error())

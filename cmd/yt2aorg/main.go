@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/routeovpn"
 	"github.com/4r04x4t/YT2Aorg/internal/buildinfo"
 	"github.com/4r04x4t/YT2Aorg/internal/cli"
 	"github.com/4r04x4t/YT2Aorg/internal/wire"
@@ -21,6 +22,9 @@ func main() {
 func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	defer stop()
+	// A right that systemd gives the service is for openvpn only. When this fails, the
+	// OpenVPN routes say so and are not used.
+	_ = routeovpn.KeepRights()
 	return execute(ctx, os.Args[1:])
 }
 

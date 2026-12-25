@@ -25,7 +25,8 @@ type Bundle struct {
 	languages []string
 }
 
-// loadFS reads every locales/<lang>.json file of fsys into a Bundle.
+// loadFS reads every locales/<lang>.json and locales/<lang>.<topic>.json file of
+// fsys into a Bundle. The files of one language form one catalog.
 func loadFS(fsys fs.FS) (*Bundle, error) {
 	entries, err := fs.ReadDir(fsys, catalogDir)
 	if err != nil {
@@ -37,7 +38,7 @@ func loadFS(fsys fs.FS) (*Bundle, error) {
 		if e.IsDir() || path.Ext(name) != ".json" {
 			continue
 		}
-		lang := strings.TrimSuffix(name, ".json")
+		lang, _, _ := strings.Cut(strings.TrimSuffix(name, ".json"), ".")
 		if !validLanguage(lang) {
 			return nil, fmt.Errorf("i18n: catalog %s: invalid language tag %q", name, lang)
 		}
@@ -45,8 +46,9 @@ func loadFS(fsys fs.FS) (*Bundle, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.catalogs[lang] = catalog
-		b.languages = append(b.languages, lang)
+		if err := b.add(lang, name, catalog); err != nil {
+			return nil, err
+		}
 	}
 	if len(b.catalogs) == 0 {
 		return nil, errors.New("i18n: no catalog found")
@@ -56,6 +58,23 @@ func loadFS(fsys fs.FS) (*Bundle, error) {
 	}
 	slices.Sort(b.languages)
 	return b, nil
+}
+
+// add joins the messages of one catalog file to those of lang.
+func (b *Bundle) add(lang, name string, messages map[string]string) error {
+	catalog, known := b.catalogs[lang]
+	if !known {
+		b.catalogs[lang] = messages
+		b.languages = append(b.languages, lang)
+		return nil
+	}
+	for key, message := range messages {
+		if _, ok := catalog[key]; ok {
+			return fmt.Errorf("i18n: catalog %s: key %s is already in another file of %s", name, key, lang)
+		}
+		catalog[key] = message
+	}
+	return nil
 }
 
 // readCatalog parses one flat key → message JSON object.

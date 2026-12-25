@@ -1,0 +1,88 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/previews/9b1f0c2d4e6a8b0c1d2e3f4a5b6c7d8e",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "9b1f0c2d4e6a8b0c1d2e3f4a5b6c7d8e",
+      "state": "ready",
+      "links_total": 3,
+      "links_checked": 3,
+      "links_accepted": 2,
+      "video_count": 2,
+      "open_count": 2,
+      "archived_count": 0,
+      "archived_unsure": false,
+      "size_bytes": null,
+      "duration_seconds": null,
+      "videos": [
+        {
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0009",
+          "title": "A walk by the river",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "checked": true,
+          "duration_seconds": 754,
+          "size_bytes": 188743680,
+          "item_url": null,
+          "job_id": null,
+          "notes": []
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0010",
+          "title": "Evening concert",
+          "site": "www.youtube.com",
+          "kind": "live",
+          "checked": true,
+          "duration_seconds": null,
+          "size_bytes": null,
+          "item_url": null,
+          "job_id": null,
+          "notes": [
+            {
+              "code": "upcoming",
+              "params": {
+                "time": "2026-12-24T18:00:00Z"
+              }
+            }
+          ]
+        }
+      ],
+      "videos_more": 0,
+      "refused": [
+        {
+          "link": "https://www.youtube.com/watch?v=EXAMPLE0011",
+          "code": "unavailable",
+          "params": {},
+          "command": null
+        }
+      ],
+      "refused_more": 0,
+      "collection": null,
+      "collection_required": true,
+      "streams": "mux",
+      "extras": {
+        "comments": "top",
+        "comment_limits": {
+          "top": 500,
+          "all": 5000
+        },
+        "chat": "messages",
+        "comment_count": null,
+        "recording": false,
+        "emotes": false,
+        "no_comments": null,
+        "no_chat": null
+      },
+      "deletion": null,
+      "site_deletes": false,
+      "pauses": [],
+      "expires_at": "2026-12-23T12:15:00Z"
+    }
+  }
+}

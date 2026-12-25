@@ -252,6 +252,7 @@ threads:
   downloads: 2
   uploads: 3
   fragments: 8
+  live: 4
 rate_limit:
   download: 5MB
   upload: 2MiB
@@ -263,7 +264,7 @@ rate_limit:
 		t.Fatal(err)
 	}
 	th, rl := cfg.Threads, cfg.RateLimit
-	if th.Downloads != 2 || th.Uploads != 3 || th.Fragments != 8 {
+	if th.Downloads != 2 || th.Uploads != 3 || th.Fragments != 8 || th.Live != 4 {
 		t.Errorf("threads = %+v", th)
 	}
 	if rl.Download != 5_000_000 || rl.Upload != 2<<20 || rl.SleepRequests.String() != "750ms" ||
@@ -274,7 +275,7 @@ rate_limit:
 
 func TestThreadAndRateLimitDefaults(t *testing.T) {
 	d := Default()
-	if d.Threads != (Threads{Downloads: 1, Uploads: 1, Fragments: 1}) {
+	if d.Threads != (Threads{Downloads: 1, Uploads: 1, Fragments: 1, Live: 1}) {
 		t.Errorf("threads defaults = %+v", d.Threads)
 	}
 	if d.RateLimit.Download != 0 || d.RateLimit.SleepRequests.String() != "1s" ||
@@ -346,6 +347,8 @@ func TestLoadRejectsBadThreadsAndRateLimits(t *testing.T) {
 		"zero downloads":    "threads:\n  downloads: 0\n",
 		"too many uploads":  "threads:\n  uploads: 99\n",
 		"too many frags":    "threads:\n  fragments: 64\n",
+		"zero live":         "threads:\n  live: 0\n",
+		"too many live":     "threads:\n  live: 5\n",
 		"bad duration":      "rate_limit:\n  sleep_min: soon\n",
 		"negative duration": "rate_limit:\n  sleep_requests: -1s\n",
 		"min above max":     "rate_limit:\n  sleep_min: 30s\n  sleep_max: 5s\n",

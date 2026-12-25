@@ -4,38 +4,43 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Info is the subset of yt-dlp's info.json that YT2Aorg relies on. Field names
 // follow yt-dlp. Raw keeps the complete original document so nothing is lost
 // when the file is uploaded.
 type Info struct {
-	ID             string   `json:"id"`
-	DisplayID      string   `json:"display_id"`
-	Extractor      string   `json:"extractor"`
-	ExtractorKey   string   `json:"extractor_key"`
-	Title          string   `json:"title"`
-	WebpageURL     string   `json:"webpage_url"`
-	OriginalURL    string   `json:"original_url"`
-	Uploader       string   `json:"uploader"`
-	UploaderURL    string   `json:"uploader_url"`
-	Creator        string   `json:"creator"`
-	Channel        string   `json:"channel"`
-	ChannelID      string   `json:"channel_id"`
-	ChannelURL     string   `json:"channel_url"`
-	UploadDate     string   `json:"upload_date"`
-	Description    *string  `json:"description"`
-	Categories     []string `json:"categories"`
-	Tags           []string `json:"tags"`
-	License        string   `json:"license"`
-	Availability   string   `json:"availability"`
-	AgeLimit       int      `json:"age_limit"`
-	LiveStatus     string   `json:"live_status"`
-	IsLive         bool     `json:"is_live"`
-	WasLive        bool     `json:"was_live"`
-	Duration       float64  `json:"duration"`
-	Filesize       int64    `json:"filesize"`
-	FilesizeApprox int64    `json:"filesize_approx"`
+	ID           string   `json:"id"`
+	DisplayID    string   `json:"display_id"`
+	Extractor    string   `json:"extractor"`
+	ExtractorKey string   `json:"extractor_key"`
+	Title        string   `json:"title"`
+	WebpageURL   string   `json:"webpage_url"`
+	OriginalURL  string   `json:"original_url"`
+	Uploader     string   `json:"uploader"`
+	UploaderID   string   `json:"uploader_id"`
+	UploaderURL  string   `json:"uploader_url"`
+	Creator      string   `json:"creator"`
+	Channel      string   `json:"channel"`
+	ChannelID    string   `json:"channel_id"`
+	ChannelURL   string   `json:"channel_url"`
+	UploadDate   string   `json:"upload_date"`
+	Description  *string  `json:"description"`
+	Categories   []string `json:"categories"`
+	Tags         []string `json:"tags"`
+	License      string   `json:"license"`
+	Availability string   `json:"availability"`
+	AgeLimit     int      `json:"age_limit"`
+	LiveStatus   string   `json:"live_status"`
+	IsLive       bool     `json:"is_live"`
+	WasLive      bool     `json:"was_live"`
+	// ReleaseTimestamp is the Unix time of a scheduled or started stream; 0
+	// when the site does not tell.
+	ReleaseTimestamp int64   `json:"release_timestamp"`
+	Duration         float64 `json:"duration"`
+	Filesize         int64   `json:"filesize"`
+	FilesizeApprox   int64   `json:"filesize_approx"`
 	// Tbr is the total bitrate in kbit/s.
 	Tbr float64 `json:"tbr"`
 	// RequestedFormats are the formats yt-dlp selected to merge (video and
@@ -46,6 +51,15 @@ type Info struct {
 
 	// Raw is the complete info.json document as read.
 	Raw json.RawMessage `json:"-"`
+
+	// StreamID and KeptBySite are set by a resolver and are not part of
+	// yt-dlp's document. StreamID is the number of the stream that the video is a
+	// copy of, on sites that give the two different numbers.
+	StreamID string `json:"-"`
+	// KeptBySite reports a running stream of which the site already keeps a video
+	// that begins with the stream. That video is archived after the end, and the
+	// stream need not be recorded.
+	KeptBySite bool `json:"-"`
 }
 
 // ParseInfo decodes a yt-dlp info.json document. It requires the fields that
@@ -65,6 +79,16 @@ func ParseInfo(data []byte) (Info, error) {
 	}
 	info.Raw = append(json.RawMessage(nil), data...)
 	return info, nil
+}
+
+// NamedByFile reports whether yt-dlp's extractor takes the video ID from the
+// file or page name in the link ("video" for https://a.example/x/video.mp4), as
+// it does for direct links and unknown sites. Such an ID does not say which
+// video it is; only the link does.
+func NamedByFile(extractor string) bool {
+	extractor = strings.ToLower(extractor)
+	return extractor == "generic" || extractor == "html5" || extractor == "html5mediaembed" ||
+		strings.HasPrefix(extractor, "generic:")
 }
 
 // Format is one media format yt-dlp selected.

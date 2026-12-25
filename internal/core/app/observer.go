@@ -8,35 +8,100 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
-	"github.com/4r04x4t/YT2Aorg/internal/core/links"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+)
+
+const (
+	// observerMaxProbes bounds the metadata requests of one channel check, so
+	// that a backfill neither floods the site nor starves the other channels.
+	observerMaxProbes    = 25
+	observerListTimeout  = 15 * time.Minute
+	observerProbeTimeout = 2 * time.Minute
+	// observerSaveTimeout bounds writes that must survive a shutdown.
+	observerSaveTimeout = 5 * time.Second
+	// observerSlowPause is the shortest wait after a listing that timed out, and
+	// the longest after a feed that could not be read.
+	observerSlowPause = time.Hour
 )
 
 // ObserverReport summarizes one automatic channel scan.
 type ObserverReport struct {
+	// Checked counts the channels that were due.
 	Checked int
-	Queued  int
+	// Queued counts the jobs that were created.
+	Queued int
+	// Skipped counts the videos that needed no new job.
 	Skipped int
+	// Changes counts known videos whose availability changed.
 	Changes int
+}
+
+func (r *ObserverReport) add(other ObserverReport) {
+	r.Checked += other.Checked
+	r.Queued += other.Queued
+	r.Skipped += other.Skipped
+	r.Changes += other.Changes
 }
 
 var errObserverCooldown = errors.New("observer site cooldown unavailable")
 
 // Observer discovers new public videos, applies schedule and daily limits, and
 // enqueues durable jobs. It never downloads media itself.
+//
+// Every discovered video gets a row in the channel's ledger before the feed or
+// listing that named it is forgotten; see channelScan for what happens next.
 type Observer struct {
 	Channels ports.ChannelStore
 	Jobs     ports.JobStore
 	Feed     ports.ChannelFeed
 	Resolver ports.Resolver
 	Archive  ports.Archive
+	// Archived finds the waiting videos that archive.org has, before their site is
+	// asked about them. Its Items tell which part of an address is public.
+	Archived ArchivedVideos
 	Fetch    domain.FetchOptions
+	// Comments and Chat apply to channels without settings of their own.
+	Comments domain.CommentOptions
+	Chat     domain.ChatMode
 	Cooldown *SiteCooldown
+	// Routes, when set, tells after a bot check whether another route is left.
+	Routes SiteRoutes
+	// Pacer and Pause keep the pause between two videos. The dispatchers share
+	// them, so that looks and downloads keep it from each other.
+	Pacer *SitePacer
+	Pause func(context.Context) error
+	// Pauses tells the users of waiting jobs when the observer pauses a site.
+	Pauses *PauseNotices
+	// Access finds the login sessions of a channel's owner, see Archiver.Access.
+	Access *access.Guard
+	// URLPolicy, when set, refuses private network addresses for sources that
+	// were added by a bot user. YouTube addresses are built by the observer and
+	// sources added on the command line are the operator's own choice.
+	URLPolicy interface {
+		Validate(ctx context.Context, url string, admin bool) error
+	}
+	// MaxProbes, ListTimeout and ProbeTimeout replace the default limits.
+	MaxProbes    int
+	ListTimeout  time.Duration
+	ProbeTimeout time.Duration
 
 	Now   func() time.Time
 	Wait  func(context.Context, time.Duration) error
 	OnErr func(error)
+	// OnTrouble tells the user of a channel that its checks fail again and again.
+	OnTrouble func(ctx context.Context, channel domain.Channel, health ChannelHealth) error
+
+	botChecks map[string]botCheckStreak
+	// searchedAt is when the archive did not have the video at an address.
+	searchedAt map[string]time.Time
+}
+
+// botCheckStreak counts the bot checks of one site that follow each other.
+type botCheckStreak struct {
+	count int
+	until time.Time
 }
 
 // Run scans due channels until ctx ends. Recoverable feed or resolver errors
@@ -67,7 +132,6 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 	if err := o.validate(); err != nil {
 		return ObserverReport{}, err
 	}
-	now := o.now()
 	var (
 		report  ObserverReport
 		scanErr error
@@ -78,36 +142,18 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 			ExcludePaused: true,
 		}, domain.ChannelPage{Limit: 200, Offset: offset})
 		if err != nil {
-			return report, fmt.Errorf("list observed channels: %w", err)
+			return report, errors.Join(scanErr, fmt.Errorf("list observed channels: %w", err))
 		}
 		for _, channel := range channels {
-			if channel.NextCheck.After(now) {
+			if channel.NextCheck.After(o.now()) {
 				continue
 			}
-			paused, err := o.sitePaused(ctx, channel.URL)
-			if err != nil {
-				return report, errors.Join(scanErr, fmt.Errorf("channel %s cooldown: %w", channel.ID, err))
-			}
-			if paused {
-				continue
-			}
-			quiet, until, err := channelCheckTime(channel, now)
+			channelReport, err := o.checkChannel(ctx, channel.ID)
+			report.add(channelReport)
 			if err != nil {
 				scanErr = errors.Join(scanErr, fmt.Errorf("channel %s: %w", channel.ID, err))
-				continue
 			}
-			if quiet {
-				channel.NextCheck = until
-				scanErr = errors.Join(scanErr, o.Channels.UpsertChannel(ctx, channel))
-				continue
-			}
-			channelReport, err := o.scanChannel(ctx, channel, now)
-			report.Checked++
-			report.Queued += channelReport.Queued
-			report.Skipped += channelReport.Skipped
-			report.Changes += channelReport.Changes
-			scanErr = errors.Join(scanErr, err)
-			if errors.Is(err, errObserverCooldown) {
+			if errors.Is(err, errObserverCooldown) || ctx.Err() != nil {
 				return report, scanErr
 			}
 		}
@@ -119,55 +165,37 @@ func (o *Observer) Scan(ctx context.Context) (ObserverReport, error) {
 	return report, scanErr
 }
 
-func (o *Observer) scanChannel(
-	ctx context.Context,
-	channel domain.Channel,
-	now time.Time,
-) (ObserverReport, error) {
-	resetDaily(&channel, now)
-	items, feedETag, feedModified, err := o.channelItems(ctx, channel)
-	if errors.Is(err, domain.ErrBotCheck) {
-		err = errors.Join(err, o.pauseSite(ctx, channel.URL))
+// checkChannel scans one channel if it is still due. It reads the row again,
+// because the channels before it may have taken a long time.
+func (o *Observer) checkChannel(ctx context.Context, id string) (ObserverReport, error) {
+	channel, err := o.Channels.GetChannel(ctx, id)
+	if errors.Is(err, domain.ErrChannelNotFound) {
+		return ObserverReport{}, nil
 	}
-	next, scheduleErr := nextChannelCheck(channel, now)
-	channel.LastChecked = now
-	channel.NextCheck = next
-	err = errors.Join(err, scheduleErr)
-	saveErr := o.Channels.UpsertChannel(ctx, channel)
-	if err != nil || saveErr != nil {
-		return ObserverReport{}, errors.Join(err, saveErr)
+	if err != nil {
+		return ObserverReport{}, err
 	}
-
-	var report ObserverReport
-	var retry bool
-	seen := make(map[string]bool, len(items))
-	for _, item := range items {
-		key := item.ID
-		if key == "" {
-			key = item.URL
-		}
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		result, processErr := o.processItem(ctx, &channel, item)
-		if processErr != nil {
-			err = errors.Join(err, fmt.Errorf("observe %s: %w", key, processErr))
-			if errors.Is(processErr, domain.ErrBotCheck) || errors.Is(processErr, errObserverCooldown) {
-				break
-			}
-			continue
-		}
-		report.Queued += result.queued
-		report.Skipped += result.skipped
-		report.Changes += result.changed
-		retry = retry || result.retry
+	now := o.now()
+	if channel.Paused || !channel.Auto || channel.NextCheck.After(now) {
+		return ObserverReport{}, nil
 	}
-	if err == nil && !retry {
-		channel.FeedETag = feedETag
-		channel.FeedLastModified = feedModified
+	paused, err := o.sitePaused(ctx, channel.URL)
+	if err != nil {
+		return ObserverReport{}, fmt.Errorf("%w: %w", errObserverCooldown, err)
 	}
-	return report, errors.Join(err, o.Channels.UpsertChannel(ctx, channel))
+	if paused {
+		return ObserverReport{}, nil
+	}
+	scan := newChannelScan(o, channel)
+	quiet, until, err := channelCheckTime(channel, now)
+	if err != nil {
+		return ObserverReport{}, err
+	}
+	if quiet {
+		scan.channel.NextCheck = until
+		return ObserverReport{}, scan.save(ctx)
+	}
+	return scan.run(ctx, now)
 }
 
 func (o *Observer) sitePaused(ctx context.Context, raw string) (bool, error) {
@@ -176,11 +204,30 @@ func (o *Observer) sitePaused(ctx context.Context, raw string) (bool, error) {
 	return paused && until.After(o.now()), err
 }
 
+// pauseSite stops all requests to the site after a bot check, for the downloads
+// too. The pause doubles each time another check follows within a day of the
+// last pause. The count is kept in memory: after a restart it starts again.
 func (o *Observer) pauseSite(ctx context.Context, raw string) error {
-	key, until := siteKey(raw), o.now().Add(defaultSiteCooldown)
-	if o.Cooldown != nil {
-		o.Cooldown.pause(key, until)
+	key, now := siteKey(raw), o.now()
+	streak := o.botChecks[key]
+	if now.After(streak.until.Add(24 * time.Hour)) {
+		streak.count = 0
 	}
+	delay := min(siteRest(key)<<min(streak.count, 10), maxSiteCooldown)
+	until, free := afterBotCheck(ctx, o.Routes, nil, raw, now.Add(delay))
+	if free {
+		return nil // the next check takes the other route
+	}
+	streak.count++
+	streak.until = until
+	if o.botChecks == nil {
+		o.botChecks = make(map[string]botCheckStreak)
+	}
+	o.botChecks[key] = streak
+	if o.Cooldown != nil {
+		o.Cooldown.pause(key, streak.until)
+	}
+	defer o.Pauses.paused(ctx, key, streak.until)
 	store, ok := o.Jobs.(siteCooldownStore)
 	if !ok {
 		if o.Cooldown != nil {
@@ -188,216 +235,10 @@ func (o *Observer) pauseSite(ctx context.Context, raw string) error {
 		}
 		return fmt.Errorf("%w: no cooldown storage is configured", errObserverCooldown)
 	}
-	if err := store.PauseSite(ctx, key, until); err != nil {
+	if err := store.PauseSite(ctx, key, streak.until); err != nil {
 		return fmt.Errorf("%w: persist site cooldown: %w", errObserverCooldown, err)
 	}
 	return nil
-}
-
-func (o *Observer) channelItems(
-	ctx context.Context,
-	channel domain.Channel,
-) ([]ports.ChannelFeedItem, string, string, error) {
-	items := []ports.ChannelFeedItem{}
-	etag, modified := channel.FeedETag, channel.FeedLastModified
-	if o.Feed != nil && channelIDURL(channel.ID) {
-		feed, err := o.Feed.Fetch(ctx, channel, etag, modified)
-		if err == nil {
-			etag, modified = feed.ETag, feed.LastModified
-			if !feed.NotModified {
-				items = append(items, feed.Items...)
-			}
-		} else if !errors.Is(err, domain.ErrUnsupportedURL) {
-			return nil, etag, modified, err
-		}
-	}
-	if channel.Options.Backfill || o.Feed == nil || !channelIDURL(channel.ID) {
-		entries, err := o.backfillEntries(ctx, channel)
-		if err != nil {
-			return nil, etag, modified, err
-		}
-		for _, entry := range entries {
-			items = append(items, ports.ChannelFeedItem{
-				ID: entry.ID, URL: entry.URL, Title: entry.Title,
-			})
-		}
-	}
-	return items, etag, modified, nil
-}
-
-func (o *Observer) backfillEntries(
-	ctx context.Context,
-	channel domain.Channel,
-) ([]ports.Entry, error) {
-	target, err := links.Parse(channel.URL)
-	if err != nil {
-		return nil, err
-	}
-	sections := make([]links.Section, 0, len(channel.Options.Sections))
-	for _, name := range channel.Options.Sections {
-		section, ok := links.ParseSection(name)
-		if ok {
-			sections = append(sections, section)
-		}
-	}
-	urls := links.SectionURLs(target, sections)
-	if len(urls) == 0 {
-		urls = []string{channel.URL}
-	}
-	var entries []ports.Entry
-	seen := make(map[string]bool)
-	for _, url := range urls {
-		found, err := o.Resolver.Entries(ctx, url, o.Fetch)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range found {
-			key := entry.Extractor + "\x00" + entry.ID
-			if !seen[key] {
-				seen[key] = true
-				entries = append(entries, entry)
-			}
-		}
-	}
-	return entries, nil
-}
-
-type observerItemResult struct {
-	queued  int
-	skipped int
-	changed int
-	retry   bool
-}
-
-func (o *Observer) processItem(
-	ctx context.Context,
-	channel *domain.Channel,
-	item ports.ChannelFeedItem,
-) (observerItemResult, error) {
-	youtubeURL, err := youtubeObservationURL(channel.ID, item.ID)
-	if err != nil {
-		return observerItemResult{}, err
-	}
-	if youtubeURL != "" {
-		item.URL = youtubeURL
-	}
-	info, paused, err := o.probeItem(ctx, item.URL)
-	if err != nil {
-		return observerItemResult{}, err
-	}
-	if paused {
-		return observerItemResult{skipped: 1, retry: true}, nil
-	}
-	if youtubeURL != "" {
-		if info.ID != item.ID || !strings.EqualFold(info.Extractor, "youtube") {
-			return observerItemResult{}, errors.New("YouTube probe identity does not match the observed video")
-		}
-		info.WebpageURL = youtubeURL
-	}
-	if info.ID == "" {
-		info.ID = item.ID
-	}
-	if info.Title == "" {
-		info.Title = item.Title
-	}
-	observation := domain.ChannelObservation{
-		ChannelID: channel.ID, VideoID: info.ID, URL: info.WebpageURL,
-		Title: info.Title, Availability: info.Availability, PublishedAt: item.PublishedAt,
-	}
-	known, err := o.Channels.GetObservation(ctx, channel.ID, info.ID)
-	knownBefore := err == nil
-	if err != nil && !errors.Is(err, domain.ErrObservationNotFound) {
-		return observerItemResult{}, err
-	}
-	changed := !knownBefore || observationChanged(known, observation)
-	if knownBefore && !changed {
-		return observerItemResult{skipped: 1}, nil
-	}
-	return o.processChangedItem(ctx, channel, item, info, observation, changed)
-}
-
-func (o *Observer) probeItem(ctx context.Context, raw string) (domain.Info, bool, error) {
-	paused, err := o.sitePaused(ctx, raw)
-	if err != nil {
-		return domain.Info{}, false, fmt.Errorf("%w: %w", errObserverCooldown, err)
-	}
-	if paused {
-		return domain.Info{}, true, nil
-	}
-	info, err := o.Resolver.Probe(ctx, raw, o.Fetch)
-	if errors.Is(err, domain.ErrBotCheck) {
-		err = errors.Join(err, o.pauseSite(ctx, raw))
-	}
-	return info, false, err
-}
-
-func youtubeObservationURL(channelID, videoID string) (string, error) {
-	if !channelIDURL(channelID) {
-		return "", nil
-	}
-	target, err := links.Parse(videoID)
-	if err != nil || target.Kind != links.KindVideo || target.VideoID != videoID {
-		return "", errors.New("YouTube observation has an invalid video ID")
-	}
-	return target.Canonical, nil
-}
-
-func (o *Observer) processChangedItem(
-	ctx context.Context,
-	channel *domain.Channel,
-	item ports.ChannelFeedItem,
-	info domain.Info,
-	observation domain.ChannelObservation,
-	changed bool,
-) (observerItemResult, error) {
-	if observerUnavailable(info) {
-		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
-		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
-	}
-	existing, found, err := o.Archive.Find(ctx, info)
-	if err != nil {
-		return observerItemResult{}, err
-	}
-	if found && existing.HasMedia {
-		_, recordErr := o.Channels.UpsertObservation(ctx, observation)
-		return observerItemResult{skipped: 1, changed: boolValue(changed)}, recordErr
-	}
-	size, err := estimatedObserverBytes(info)
-	if err != nil {
-		return observerItemResult{}, err
-	}
-	if channel.DailyByteCount < 0 {
-		return observerItemResult{}, errors.New("channel daily byte count is negative")
-	}
-	if channel.Options.DailyBytes > 0 && size == 0 {
-		return observerItemResult{}, errors.New("channel daily byte limit requires a size estimate")
-	}
-	if !observerQuotaAvailable(channel, size) {
-		return observerItemResult{skipped: 1, changed: boolValue(changed), retry: true}, nil
-	}
-	_, err = o.Jobs.Enqueue(ctx, domain.Job{
-		URL: info.WebpageURL,
-		Options: domain.JobOptions{
-			Collection: channel.Collection,
-			Fetch:      o.Fetch,
-			Chat:       channel.Options.Chat,
-		},
-		Kind:      observerJobKind(info),
-		UserID:    channel.UserID,
-		ChatID:    channel.ChatID,
-		NotBefore: maxTime(o.now(), item.PublishedAt.Add(channel.Options.Delay)),
-	})
-	if err != nil {
-		return observerItemResult{}, err
-	}
-	channel.DailyVideoCount++
-	if size > math.MaxInt64-channel.DailyByteCount {
-		channel.DailyByteCount = math.MaxInt64
-	} else {
-		channel.DailyByteCount += size
-	}
-	_, err = o.Channels.UpsertObservation(ctx, observation)
-	return observerItemResult{queued: 1, changed: boolValue(changed)}, err
 }
 
 func (o *Observer) validate() error {
@@ -410,6 +251,8 @@ func (o *Observer) validate() error {
 		return errors.New("observer resolver is nil")
 	case o.Archive == nil:
 		return errors.New("observer archive is nil")
+	case o.Archived.Items == nil:
+		return errors.New("observer item factory is nil")
 	default:
 		return nil
 	}
@@ -436,6 +279,23 @@ func (o *Observer) wait(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// observerRequest runs one request to a site with its own deadline. Data that keeps
+// trickling in never triggers yt-dlp's socket timeout, and all channels share
+// one goroutine.
+func observerRequest[T any](
+	ctx context.Context,
+	limit time.Duration,
+	request func(context.Context) (T, error),
+) (T, error) {
+	limitedCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	result, err := request(limitedCtx)
+	if err != nil && ctx.Err() == nil && errors.Is(limitedCtx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("no result within %s: %w", limit, errors.Join(context.DeadlineExceeded, err))
+	}
+	return result, err
+}
+
 func resetDaily(channel *domain.Channel, now time.Time) {
 	date := now.Format(time.DateOnly)
 	if channel.DailyDate != date {
@@ -452,30 +312,12 @@ func nextChannelCheck(channel domain.Channel, now time.Time) (time.Time, error) 
 	case channel.Options.Cron != "":
 		return nextCron(now, channel.Options.Cron)
 	default:
-		return now.Add(15 * time.Minute), nil
+		return now.Add(defaultChannelInterval), nil
 	}
 }
 
 func channelIDURL(id string) bool {
 	return strings.HasPrefix(id, "UC") && len(id) == len("UC0000000000000000000000")
-}
-
-func observerUnavailable(info domain.Info) bool {
-	switch info.Availability {
-	case "subscriber_only", "premium_only", "needs_auth", "private", "unavailable":
-		return true
-	default:
-		return false
-	}
-}
-
-func observerJobKind(info domain.Info) domain.JobKind {
-	switch info.LiveStatus {
-	case "is_live", "is_upcoming":
-		return domain.JobLive
-	default:
-		return domain.JobVideo
-	}
 }
 
 func observerQuotaAvailable(channel *domain.Channel, bytes int64) bool {
@@ -502,6 +344,23 @@ func estimatedObserverBytes(info domain.Info) (int64, error) {
 	return size * 2, nil
 }
 
+// countDaily charges one new job to the channel's daily limits.
+func countDaily(channel *domain.Channel, size int64) {
+	channel.DailyVideoCount++
+	if size > math.MaxInt64-channel.DailyByteCount {
+		channel.DailyByteCount = math.MaxInt64
+	} else {
+		channel.DailyByteCount += size
+	}
+}
+
+func earlierTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
 func maxTime(values ...time.Time) time.Time {
 	var maximum time.Time
 	for _, value := range values {
@@ -510,17 +369,4 @@ func maxTime(values ...time.Time) time.Time {
 		}
 	}
 	return maximum
-}
-
-func boolValue(changed bool) int {
-	if changed {
-		return 1
-	}
-	return 0
-}
-
-func observationChanged(previous, next domain.ChannelObservation) bool {
-	return previous.URL != next.URL || previous.Title != next.Title ||
-		previous.Availability != next.Availability ||
-		!previous.PublishedAt.Equal(next.PublishedAt)
 }

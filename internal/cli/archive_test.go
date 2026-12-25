@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,7 @@ func (f *fakeRunner) ArchiveMany(_ context.Context, urls []string, opts app.Opti
 			f.onEvent(app.Event{Kind: app.EventDownloading, URL: url, Identifier: "youtube-x", Title: "A title"})
 		}
 		rep.Results = append(rep.Results, f.reports[url].Results...)
+		rep.FromListing += f.reports[url].FromListing
 	}
 	if f.err != nil {
 		return rep, f.err
@@ -111,7 +113,7 @@ func TestArchiveCommandFlagsOverrideConfig(t *testing.T) {
 	if h.upload {
 		t.Error("dry run must not require upload")
 	}
-	if o.Collection != "from_flag" || !o.DryRun || !o.IncludeMembersOnly || !o.FillIncomplete || o.Fetch.CookiesFile != cookies ||
+	if o.Collection != "from_flag" || !o.DryRun || !o.FillIncomplete || o.Fetch.CookiesFile != cookies ||
 		o.Fetch.Proxy != "http://cfg:1" || o.Fetch.Streams != domain.StreamsSeparate {
 		t.Errorf("opts = %+v", o)
 	}
@@ -149,6 +151,88 @@ func TestArchiveCommandBulkNeedsCollection(t *testing.T) {
 	}
 }
 
+// Who is told to name a collection must also be told which ones there are.
+// archive.org creates an own collection only for users with 50 items, so the
+// first videos of everybody go to a public one.
+func TestCollectionAdviceNamesWhatToUse(t *testing.T) {
+	const second = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+	advice := map[string][]string{
+		"en": {"--collection", "opensource_movies", "test_collection", "30 days", "50 items"},
+		"hu": {"--collection", "opensource_movies", "test_collection", "30 nap", "50 elem"},
+	}
+	for lang, want := range advice {
+		check := func(what, text string) {
+			t.Helper()
+			for _, part := range want {
+				if !strings.Contains(text, part) {
+					t.Errorf("%s, %s: %q is missing in:\n%s", lang, what, part, text)
+				}
+			}
+			for _, wrong := range []string{"not allowed", "abuse", "{"} {
+				if strings.Contains(text, wrong) {
+					t.Errorf("%s, %s contains %q:\n%s", lang, what, wrong, text)
+				}
+			}
+		}
+
+		h := newHarness(t)
+		h.lang = lang
+		if code := h.run("archive", vURL, second); code != ExitError || len(h.runner.calls) != 0 {
+			t.Errorf("two links: code = %d, calls = %v", code, h.runner.calls)
+		}
+		check("two links", h.stderr.String())
+
+		h = newHarness(t)
+		h.lang, h.runner.err = lang, app.ErrCollectionRequired
+		h.run("archive", "https://www.youtube.com/@example/videos")
+		check("a channel", h.stderr.String())
+
+		code, _, errOut := runWith(t, jobsDeps(lang, &fakeJobService{addErr: fmt.Errorf("add: %w", app.ErrCollectionRequired)}), "jobs", "add", vURL, second)
+		if code != ExitError {
+			t.Errorf("jobs add: code = %d", code)
+		}
+		check("jobs add", errOut)
+
+		code, _, errOut = runWith(t, Deps{Lang: lang}, "channels", "add", "https://www.youtube.com/@example")
+		if code != ExitError {
+			t.Errorf("channels add: code = %d", code)
+		}
+		check("channels add", errOut)
+	}
+}
+
+func TestDryRunWithoutACollectionSaysThatOneIsNeeded(t *testing.T) {
+	const second = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+	planned := func(urls ...string) app.Report {
+		var rep app.Report
+		for _, url := range urls {
+			rep.Results = append(rep.Results, app.Result{URL: url, Identifier: "youtube-x", Status: app.StatusPlanned})
+		}
+		return rep
+	}
+	channel := "https://www.youtube.com/@example/videos"
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		advice bool
+	}{
+		{"two links", []string{vURL, second}, true},
+		{"a channel", []string{channel}, true},
+		{"one video", []string{vURL}, false},
+		{"two links and a collection", []string{"--collection", "test_collection", vURL, second}, false},
+	} {
+		h := newHarness(t)
+		h.runner.reports = map[string]app.Report{vURL: planned(vURL), second: planned(second), channel: planned(vURL, second)}
+		if code := h.run(append([]string{"archive", "--dry-run"}, tt.args...)...); code != ExitOK {
+			t.Errorf("%s: code = %d, stderr = %s", tt.name, code, h.stderr.String())
+		}
+		out := h.stdout.String()
+		if got := strings.Contains(out, "opensource_movies") && strings.Contains(out, "only a plan"); got != tt.advice {
+			t.Errorf("%s: advice = %t, want %t:\n%s", tt.name, got, tt.advice, out)
+		}
+	}
+}
+
 func TestArchiveCommandExitCodes(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -170,6 +254,8 @@ func TestArchiveCommandExitCodes(t *testing.T) {
 		{name: "bad sections", args: []string{"archive", "--sections", "nope", vURL}, want: 1, wantOut: "--sections"},
 		{name: "bad link", args: []string{"archive", "javascript:alert(1)"}, want: 1},
 		{name: "incomplete item hint", status: app.StatusBlocked, err: domain.ErrIncompleteItem, want: 3, wantOut: "--fill-incomplete"},
+		{name: "busy archive hint", status: app.StatusFailed, err: fmt.Errorf("upload: %w", domain.ErrArchiveBusy), want: 3,
+			wantOut: "run the command again later"},
 		{name: "factory error", factErr: errors.New("yt-dlp not found"), want: 1},
 		{name: "no urls", args: []string{"archive"}, want: 1},
 		{name: "bad meta", args: []string{"archive", "--meta", "novalue", vURL}, want: 1},
@@ -195,6 +281,22 @@ func TestArchiveCommandExitCodes(t *testing.T) {
 				t.Errorf("output missing %q:\n%s", tt.wantOut, all)
 			}
 		})
+	}
+}
+
+// A channel need not have a Shorts or a Live tab. A tab that is not there is no
+// skipped video, so the totals must match the videos.
+func TestArchiveCommandDoesNotCountMissingSections(t *testing.T) {
+	h := newHarness(t)
+	h.runner.reports[vURL] = app.Report{Results: []app.Result{
+		{URL: vURL, Status: app.StatusSkipped, Err: domain.ErrAlreadyArchived, Identifier: "youtube-aaaaaaaaaaa"},
+		{URL: vURL + "/shorts", Status: app.StatusSkipped, Err: domain.ErrSectionMissing},
+	}}
+	if code := h.run("archive", vURL); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if out := h.stdout.String(); !strings.Contains(out, "1 skipped") || !strings.Contains(out, "no such section") {
+		t.Errorf("output:\n%s", out)
 	}
 }
 
@@ -308,8 +410,27 @@ func TestArchiveCommandExpandsLinks(t *testing.T) {
 }
 
 func TestSanitize(t *testing.T) {
-	if got := sanitize("ok\x1b]0;pwned\x07\r\nline\u009b2J"); got != "ok]0;pwnedline2J" {
-		t.Errorf("sanitize = %q", got)
+	for text, want := range map[string]string{ // #nosec G101 -- a terminal sequence, not a password
+		"ok\x1b]0;pwned\x07\r\nline\u009b2J": "ok]0;pwned line2J",
+		"one line":                           "one line",
+		"  indented  ":                       "  indented  ",
+		"ERROR: first\n\n  second\tthird\n":  "ERROR: first second third",
+	} {
+		if got := sanitize(text); got != want {
+			t.Errorf("sanitize(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+// An error of yt-dlp can have several lines. Without a space between them the
+// last word of one runs into the first of the next.
+func TestArchiveCommandKeepsTheWordsOfALongError(t *testing.T) {
+	h := newHarness(t)
+	err := errors.New("download: fragment 3 not found\nunable to continue\n\tgiving up")
+	h.runner.reports[vURL] = app.Report{Results: []app.Result{{URL: vURL, Status: app.StatusFailed, Err: err}}}
+	h.run("archive", vURL)
+	if want := "(download: fragment 3 not found unable to continue giving up)"; !strings.Contains(h.stdout.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, h.stdout.String())
 	}
 }
 
@@ -323,5 +444,50 @@ func TestArchiveCommandSanitizesTitles(t *testing.T) {
 	}
 	if strings.ContainsRune(h.stdout.String(), 0x1b) {
 		t.Errorf("escape sequence reached the terminal: %q", h.stdout.String())
+	}
+}
+
+// Every reason a user can act on is told in the user's language.
+func TestArchiveCommandExplainsProblems(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		en, hu string
+	}{
+		{fmt.Errorf("upload: %w", domain.ErrArchiveKeys), "rejected the access keys; correct them with yt2aorg setup", "javítsa őket a yt2aorg setup"},
+		{domain.ErrArchiveAccess, "may not upload to this collection", "nem tölthet fel ebbe a gyűjteménybe"},
+		{domain.ErrIdentifierTaken, "another video already uses this item name", "egy másik videó már használja"},
+		{domain.ErrItemUncertain, "may hold this video or another one", "ez a videó vagy egy másik"},
+		{domain.ErrRemoteFileDiffers, "nothing was overwritten", "semmi sem lett felülírva"},
+		{app.ErrItemPending, "try again later", "próbálja újra később"},
+		{domain.ErrCookiesFile, "export the file again", "exportálja újra"},
+		{domain.ErrPrivateLink, "would become public", "nyilvánossá válna"},
+		{domain.ErrAccessUnverified, "without signing in", "bejelentkezés nélkül"},
+		{domain.ErrAgeRestricted, "retry with --cookies", "--cookies kapcsolóval"},
+		{domain.ErrSectionMissing, "(the channel has no such section)", "(a csatornának nincs ilyen szekciója)"},
+		{app.ErrNoVideos, "(no video found at this link)", "(ezen a hivatkozáson nem található videó)"},
+		{app.ErrListedElsewhere, "(already listed by an earlier link)", "(egy korábbi hivatkozás már tartalmazza)"},
+	} {
+		for lang, want := range map[string]string{"en": tt.en, "hu": tt.hu} {
+			h := newHarness(t)
+			h.lang = lang
+			h.runner.reports[vURL] = app.Report{Results: []app.Result{{URL: vURL, Status: app.StatusBlocked, Err: tt.err}}}
+			if code := h.run("archive", vURL); code != ExitIncomplete || !strings.Contains(h.stdout.String(), want) {
+				t.Errorf("%s: %v: code = %d, output lacks %q:\n%s", lang, tt.err, code, want, h.stdout.String())
+			}
+		}
+	}
+}
+
+func TestUnusableCookiesFileIsExplained(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "typo.txt")
+	for lang, want := range map[string]string{
+		"en": "The cookies file " + missing + " cannot be used", "hu": missing + " sütifájl nem használható",
+	} {
+		h := newHarness(t)
+		h.lang = lang
+		if code := h.run("archive", "--cookies", missing, vURL); code != ExitError ||
+			!strings.Contains(h.stderr.String(), want) || strings.Count(h.stderr.String(), missing) != 1 {
+			t.Errorf("%s: code = %d, stderr = %q; want %q", lang, code, h.stderr.String(), want)
+		}
 	}
 }

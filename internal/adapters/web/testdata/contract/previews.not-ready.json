@@ -1,0 +1,21 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/previews",
+    "body": {
+      "text": "https://www.youtube.com/watch?v=EXAMPLE0009"
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "not_ready",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

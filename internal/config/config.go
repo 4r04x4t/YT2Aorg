@@ -1,10 +1,9 @@
 package config
 
 import (
-	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -14,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
 // ErrInvalid reports an invalid configuration value.
@@ -44,6 +43,9 @@ type Threads struct {
 	Uploads int `yaml:"uploads"`
 	// Fragments is yt-dlp's concurrent fragment downloads per video (1–32).
 	Fragments int `yaml:"fragments"`
+	// Live is the number of live streams the server records in parallel (1–4),
+	// in addition to Downloads.
+	Live int `yaml:"live"`
 }
 
 // Log configures structured server logging.
@@ -65,6 +67,9 @@ type RateLimit struct {
 	// SleepMin and SleepMax bound the random pause between two videos.
 	SleepMin Duration `yaml:"sleep_min"`
 	SleepMax Duration `yaml:"sleep_max"`
+	// Sites replaces SleepMin and SleepMax for the queued videos of single
+	// sites, by domain, such as twitch.tv.
+	Sites map[string]SitePause `yaml:"sites"`
 }
 
 // Server configures the persistent queue and local dispatcher pool.
@@ -140,20 +145,41 @@ type Config struct {
 	RateLimit RateLimit `yaml:"rate_limit"`
 	// Proxy is an http, https, socks5 or socks5h proxy URL.
 	Proxy string `yaml:"proxy"`
+	// Routes configure several ways to video sites, with an order.
+	Routes Routes `yaml:"routes"`
 	// Cookies is a Netscape cookies.txt file.
 	Cookies string `yaml:"cookies"`
 	// Streams is "mux" (default) or "separate".
 	Streams string `yaml:"streams"`
+	// Comments is "off" (default), "top" or "all": which comments are archived
+	// with a video.
+	Comments string `yaml:"comments"`
+	// CommentsLimit is the most comments per video; 0 takes the default of the
+	// mode.
+	CommentsLimit int `yaml:"comments_limit"`
+	// CommentsMaxSize is the most bytes that comments may add to an info.json; 0
+	// takes the default.
+	CommentsMaxSize ByteSize `yaml:"comments_max_size"`
+	// Chat is "off" (default), "messages" or "messages+avatars": how much of the
+	// chat of a stream is archived, live or as a replay.
+	Chat string `yaml:"chat"`
+	// ExtrasTimeout is how long fetching the comments, the chat replay or its
+	// pictures may take for one video.
+	ExtrasTimeout Duration `yaml:"extras_timeout"`
 	// IncludeMembersOnly allows direct CLI archives of members-only videos.
 	// Queued jobs never publish them.
 	IncludeMembersOnly bool `yaml:"include_members_only"`
 	// RAMDisk is "off" (default), "auto" (Linux /dev/shm) or an absolute path
 	// of a RAM-backed directory used for videos that fit in it.
 	RAMDisk string `yaml:"ramdisk"`
+	// Twitch configures what is special about Twitch.
+	Twitch Twitch `yaml:"twitch"`
 	// Server configures `yt2aorg serve` and the jobs ledger.
 	Server Server `yaml:"server"`
 	// Telegram configures the optional self-hosted bot.
 	Telegram Telegram `yaml:"telegram"`
+	// Web configures the web interface.
+	Web Web `yaml:"web"`
 	// Log configures structured server logging.
 	Log Log `yaml:"log"`
 }
@@ -161,11 +187,14 @@ type Config struct {
 // Default returns the configuration used when no file exists.
 func Default() Config {
 	return Config{
-		Reserve: 1_000_000_000,
-		DataCap: DataCap{Period: PeriodMonth},
-		Streams: "mux",
-		RAMDisk: "off",
-		Threads: Threads{Downloads: 1, Uploads: 1, Fragments: 1},
+		Reserve:  1_000_000_000,
+		DataCap:  DataCap{Period: PeriodMonth},
+		Streams:  "mux",
+		RAMDisk:  "off",
+		Twitch:   Twitch{Live: TwitchPastBroadcast},
+		Comments: string(domain.CommentsOff), CommentsMaxSize: ByteSize(domain.DefaultCommentBytes),
+		Chat: string(domain.ChatOff), ExtrasTimeout: defaultExtrasTimeout,
+		Threads: Threads{Downloads: 1, Uploads: 1, Fragments: 1, Live: 1},
 		RateLimit: RateLimit{
 			SleepRequests: Duration(1e9),
 			SleepMin:      Duration(5e9),
@@ -180,7 +209,9 @@ func Default() Config {
 			MaxAttempts: 5,
 			Retention:   Duration(30 * 24 * 60 * 60e9),
 		},
-		Log: Log{Level: "info", Format: "text"},
+		Routes: defaultRoutes(),
+		Web:    defaultWeb(),
+		Log:    Log{Level: "info", Format: "text"},
 		Telegram: Telegram{
 			WebhookListen:         "127.0.0.1:8090",
 			MaxPendingPreviews:    5,
@@ -205,11 +236,10 @@ func Load(path string) (cfg Config, warning string, err error) {
 	if err != nil {
 		return Config{}, "", fmt.Errorf("read %s: %w", path, err)
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+	if err := decode(data, &cfg); err != nil {
 		return Config{}, "", fmt.Errorf("%w: %s: %v", ErrInvalid, path, err)
 	}
+	cfg.expandHome()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, "", fmt.Errorf("%s: %w", path, err)
 	}
@@ -232,22 +262,10 @@ func (c Config) Validate() error {
 	if c.RAMDisk != "off" && c.RAMDisk != "auto" && !filepath.IsAbs(c.RAMDisk) {
 		return fmt.Errorf("%w: ramdisk must be off, auto or an absolute path", ErrInvalid)
 	}
-	if err := c.Threads.validate(); err != nil {
-		return err
-	}
-	if err := c.Server.validate(); err != nil {
-		return err
-	}
-	if err := c.Telegram.validate(); err != nil {
-		return err
-	}
-	if err := c.Log.validate(); err != nil {
-		return err
-	}
-	if c.RateLimit.SleepMin > c.RateLimit.SleepMax {
-		return fmt.Errorf("%w: rate_limit.sleep_min is greater than sleep_max", ErrInvalid)
-	}
-	return validateProxy(c.Proxy)
+	return cmp.Or(
+		c.validateExtras(), c.Twitch.validate(), c.RateLimit.validate(), c.Threads.validate(), c.Server.validate(),
+		c.Telegram.validate(), c.Web.validate(), c.Log.validate(), validateProxy(c.Proxy), c.validateRoutes(),
+	)
 }
 
 func (l Log) validate() error {
@@ -369,6 +387,8 @@ func (t Threads) validate() error {
 		return fmt.Errorf("%w: threads.uploads must be 1-8", ErrInvalid)
 	case t.Fragments < 1 || t.Fragments > 32:
 		return fmt.Errorf("%w: threads.fragments must be 1-32", ErrInvalid)
+	case t.Live < 1 || t.Live > 4:
+		return fmt.Errorf("%w: threads.live must be 1-4", ErrInvalid)
 	}
 	return nil
 }

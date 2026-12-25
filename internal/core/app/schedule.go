@@ -34,6 +34,33 @@ func nextCron(after time.Time, expression string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("cron %q has no occurrence in the next year", expression)
 }
 
+// ShortestCheckInterval returns the shortest time between two checks that a
+// channel's schedule can lead to; zero means the default schedule.
+func ShortestCheckInterval(options domain.ChannelOptions) (time.Duration, error) {
+	if options.Cron == "" {
+		return options.Interval, nil
+	}
+	schedule, err := parseCron(options.Cron)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrInvalidChannelPolicy, err)
+	}
+	// Matching minutes repeat in every matching hour, so the gap across the full
+	// hour counts as well.
+	first, previous, shortest := -1, -1, 60
+	for minute := range 60 {
+		if !schedule.minute.values[minute] {
+			continue
+		}
+		if previous >= 0 {
+			shortest = min(shortest, minute-previous)
+		} else {
+			first = minute
+		}
+		previous = minute
+	}
+	return time.Duration(min(shortest, first+60-previous)) * time.Minute, nil
+}
+
 func parseCron(expression string) (cronSchedule, error) {
 	parts := strings.Fields(expression)
 	if len(parts) != 5 {

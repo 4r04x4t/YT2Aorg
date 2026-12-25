@@ -11,6 +11,8 @@ pidfile="/run/yt2aorg.pid"
 supervisor="supervise-daemon"
 supervise_daemon_args="--respawn-delay 10 --env HOME=/var/lib/yt2aorg --env YT2AORG_HOME=/var/lib/yt2aorg --env IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini"
 respawn_delay="10"
+# Without a limit: setup may be finished long after the installation.
+respawn_max="0"
 
 depend() {
 	need net

@@ -183,27 +183,25 @@ func TestProcessorHonorsLimitsAndMessageOnlyMode(t *testing.T) {
 func TestAvatarPolicies(t *testing.T) {
 	t.Parallel()
 
-	messages := []Message{
-		{Author: "A", ChannelID: "A", AvatarURL: "https://chat.example/a.png"},
-		{Author: "B", ChannelID: "B", AvatarURL: "https://chat.example/b.png"},
-	}
+	both := map[string]string{"A": "https://chat.example/a.png", "B": "https://chat.example/b.png"}
+	one := map[string]string{"A": "https://chat.example/a.png"}
 	fetcher := &fakeAvatarFetcher{data: []byte("1234"), mime: "image/gif"}
 	processor := Processor{
 		AvatarFetcher: fetcher, MaxAvatars: 1, MaxAvatarFile: 3,
 		MaxAvatarTotal: 3,
 	}
-	avatars, _, warnings := processor.fetchAvatars(t.Context(), messages)
-	if len(avatars) != 0 || len(warnings) == 0 {
-		t.Fatalf("limited avatars=%d warnings=%v", len(avatars), warnings)
+	avatars, warnings := processor.fetchAvatars(t.Context(), both)
+	if len(avatars.images) != 0 || len(warnings) == 0 {
+		t.Fatalf("limited avatars=%d warnings=%v", len(avatars.images), warnings)
 	}
 	processor.MaxAvatarFile, processor.MaxAvatarTotal = 10, 10
 	processor.AvatarFetcher = &fakeAvatarFetcher{data: []byte("ok"), mime: "text/plain"}
-	_, _, warnings = processor.fetchAvatars(t.Context(), messages[:1])
+	_, warnings = processor.fetchAvatars(t.Context(), one)
 	if len(warnings) == 0 {
 		t.Fatal("unsupported avatar accepted")
 	}
 	processor.AvatarFetcher = nil
-	_, _, warnings = processor.fetchAvatars(t.Context(), messages[:1])
+	_, warnings = processor.fetchAvatars(t.Context(), one)
 	if len(warnings) == 0 {
 		t.Fatal("missing avatar fetcher ignored")
 	}
@@ -211,13 +209,13 @@ func TestAvatarPolicies(t *testing.T) {
 		AvatarFetcher: &fakeAvatarFetcher{data: []byte("ok"), mime: "image/png"},
 		MaxAvatars:    1, MaxAvatarFile: 10, MaxAvatarTotal: 10,
 	}
-	avatars, _, warnings = processor.fetchAvatars(t.Context(), messages)
-	if len(avatars) != 1 || len(warnings) == 0 {
-		t.Fatalf("count-limited avatars=%d warnings=%v", len(avatars), warnings)
+	avatars, warnings = processor.fetchAvatars(t.Context(), both)
+	if len(avatars.images) != 1 || len(warnings) == 0 {
+		t.Fatalf("count-limited avatars=%d warnings=%v", len(avatars.images), warnings)
 	}
-	noURL, noTypes, noWarnings := processor.fetchAvatars(t.Context(), []Message{{Author: "A"}})
-	if len(noURL) != 0 || len(noTypes) != 0 || len(noWarnings) != 0 {
-		t.Fatalf("no avatar URL = %v %v %v", noURL, noTypes, noWarnings)
+	none, noWarnings := processor.fetchAvatars(t.Context(), nil)
+	if len(none.images) != 0 || len(noWarnings) != 0 {
+		t.Fatalf("no avatar URL = %v %v", none, noWarnings)
 	}
 }
 
@@ -239,16 +237,18 @@ func TestChatHelperAndOutputErrors(t *testing.T) {
 	if safeStem("../../") == ".." || strings.Contains(safeStem("../../"), "/") {
 		t.Fatal("unsafe stem")
 	}
-	view := makeView([]Message{{Author: "No channel", AvatarURL: "https://chat.example/a"}})
-	applyAvatars(view, map[string][]byte{"No channel": {'x'}}, map[string]string{"No channel": "image/png"})
-	if view[0].Avatar == "" {
+	set := avatarSet{
+		images: []avatarImage{{author: "No channel", mime: "image/png", data: []byte("x")}},
+		index:  map[string]int{"No channel": 0},
+	}
+	if view := set.view(Message{Author: "No channel"}); view.Avatar == "" {
 		t.Fatal("author fallback avatar was not applied")
 	}
 	missing := filepath.Join(t.TempDir(), "missing", "page.html")
-	if err := writeHTML(missing, "title", nil); err == nil {
+	if err := writeHTML(missing, pageHeading{Title: "title"}, recording{}, avatarSet{}); err == nil {
 		t.Fatal("HTML write into missing directory succeeded")
 	}
-	if err := writeAvatarZip(missing, map[string][]byte{"a": []byte("x")}, map[string]string{"a": "image/png"}); err == nil {
+	if err := writeZip(missing, set.images, avatarName); err == nil {
 		t.Fatal("zip write into missing directory succeeded")
 	}
 }

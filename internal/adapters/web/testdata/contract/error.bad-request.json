@@ -1,0 +1,19 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs?view=everything",
+    "body": null
+  },
+  "response": {
+    "status": 400,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "bad_request",
+        "field": "view",
+        "params": {}
+      }
+    }
+  }
+}

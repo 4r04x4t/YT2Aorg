@@ -42,11 +42,7 @@ func (b *Bot) commandChannels(
 }
 
 func (b *Bot) channelList(ctx context.Context, user User, chatID int64, lang string) error {
-	filter := domain.ChannelFilter{}
-	if user.Role != RoleAdmin {
-		filter.UserID = user.ID
-	}
-	channels, err := b.channels.List(ctx, filter, domain.ChannelPage{Limit: 20})
+	channels, _, err := b.channels.List(ctx, user.actor(), domain.ChannelPage{Limit: 200})
 	if err != nil {
 		return err
 	}
@@ -57,87 +53,182 @@ func (b *Bot) channelList(ctx context.Context, user User, chatID int64, lang str
 	for i, channel := range channels {
 		lines[i] = b.t(lang, "bot.channel_line", map[string]string{
 			"id": botText(channel.ID), "collection": botText(channel.Collection),
-			"state": botText(mapChannelState(channel.Auto, channel.Paused)),
+			"state": b.t(lang, "bot.channel_state."+mapChannelState(channel.Auto, channel.Paused)),
 		})
+		videos, err := b.channels.VideoStates(ctx, user.actor(), channel)
+		if err != nil {
+			return err
+		}
+		if !videos.Quiet() {
+			lines[i] += "\n" + b.t(lang, "bot.channel_videos", map[string]string{
+				"waiting": strconv.Itoa(videos.Waiting), "streams": strconv.Itoa(videos.Streams),
+				"members": strconv.Itoa(videos.Members), "unavailable": strconv.Itoa(videos.Unavailable),
+			})
+		}
+		for _, note := range b.twitchStates(lang, videos) {
+			lines[i] += "\n" + note
+		}
+		if app.SkipsStreams(channel) {
+			lines[i] += "\n" + b.t(lang, "bot.channel_skips_streams")
+		}
 	}
-	return b.sendText(ctx, chatID, strings.Join(lines, "\n"))
+	pauses := b.pausesFor(ctx, func() ([]string, error) {
+		urls := make([]string, len(channels))
+		for i, channel := range channels {
+			urls[i] = channel.URL
+		}
+		return urls, nil
+	})
+	return b.sendText(ctx, chatID, strings.Join(append([]string{strings.Join(lines, "\n")}, b.pauseNotes(lang, pauses)...), "\n\n"))
 }
 
 func (b *Bot) channelAdd(ctx context.Context, user User, chatID int64, lang string, parts []string) error {
+	if len(parts) == 3 {
+		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_collection", map[string]string{
+			"url": botURL(parts[2]), "choices": b.t(lang, "bot.collection_choices"),
+		}))
+	}
 	if len(parts) < 4 {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.channels_usage"))
 	}
-	options, auto, err := parseTelegramChannelOptions(parts[4:])
+	options, auto, err := parseTelegramChannelOptions(joinCronFields(parts[4:]))
 	if err != nil {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.channels_invalid"))
 	}
-	channel, err := b.channels.Add(ctx, app.ChannelAdd{
-		URL: parts[2], Collection: parts[3], Options: options,
-		Auto: auto, UserID: user.ID, ChatID: chatID,
+	channel, err := b.channels.Add(ctx, user.actor(), app.ChannelAdd{
+		URL: parts[2], Collection: parts[3], Options: options, Auto: auto, ChatID: chatID,
 	})
-	if err != nil {
-		return err
+	if errors.Is(err, ports.ErrChannelExists) {
+		if channel.ID == "" {
+			return b.sendText(ctx, chatID, b.t(lang, "bot.channel_exists_other"))
+		}
+		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_exists", map[string]string{"id": botText(channel.ID)}))
 	}
-	return b.sendText(ctx, chatID, b.t(lang, "bot.channel_added", map[string]string{"id": botText(channel.ID)}))
+	if err != nil {
+		return b.channelAccessError(ctx, chatID, lang, err)
+	}
+	args := map[string]string{"id": botText(channel.ID)}
+	notes := []string{b.t(lang, "bot.channel_added", args)}
+	if _, onTwitch := app.TwitchLogin(channel); !options.Backfill && !onTwitch { // what Twitch still shows is archived anyway
+		notes = append(notes, b.t(lang, "bot.channel_new_only", args))
+	}
+	notes = append(notes, b.twitchChannelNotes(lang, channel)...)
+	if videos, err := b.channels.VideoStates(ctx, user.actor(), channel); err == nil && videos.Health.Trouble != "" {
+		notes = append(notes, b.t(lang, "bot.channel_unchecked"))
+	}
+	return b.sendText(ctx, chatID, strings.Join(notes, "\n\n"))
+}
+
+func (b *Bot) intervalMessage(lang string) string {
+	return b.t(lang, "bot.channel_interval_short", map[string]string{
+		"minutes": strconv.Itoa(int(app.MinUserChannelInterval / time.Minute)),
+	})
 }
 
 func (b *Bot) channelAction(ctx context.Context, user User, chatID int64, lang, action string, parts []string) error {
 	if len(parts) != 3 {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.channels_usage"))
 	}
-	channel, err := b.ownedChannel(ctx, user, parts[2])
+	var (
+		channel = domain.Channel{ID: parts[2]}
+		message string
+		err     error
+	)
+	switch action {
+	case "pause":
+		message = "bot.channel_paused"
+		channel, err = b.channels.Pause(ctx, user.actor(), parts[2])
+	case "resume":
+		message = "bot.channel_resumed"
+		channel, err = b.channels.Resume(ctx, user.actor(), parts[2])
+	case "remove":
+		message = "bot.channel_removed"
+		err = b.channels.Remove(ctx, user.actor(), parts[2])
+	}
 	if err != nil {
 		return b.channelAccessError(ctx, chatID, lang, err)
 	}
-	switch action {
-	case "pause":
-		err = b.channels.Pause(ctx, channel.ID)
-	case "resume":
-		err = b.channels.Resume(ctx, channel.ID)
-	case "remove":
-		err = b.channels.Remove(ctx, channel.ID)
-	}
-	if err != nil {
-		return err
-	}
-	return b.sendText(ctx, chatID, b.t(lang, "bot.channel_action",
-		map[string]string{"id": botText(channel.ID), "action": botText(action)}))
+	return b.sendText(ctx, chatID, b.t(lang, message, map[string]string{"id": botText(channel.ID)}))
 }
 
 func (b *Bot) channelSet(ctx context.Context, user User, chatID int64, lang string, parts []string) error {
 	if len(parts) < 4 {
 		return b.sendText(ctx, chatID, b.t(lang, "bot.channels_usage"))
 	}
-	channel, err := b.ownedChannel(ctx, user, parts[2])
+	channel, err := b.channels.Change(ctx, user.actor(), parts[2], func(channel *domain.Channel) error {
+		if err := applyTelegramChannelValues(channel, joinCronFields(parts[3:])); err != nil {
+			return fmt.Errorf("%w: %w", app.ErrInvalidChannelPolicy, err)
+		}
+		return nil
+	})
 	if err != nil {
 		return b.channelAccessError(ctx, chatID, lang, err)
 	}
-	if err := applyTelegramChannelValues(&channel, parts[3:]); err != nil {
-		return b.sendText(ctx, chatID, b.t(lang, "bot.channels_invalid"))
-	}
-	if err := b.channels.Update(ctx, channel); err != nil {
+	notes := append([]string{b.t(lang, "bot.channel_updated", map[string]string{"id": botText(channel.ID)})},
+		b.twitchChannelNotes(lang, channel)...)
+	return b.sendText(ctx, chatID, strings.Join(notes, "\n\n"))
+}
+
+// channelAccessError explains the errors a user can act on; every other one is
+// returned and answered with a general message.
+func (b *Bot) channelAccessError(ctx context.Context, chatID int64, lang string, err error) error {
+	key := ""
+	switch {
+	case errors.Is(err, app.ErrChannelInterval):
+		return b.sendText(ctx, chatID, b.intervalMessage(lang))
+	case errors.Is(err, app.ErrNotReady):
+		key = "bot.not_ready"
+	case errors.Is(err, domain.ErrChannelNotFound):
+		key = "bot.channel_missing"
+	case errors.Is(err, app.ErrTwitchSection):
+		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_sections_twitch",
+			map[string]string{"sections": strings.Join(app.TwitchSectionNames(), ", ")}))
+	case errors.Is(err, app.ErrInvalidChannelPolicy):
+		key = "bot.channels_invalid"
+	case errors.Is(err, app.ErrTwitchUnknown):
+		key = "bot.twitch_channel_unknown"
+	case errors.Is(err, domain.ErrLinkNotAllowed):
+		key = "bot.link_not_allowed"
+	case errors.Is(err, domain.ErrUnsafeLink):
+		key = "bot.link_unsafe"
+	case errors.Is(err, domain.ErrBotCheck):
+		key = "bot.channel_bot_check"
+	case errors.Is(err, domain.ErrCookiesFile):
+		key = "bot.reason_cookies_file"
+	case errors.Is(err, domain.ErrRouteDown):
+		key = "bot.reason_route_down"
+	case errors.Is(err, context.DeadlineExceeded):
+		key = "bot.channel_timeout"
+	case errors.Is(err, domain.ErrUnsupportedURL):
+		key = "bot.channel_bad_link"
+	case errors.Is(err, domain.ErrInvalidInfo), errors.Is(err, domain.ErrUnavailable):
+		key = "bot.channel_unknown"
+	default:
 		return err
 	}
-	return b.sendText(ctx, chatID, b.t(lang, "bot.channel_updated",
-		map[string]string{"id": botText(channel.ID)}))
+	return b.sendText(ctx, chatID, b.t(lang, key))
 }
 
-func (b *Bot) ownedChannel(ctx context.Context, user User, id string) (domain.Channel, error) {
-	channel, err := b.channels.Get(ctx, id)
-	if err != nil {
-		return domain.Channel{}, err
+// joinCronFields puts a cron schedule back together. A command is split at
+// spaces, and a schedule consists of five fields: cron=0 * * * *. It takes
+// exactly the four values that follow, so that a mistyped option after them is
+// still reported. Quotes around the schedule are accepted.
+func joinCronFields(values []string) []string {
+	const cronFields = 5
+	joined := make([]string, 0, len(values))
+	for i := 0; i < len(values); i++ {
+		value := values[i]
+		if raw, ok := strings.CutPrefix(value, "cron="); ok && raw != "" {
+			fields := []string{raw}
+			for len(fields) < cronFields && i+1 < len(values) && !strings.Contains(values[i+1], "=") {
+				i++
+				fields = append(fields, values[i])
+			}
+			value = "cron=" + strings.Trim(strings.Join(fields, " "), "\"'\u201c\u201d\u201e")
+		}
+		joined = append(joined, value)
 	}
-	if user.Role != RoleAdmin && channel.UserID != user.ID {
-		return domain.Channel{}, domain.ErrChannelNotFound
-	}
-	return channel, nil
-}
-
-func (b *Bot) channelAccessError(ctx context.Context, chatID int64, lang string, err error) error {
-	if errors.Is(err, domain.ErrChannelNotFound) {
-		return b.sendText(ctx, chatID, b.t(lang, "bot.channel_missing"))
-	}
-	return err
+	return joined
 }
 
 func parseTelegramChannelOptions(values []string) (domain.ChannelOptions, bool, error) {
@@ -163,6 +254,8 @@ func applyTelegramChannelOption(options *domain.ChannelOptions, auto *bool, key,
 		return applyTelegramChannelDurationOption(options, key, raw)
 	case "max-videos", "max-bytes":
 		return applyTelegramChannelLimitOption(options, key, raw)
+	case "comments", "comments-limit":
+		return applyTelegramCommentOption(&options.Comments, key, raw)
 	case "backfill":
 		value, err := strconv.ParseBool(raw)
 		options.Backfill = value
@@ -286,6 +379,10 @@ func assignTelegramChannelOption(options *domain.ChannelOptions, key string, par
 		options.Backfill = parsed.Backfill
 	case "chat":
 		options.Chat = parsed.Chat
+	case "comments":
+		options.Comments.Mode = parsed.Comments.Mode
+	case "comments-limit":
+		options.Comments.Limit = parsed.Comments.Limit
 	default:
 		return fmt.Errorf("unknown channel option %q", key)
 	}

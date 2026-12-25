@@ -1,0 +1,22 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "PUT",
+    "path": "/api/v1/settings/archive-keys",
+    "body": {
+      "access_key": "EXAMPLEaccess001",
+      "secret_key": "EXAMPLEsecret001"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "keys_rejected",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

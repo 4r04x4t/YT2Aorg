@@ -1,0 +1,15 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "PUT",
+    "path": "/api/v1/session/language",
+    "body": {
+      "language": "en"
+    }
+  },
+  "response": {
+    "status": 204,
+    "headers": {},
+    "body": null
+  }
+}

@@ -170,3 +170,18 @@ func assertNoSecret(t *testing.T, s string) {
 		}
 	}
 }
+
+// TestLoadCredentialsTrimsEnvironment covers keys read from a file with a
+// trailing newline, which HTTP headers cannot carry.
+func TestLoadCredentialsTrimsEnvironment(t *testing.T) {
+	env := map[string]string{EnvAccessKey: testAccess + "\n", EnvSecretKey: " " + testSecret + "\r\n"}
+	creds, err := LoadCredentials(func(k string) string { return env[k] }, nil)
+	if err != nil || creds.AccessKey != testAccess || creds.SecretKey != testSecret {
+		t.Errorf("keys not trimmed (access ok %t, secret ok %t), err = %v",
+			creds.AccessKey == testAccess, creds.SecretKey == testSecret, err)
+	}
+	env = map[string]string{EnvAccessKey: "\n", EnvSecretKey: testSecret}
+	if _, err := LoadCredentials(func(k string) string { return env[k] }, nil); !errors.Is(err, ErrNoCredentials) {
+		t.Errorf("blank key: err = %v, want ErrNoCredentials", err)
+	}
+}

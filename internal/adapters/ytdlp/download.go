@@ -1,34 +1,17 @@
 package ytdlp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
-)
-
-// emptyAnnotations is the annotations file YouTube serves for videos without
-// annotations; tubeup deletes it before upload (tubeup/utils.py).
-const emptyAnnotations = `<?xml version="1.0" encoding="UTF-8" ?><document><annotations></annotations></document>`
-
-const infoJSONSuffix = ".info.json"
-
-var (
-	// partialFile matches files yt-dlp leaves behind when a download stops:
-	// x.part, x.part-Frag3, x.ytdl, x.temp.mp4.
-	partialFile = regexp.MustCompile(`\.(part|ytdl|temp)($|[.-])`)
-	// formatFile matches a single-format file such as x.f137.mp4 or
-	// x.f251-drc.webm; in mux mode it is a leftover of an unfinished merge.
-	formatFile = regexp.MustCompile(`\.f[0-9][^.]*\.`)
 )
 
 // Download downloads one video into dir at original quality, without any
@@ -41,23 +24,98 @@ var (
 // into a container yt-dlp picks for their codecs. In separate mode they are
 // kept as delivered, named <id>.f<format>.<ext>.
 //
-// The download fails with domain.ErrIncompleteDownload when partial files
-// remain. Empty .description and .annotations.xml files are deleted.
+// The download succeeds only when every media file yt-dlp selected is whole.
+// It fails with domain.ErrIncompleteDownload when one is missing, was not
+// joined, or lost a fragment after the download had started, and with
+// domain.ErrNeedsSpace as soon as the media outgrows opts.MaxFilesize. A
+// thumbnail or subtitle that cannot be fetched is left out and reported to
+// Options.OnWarning. An MP4 file that the site delivered in fragments is
+// repackaged without a change of its media. Empty .description and
+// .annotations.xml files are deleted.
 func (r *Runner) Download(ctx context.Context, url, dir string, opts domain.FetchOptions) (ports.Download, error) {
+	dl, _, err := r.download(ctx, url, dir, opts)
+	return dl, err
+}
+
+// download is Download with more arguments for yt-dlp. started reports whether
+// media had arrived.
+func (r *Runner) download(
+	ctx context.Context, url, dir string, opts domain.FetchOptions, more ...string,
+) (dl ports.Download, started bool, err error) {
 	// yt-dlp runs in dir and resolves -P against its own working directory,
 	// so a relative dir would be applied twice (dir/dir).
-	dir, err := filepath.Abs(dir)
+	dir, err = filepath.Abs(dir)
 	if err != nil {
-		return ports.Download{}, fmt.Errorf("resolve download directory: %w", err)
+		return dl, false, fmt.Errorf("resolve download directory: %w", err)
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return ports.Download{}, fmt.Errorf("create download directory: %w", err)
+		return dl, false, fmt.Errorf("create download directory: %w", err)
 	}
-	call := runCall{dir: dir, args: downloadArgs(dir, opts), onLine: r.progressLine}
-	if _, err := r.runSession(ctx, call, url, opts); err != nil {
-		return ports.Download{}, err
+	// The run has a context of its own, which ends before the files are repackaged.
+	running, stop := context.WithCancel(ctx)
+	t := &transfer{
+		dir: dir, limit: opts.MaxFilesize, redactor: newRedactor(opts), opts: &r.opts, login: hasLogin(opts), stop: stop, started: hasParts(dir),
 	}
-	return collect(dir, opts.Mode())
+	t.report = func(p Progress) { t.passOn(running, p) }
+	wait := t.watchLimit(running)
+	_, err = r.runSession(running, runCall{
+		dir: dir, args: append(downloadArgs(dir, opts), more...), onLine: t.outputLine, onErrLine: t.errorLine,
+	}, url, opts)
+	stop()
+	wait()
+	started, _ = t.state()
+	if halted := t.haltError(); halted != nil {
+		return dl, started, halted
+	}
+	if err := t.lostPieces(err); err != nil {
+		return dl, started, err
+	}
+	dl, err = t.collect()
+	if err != nil {
+		return dl, started, err
+	}
+	if err := r.repackage(ctx, dl, opts.Mode(), t.warn); err != nil {
+		return ports.Download{}, started, err
+	}
+	return dl, started, nil
+}
+
+func hasLogin(opts domain.FetchOptions) bool { return !opts.Session.IsZero() || opts.CookiesFile != "" }
+
+// hasParts reports whether an earlier attempt has left media that yt-dlp continues.
+// The first piece that this attempt asks for can then be the one that is lost.
+func hasParts(dir string) bool {
+	names, err := regularFiles(dir)
+	return err == nil && slices.ContainsFunc(names, func(name string) bool { return strings.HasSuffix(name, ".part") })
+}
+
+// lostPieces looks again at a run that failed only because parts of a file
+// could not be fetched. When all media is whole, the file was a subtitle and
+// the download is good, whatever the reason was. A rate limit (429) otherwise
+// stays a bot check. yt-dlp also reports a fragment that is larger than
+// --max-filesize as lost. When media had already arrived, the site is not
+// blocking us: the part is gone or its signed URL has expired, so a retry
+// with fresh URLs can help and a pause for a bot check would not.
+func (t *transfer) lostPieces(err error) error {
+	var ytErr *Error
+	if !errors.As(err, &ytErr) || ytErr.pieces == otherFailure {
+		return err
+	}
+	if t.allFinished() {
+		t.warn("a subtitle file is incomplete: " + ytErr.Message)
+		return nil
+	}
+	if ytErr.pieces == piecesLimited {
+		return err
+	}
+	started, skipped := t.state()
+	if skipped {
+		return t.limitError()
+	}
+	if started {
+		ytErr.Kind = domain.ErrIncompleteDownload
+	}
+	return err
 }
 
 // downloadArgs returns the arguments of a download into dir, without the
@@ -80,177 +138,21 @@ func downloadArgs(dir string, opts domain.FetchOptions) []string {
 		"--write-subs", "--sub-langs", "all,-live_chat",
 		"--restrict-filenames", "--no-overwrites", "--continue",
 		"--retries", "20", "--fragment-retries", "20",
+		// A video with a hole must not pass as complete.
+		"--abort-on-unavailable-fragments",
+		// A subtitle that cannot be fetched must not stop the video; an error
+		// in the media still makes yt-dlp exit with status 1.
+		"--ignore-errors",
+		// --print alone would silence yt-dlp's other output.
+		"--no-quiet", "--print", selectedTemplate, "--print", finishedTemplate,
 		"--no-playlist", "--newline", "--progress-template", "download:"+progressTemplate)
+	if hasLogin(opts) {
+		// Some extractors hand HLS straight to ffmpeg, which gets the cookies as an
+		// argument that every local user can read.
+		args = append(args, "--downloader", "m3u8:native")
+	}
 	if opts.MaxFilesize > 0 {
 		args = append(args, "--max-filesize", strconv.FormatInt(opts.MaxFilesize, 10))
 	}
 	return args
-}
-
-func (r *Runner) progressLine(line string) {
-	if r.opts.OnProgress == nil {
-		return
-	}
-	if p, ok := parseProgress(line); ok {
-		r.opts.OnProgress(p)
-	}
-}
-
-// collect checks the finished download in dir and lists its files.
-func collect(dir string, mode domain.StreamMode) (ports.Download, error) {
-	names, err := regularFiles(dir)
-	if err != nil {
-		return ports.Download{}, err
-	}
-	base, err := videoBase(names)
-	if err != nil {
-		return ports.Download{}, err
-	}
-	data, err := os.ReadFile(filepath.Join(dir, base+infoJSONSuffix)) //nolint:gosec // G304: file yt-dlp just wrote into our directory
-	if err != nil {
-		return ports.Download{}, fmt.Errorf("read info.json: %w", err)
-	}
-	info, err := domain.ParseInfo(data)
-	if err != nil {
-		return ports.Download{}, err
-	}
-	var own []string
-	for _, name := range names {
-		if strings.HasPrefix(name, base+".") {
-			own = append(own, name)
-		}
-	}
-	if leftovers := partials(own, mode); len(leftovers) > 0 {
-		return ports.Download{}, fmt.Errorf("%w: partial files remain: %s", domain.ErrIncompleteDownload, strings.Join(leftovers, ", "))
-	}
-	if err := removeEmptySideFiles(dir, base, info); err != nil {
-		return ports.Download{}, err
-	}
-	files, err := listFiles(dir, own)
-	if err != nil {
-		return ports.Download{}, err
-	}
-	if !hasMedia(files) {
-		return ports.Download{}, fmt.Errorf("%w: no video or audio file was written (larger than the size limit, or skipped by yt-dlp)", domain.ErrIncompleteDownload)
-	}
-	return ports.Download{Info: info, Files: files}, nil
-}
-
-// regularFiles returns the names of the non-hidden regular files in dir.
-func regularFiles(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("read download directory: %w", err)
-	}
-	var names []string
-	for _, e := range entries {
-		if e.Type().IsRegular() && !strings.HasPrefix(e.Name(), ".") {
-			names = append(names, e.Name())
-		}
-	}
-	return names, nil
-}
-
-// videoBase returns the common name prefix of the video's files, taken from
-// its info.json.
-func videoBase(names []string) (string, error) {
-	var bases []string
-	for _, name := range names {
-		if base, ok := strings.CutSuffix(name, infoJSONSuffix); ok {
-			bases = append(bases, base)
-		}
-	}
-	switch len(bases) {
-	case 0:
-		return "", fmt.Errorf("%w: yt-dlp wrote no info.json", domain.ErrIncompleteDownload)
-	case 1:
-		return bases[0], nil
-	default:
-		return "", fmt.Errorf("download directory holds more than one video: %s", strings.Join(bases, ", "))
-	}
-}
-
-func partials(names []string, mode domain.StreamMode) []string {
-	var out []string
-	for _, name := range names {
-		if partialFile.MatchString(name) || (mode == domain.StreamsMux && formatFile.MatchString(name)) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// removeEmptySideFiles deletes an empty description and an empty annotations
-// file, as tubeup does before upload.
-func removeEmptySideFiles(dir, base string, info domain.Info) error {
-	desc := filepath.Join(dir, base+".description")
-	emptyInInfo := info.Description != nil && *info.Description == ""
-	if err := removeIf(desc, func(content []byte) bool {
-		return emptyInInfo || len(content) == 0
-	}); err != nil {
-		return err
-	}
-	return removeIf(filepath.Join(dir, base+".annotations.xml"), func(content []byte) bool {
-		trimmed := bytes.TrimSpace(content)
-		return len(trimmed) == 0 || string(trimmed) == emptyAnnotations
-	})
-}
-
-// removeIf deletes path when it exists and empty reports true for its content.
-func removeIf(path string, empty func([]byte) bool) error {
-	content, err := os.ReadFile(path) //nolint:gosec // G304: side file in our download directory
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read side file: %w", err)
-	}
-	if !empty(content) {
-		return nil
-	}
-	if err := os.Remove(path); err != nil {
-		return fmt.Errorf("remove empty side file: %w", err)
-	}
-	return nil
-}
-
-// listFiles returns the files among names that still exist, sorted by name.
-func listFiles(dir string, names []string) ([]domain.File, error) {
-	sort.Strings(names)
-	files := make([]domain.File, 0, len(names))
-	for _, name := range names {
-		path := filepath.Join(dir, name)
-		st, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("stat downloaded file: %w", err)
-		}
-		files = append(files, domain.File{Name: name, Path: path, Size: st.Size()})
-	}
-	return files, nil
-}
-
-// sideFileSuffixes are the files written next to the media.
-var sideFileSuffixes = []string{
-	".info.json", ".description", ".annotations.xml", ".jpg", ".jpeg", ".png", ".webp",
-	".vtt", ".srt", ".ass", ".ttml", ".srv1", ".srv2", ".srv3", ".json3", ".lrc",
-}
-
-// hasMedia reports whether files include something other than side files.
-func hasMedia(files []domain.File) bool {
-	for _, f := range files {
-		side := false
-		for _, suf := range sideFileSuffixes {
-			if strings.HasSuffix(strings.ToLower(f.Name), suf) {
-				side = true
-				break
-			}
-		}
-		if !side {
-			return true
-		}
-	}
-	return false
 }

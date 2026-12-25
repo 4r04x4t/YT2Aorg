@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 type channelsFlags struct {
@@ -28,7 +32,7 @@ type channelPolicyFlags struct {
 	maxVideos  int
 	maxBytes   string
 	backfill   bool
-	chat       string
+	extras     extrasFlags
 	auto       bool
 }
 
@@ -47,36 +51,58 @@ func newChannelsCmd(deps Deps, u *ui) *cobra.Command {
 		newChannelsResumeCmd(deps, u, &flags),
 		newChannelsRemoveCmd(deps, u, &flags),
 		newChannelsSetCmd(deps, u, &flags),
+		newChannelsChoicesCmd(deps, u, &flags),
 	)
 	return cmd
 }
 
 func newChannelsAddCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
-	flags := channelPolicyFlags{auto: true, interval: 15 * time.Minute, chat: string(domain.ChatOff)}
+	flags := channelPolicyFlags{auto: true, interval: 15 * time.Minute}
 	cmd := &cobra.Command{
 		Use:   "add <url>",
 		Short: "Add a watched channel or source",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if flags.collection == "" {
+				return app.ErrCollectionRequired
+			}
 			return runChannels(cmd, deps, parent.configPath, func(service ChannelService) error {
-				options, err := parseChannelPolicy(cmd, flags)
+				options, err := parseChannelPolicy(cmd, flags, args[0])
 				if err != nil {
 					return err
 				}
 				channel, err := service.Add(cmd.Context(), app.ChannelAdd{
 					URL: args[0], Collection: flags.collection, Options: options, Auto: flags.auto,
 				})
+				if errors.Is(err, ports.ErrChannelExists) {
+					return errors.New(u.t("cli.channels.exists", "id", sanitize(channel.ID)))
+				}
+				if errors.Is(err, app.ErrTwitchUnknown) {
+					return errors.New(u.t("cli.channels.unknown_twitch", "url", sanitize(args[0])))
+				}
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(),
-					u.t("cli.channels.added", "id", sanitize(channel.ID)))
+				u.noteOwnQueue(cmd, deps, "channels", "add")
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), u.channelAdded(channel))
+				u.addedUnchecked(cmd, service, channel.ID)
+				u.warnTwitchChannel(cmd.ErrOrStderr(), channel)
 				return err
 			})
 		},
 	}
-	addChannelPolicyFlags(cmd, &flags, true)
+	addChannelPolicyFlags(cmd, &flags)
 	return cmd
+}
+
+// channelAdded says that a channel is watched, and that its older videos are left out
+// unless somebody asks for them.
+func (u *ui) channelAdded(channel domain.Channel) string {
+	text := u.t("cli.channels.added", "id", sanitize(channel.ID))
+	if _, onTwitch := app.TwitchLogin(channel); !channel.Options.Backfill && !onTwitch { // what Twitch still shows is archived anyway
+		text += "\n" + u.t("cli.channels.new_only", "id", sanitize(channel.ID))
+	}
+	return text
 }
 
 func newChannelsListCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
@@ -91,6 +117,7 @@ func newChannelsListCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command 
 					return err
 				}
 				if len(channels) == 0 {
+					u.noteOwnQueue(cmd, deps, "channels", "list")
 					_, err := fmt.Fprintln(cmd.OutOrStdout(), u.t("cli.channels.empty"))
 					return err
 				}
@@ -98,17 +125,42 @@ func newChannelsListCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command 
 					return err
 				}
 				for _, channel := range channels {
-					_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%t\t%t\t%s\t%s\n",
-						sanitize(channel.ID), channel.Auto, channel.Paused,
-						sanitize(channel.Collection), sanitize(channel.URL))
+					videos, err := videoStatesText(cmd.Context(), u, service, channel.ID)
 					if err != nil {
 						return err
 					}
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\t%s\n",
+						sanitize(channel.ID), u.yes(channel.Auto), u.yes(channel.Paused),
+						sanitize(channel.Collection), sanitize(channel.URL), videos)
+					if err != nil {
+						return err
+					}
+					if app.SkipsStreams(channel) {
+						if _, err := fmt.Fprintln(cmd.OutOrStdout(), "  "+u.t("cli.channels.skips_streams")); err != nil {
+							return err
+						}
+					}
 				}
-				return nil
+				return u.printPauses(cmd, service, func(site string) bool {
+					return slices.ContainsFunc(channels, func(channel domain.Channel) bool { return app.SiteOf(channel.URL) == site })
+				})
 			})
 		},
 	}
+}
+
+func videoStatesText(ctx context.Context, u *ui, service ChannelService, id string) (string, error) {
+	videos, err := service.VideoStates(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	var parts []string
+	if !videos.Quiet() {
+		parts = append(parts, u.t("cli.channels.videos",
+			"waiting", strconv.Itoa(videos.Waiting), "streams", strconv.Itoa(videos.Streams),
+			"members", strconv.Itoa(videos.Members), "unavailable", strconv.Itoa(videos.Unavailable)))
+	}
+	return cmp.Or(strings.Join(append(parts, u.twitchNotes(videos)...), "; "), "-"), nil
 }
 
 func newChannelsPauseCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
@@ -159,14 +211,16 @@ func newChannelsSetCmd(deps Deps, u *ui, parent *channelsFlags) *cobra.Command {
 				if err := service.Update(cmd.Context(), channel); err != nil {
 					return err
 				}
+				u.noteOwnQueue(cmd, deps, "channels", "set")
 				_, err = fmt.Fprintln(cmd.OutOrStdout(),
 					u.t("cli.channels.updated", "id", sanitize(channel.ID)))
+				u.warnTwitchChannel(cmd.ErrOrStderr(), channel)
 				return err
 			})
 		},
 	}
-	addChannelPolicyFlags(cmd, &flags, false)
-	return cmd
+	addChannelPolicyFlags(cmd, &flags)
+	return withMembersOnly(cmd, deps, u, parent)
 }
 
 type channelCommandContext struct {
@@ -196,10 +250,10 @@ func channelActionCommand(
 	}
 }
 
-func addChannelPolicyFlags(cmd *cobra.Command, flags *channelPolicyFlags, adding bool) {
+func addChannelPolicyFlags(cmd *cobra.Command, flags *channelPolicyFlags) {
 	fl := cmd.Flags()
-	fl.StringVar(&flags.collection, "collection", "", "Internet Archive collection")
-	fl.StringVar(&flags.sections, "sections", "", "comma-separated channel sections (default videos,shorts,streams)")
+	fl.StringVar(&flags.collection, "collection", "", "Internet Archive collection, required for a channel: your own, opensource_movies or test_collection")
+	fl.StringVar(&flags.sections, "sections", "", "comma-separated channel sections (default: the section in the link, or videos,shorts,streams); "+twitchSectionHelp)
 	fl.DurationVar(&flags.interval, "interval", flags.interval, "scan interval")
 	fl.StringVar(&flags.cron, "cron", "", "five-field cron schedule")
 	fl.StringVar(&flags.quiet, "quiet", "", "quiet hours HH:MM-HH:MM")
@@ -207,15 +261,12 @@ func addChannelPolicyFlags(cmd *cobra.Command, flags *channelPolicyFlags, adding
 	fl.IntVar(&flags.maxVideos, "max-videos", 0, "maximum videos per day (0 = unlimited)")
 	fl.StringVar(&flags.maxBytes, "max-bytes", "0", "maximum bytes per day (0 = unlimited)")
 	fl.BoolVar(&flags.backfill, "backfill", false, "scan sections for older videos")
-	fl.StringVar(&flags.chat, "chat", flags.chat, "live chat: off, messages, messages+avatars")
+	flags.extras.add(cmd, "the server's config.yaml")
 	fl.BoolVar(&flags.auto, "auto", flags.auto, "enable automatic archiving")
-	if adding {
-		_ = cmd.MarkFlagRequired("collection")
-	}
 }
 
-func parseChannelPolicy(cmd *cobra.Command, flags channelPolicyFlags) (domain.ChannelOptions, error) {
-	sections, err := parseChannelSections(flags.sections)
+func parseChannelPolicy(cmd *cobra.Command, flags channelPolicyFlags, link string) (domain.ChannelOptions, error) {
+	sections, err := parseChannelSections(flags.sections, link)
 	if err != nil {
 		return domain.ChannelOptions{}, err
 	}
@@ -234,12 +285,13 @@ func parseChannelPolicy(cmd *cobra.Command, flags channelPolicyFlags) (domain.Ch
 	if cmd.Flags().Changed("cron") && !cmd.Flags().Changed("interval") {
 		interval = 0
 	}
-	return domain.ChannelOptions{
+	options := domain.ChannelOptions{
 		Sections: sections, Interval: interval, Cron: flags.cron,
 		QuietStart: quietStart, QuietEnd: quietEnd, Delay: flags.delay,
 		DailyVideos: flags.maxVideos, DailyBytes: int64(min(uint64(size), 1<<62)),
-		Backfill: flags.backfill, Chat: domain.ChatMode(flags.chat),
-	}, nil
+		Backfill: flags.backfill,
+	}
+	return options, flags.extras.apply(cmd, &options.Comments, &options.Chat)
 }
 
 func applyChannelPolicyFlags(
@@ -255,7 +307,7 @@ func applyChannelPolicyFlags(
 		channel.Auto = flags.auto
 	}
 	if changed("sections") {
-		sections, err := parseChannelSections(flags.sections)
+		sections, err := parseChannelSections(flags.sections, channel.URL)
 		if err != nil {
 			return err
 		}
@@ -317,13 +369,19 @@ func applyChannelLimitFlags(
 	if changed("backfill") {
 		channel.Options.Backfill = flags.backfill
 	}
-	if changed("chat") {
-		channel.Options.Chat = domain.ChatMode(flags.chat)
-	}
-	return nil
+	return flags.extras.apply(cmd, &channel.Options.Comments, &channel.Options.Chat)
 }
 
-func parseChannelSections(raw string) ([]string, error) {
+// parseChannelSections returns no sections for an empty list: the channel then
+// gets the section its link names, or the default ones. The names for a Twitch
+// channel are checked where it is stored.
+func parseChannelSections(raw, link string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	if fromTwitch(link) {
+		return strings.Split(raw, ","), nil
+	}
 	sections, err := parseSections(raw)
 	if err != nil {
 		return nil, err

@@ -43,8 +43,9 @@ var schemeRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 // BuildOptions controls Build.
 type BuildOptions struct {
 	// Collection is the target collection; "" chooses tubeup's default
-	// (opensource_audio for soundcloud.com, else opensource_movies). The
-	// mediatype follows it: audio for opensource_audio, else movies.
+	// (opensource_audio for soundcloud.com, else opensource_movies). It does
+	// not change the mediatype, except that opensource_audio always means
+	// audio: like in tubeup, the video's URL decides whether it is audio.
 	Collection string
 	// Custom holds user metadata (--meta key=value). Each key replaces the
 	// field completely, after everything else; a key whose values are all
@@ -67,18 +68,29 @@ type BuildOptions struct {
 // the typed fields of info are used. Where tubeup would crash (a missing
 // title or extractor_key, an unparsable upload_date) Build uses an empty
 // value or today's date instead. The scanner field is YT2Aorg's own.
+//
+// The other deviation protects the uploader: credentials, client addresses,
+// signatures, tokens and share IDs are left out of the published links, so a
+// direct link to a signed media file does not expose its owner.
 func Build(info domain.Info, opts BuildOptions) domain.Metadata {
 	v, ok := decodeObject(info.Raw)
 	if !ok {
 		v = typedFields(info)
 	}
+	completeTwitch(v, info)
+	for _, key := range []string{"webpage_url", "uploader_url", "channel_url"} {
+		if s, ok := v[key].(string); ok {
+			v[key] = publicLink(s)
+		}
+	}
 
+	siteCollection := collectionFor(v["webpage_url"])
 	collection := opts.Collection
 	if collection == "" {
-		collection = collectionFor(v["webpage_url"])
+		collection = siteCollection
 	}
 	mediatype := "movies"
-	if collection == collectionAudio {
+	if siteCollection == collectionAudio || collection == collectionAudio {
 		mediatype = "audio"
 	}
 	date, year := uploadDate(v["upload_date"], opts.Today)

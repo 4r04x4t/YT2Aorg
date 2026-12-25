@@ -1,0 +1,4 @@
+{
+  "cli.event.removed": "törölve      {name}, egy félbeszakadt futás maradványa",
+  "cli.event.leftover": "régi fájlok  {name}: egy korábbi verzió maradványa lehet; törölje, ha nem fut másik yt2aorg"
+}

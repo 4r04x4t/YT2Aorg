@@ -2,7 +2,8 @@ package i18n
 
 import "embed"
 
-// locales holds the shipped catalogs, one locales/<lang>.json per language.
+// locales holds the shipped catalogs: locales/<lang>.json, and
+// locales/<lang>.<topic>.json for messages kept in a file of their own.
 //
 //go:embed locales/*.json
 var locales embed.FS

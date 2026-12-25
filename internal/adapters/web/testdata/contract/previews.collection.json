@@ -1,0 +1,22 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/previews/9b1f0c2d4e6a8b0c1d2e3f4a5b6c7d8e/archive",
+    "body": {
+      "collection": null,
+      "streams": "mux"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "collection_required",
+        "field": "collection",
+        "params": {}
+      }
+    }
+  }
+}

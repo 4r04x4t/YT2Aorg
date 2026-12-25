@@ -1,0 +1,64 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/setup",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "ready": false,
+      "checked_at": "2026-12-23T12:00:00Z",
+      "items": [
+        {
+          "id": "archive_keys",
+          "state": "missing",
+          "required": true,
+          "detail": null,
+          "free_bytes": null,
+          "commands": []
+        },
+        {
+          "id": "ytdlp",
+          "state": "missing",
+          "required": true,
+          "detail": null,
+          "free_bytes": null,
+          "commands": [
+            "cd / && sudo -u yt2aorg env HOME=/var/lib/yt2aorg YT2AORG_HOME=/var/lib/yt2aorg IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini /usr/local/bin/yt2aorg setup --skip-keys"
+          ]
+        },
+        {
+          "id": "deno",
+          "state": "missing",
+          "required": true,
+          "detail": null,
+          "free_bytes": null,
+          "commands": [
+            "cd / && sudo -u yt2aorg env HOME=/var/lib/yt2aorg YT2AORG_HOME=/var/lib/yt2aorg IA_CONFIG_FILE=/var/lib/yt2aorg/ia.ini /usr/local/bin/yt2aorg setup --skip-keys"
+          ]
+        },
+        {
+          "id": "ffmpeg",
+          "state": "missing",
+          "required": true,
+          "detail": null,
+          "free_bytes": null,
+          "commands": [
+            "sudo apt update && sudo apt install -y ffmpeg"
+          ]
+        },
+        {
+          "id": "work_dir",
+          "state": "ready",
+          "required": true,
+          "detail": "/var/lib/yt2aorg/work",
+          "free_bytes": 21474836480,
+          "commands": []
+        }
+      ]
+    }
+  }
+}

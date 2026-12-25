@@ -1,0 +1,111 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/previews/1a2b3c4d5e6f708192a3b4c5d6e7f801",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "1a2b3c4d5e6f708192a3b4c5d6e7f801",
+      "state": "ready",
+      "links_total": 1,
+      "links_checked": 1,
+      "links_accepted": 1,
+      "video_count": 4,
+      "open_count": 3,
+      "archived_count": 1,
+      "archived_unsure": false,
+      "size_bytes": null,
+      "duration_seconds": null,
+      "videos": [
+        {
+          "url": "https://www.twitch.tv/videos/1000001",
+          "title": "Broadcast 1000001",
+          "site": "www.twitch.tv",
+          "kind": "video",
+          "checked": false,
+          "duration_seconds": null,
+          "size_bytes": null,
+          "item_url": "https://archive.org/details/twitch-vod-v1000001",
+          "job_id": null,
+          "notes": []
+        },
+        {
+          "url": "https://www.twitch.tv/videos/1000002",
+          "title": "Broadcast 1000002",
+          "site": "www.twitch.tv",
+          "kind": "video",
+          "checked": true,
+          "duration_seconds": 5400,
+          "size_bytes": 4200000000,
+          "item_url": null,
+          "job_id": null,
+          "notes": []
+        },
+        {
+          "url": "https://www.twitch.tv/videos/1000003",
+          "title": "Broadcast 1000003",
+          "site": "www.twitch.tv",
+          "kind": "video",
+          "checked": false,
+          "duration_seconds": null,
+          "size_bytes": null,
+          "item_url": null,
+          "job_id": "3f0c2d4e6a8b0c1d2e3f4a5b6c7d8e9f",
+          "notes": []
+        },
+        {
+          "url": "https://www.twitch.tv/videos/1000004",
+          "title": "Broadcast 1000004",
+          "site": "www.twitch.tv",
+          "kind": "video",
+          "checked": true,
+          "duration_seconds": null,
+          "size_bytes": null,
+          "item_url": null,
+          "job_id": null,
+          "notes": [
+            {
+              "code": "access_session_member",
+              "params": {}
+            },
+            {
+              "code": "kept_by_site",
+              "params": {}
+            }
+          ]
+        }
+      ],
+      "videos_more": 0,
+      "refused": [],
+      "refused_more": 0,
+      "collection": "test_collection",
+      "collection_required": false,
+      "streams": "mux",
+      "extras": {
+        "comments": "off",
+        "comment_limits": {
+          "top": 500,
+          "all": 5000
+        },
+        "chat": "messages+avatars",
+        "comment_count": null,
+        "recording": false,
+        "emotes": true,
+        "no_comments": "site",
+        "no_chat": null
+      },
+      "deletion": {
+        "started_at": "2026-12-10T18:00:00Z",
+        "earliest": "2026-12-24T18:00:00Z",
+        "latest": "2027-02-08T18:00:00Z"
+      },
+      "site_deletes": true,
+      "pauses": [],
+      "expires_at": "2026-12-23T12:15:00Z"
+    }
+  }
+}

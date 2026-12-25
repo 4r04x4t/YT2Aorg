@@ -1,0 +1,63 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs/5d6e7f8091a2b3c4d5e6f70819203142",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "5d6e7f8091a2b3c4d5e6f70819203142",
+      "url": "https://www.youtube.com/watch?v=EXAMPLE0021",
+      "title": "For members of the club",
+      "site": "www.youtube.com",
+      "kind": "video",
+      "state": "needs_session",
+      "collection": null,
+      "streams": "mux",
+      "identifier": null,
+      "item_url": null,
+      "attempts": 1,
+      "max_attempts": 5,
+      "next_run_at": null,
+      "problem": {
+        "key": "session_member",
+        "on_hold": false,
+        "continues": false,
+        "command": "yt2aorg sessions add cookies.txt --site youtube.com --member",
+        "detail": null
+      },
+      "can_retry": true,
+      "can_cancel": true,
+      "owner": {
+        "id": 0,
+        "local": true
+      },
+      "progress": null,
+      "created_at": "2026-12-23T11:40:00Z",
+      "updated_at": "2026-12-23T11:58:00Z",
+      "started_at": "2026-12-23T11:57:00Z",
+      "finished_at": "2026-12-23T11:58:00Z",
+      "live": null,
+      "extras": {
+        "plan": {
+          "comments": "top",
+          "comment_limits": {
+            "top": 500,
+            "all": 5000
+          },
+          "chat": "messages",
+          "comment_count": null,
+          "recording": false,
+          "emotes": false,
+          "no_comments": null,
+          "no_chat": null
+        },
+        "held": null,
+        "gaps": []
+      }
+    }
+  }
+}

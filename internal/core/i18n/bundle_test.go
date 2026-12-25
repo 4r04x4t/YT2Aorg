@@ -36,6 +36,8 @@ func TestLoadFSErrors(t *testing.T) {
 		{"non-string value", map[string]string{"en.json": `{"a":1}`}, "en.json"},
 		{"empty key", map[string]string{"en.json": `{"":"x"}`}, "empty key"},
 		{"bad language name", map[string]string{"en.json": `{}`, "Hu_x.json": `{}`}, "Hu_x"},
+		{"bad language name with a topic", map[string]string{"en.json": `{}`, "Hu_x.jobs.json": `{}`}, "Hu_x"},
+		{"key in two files", map[string]string{"en.json": `{"a.b":"1"}`, "en.jobs.json": `{"a.b":"2"}`}, "a.b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,6 +56,21 @@ func TestLoadFSIgnoresNonJSONFiles(t *testing.T) {
 	b := mustLoad(t, map[string]string{"en.json": `{"a":"A"}`, "README.md": "notes"})
 	if got := b.Languages(); !slices.Equal(got, []string{"en"}) {
 		t.Fatalf("Languages() = %v, want [en]", got)
+	}
+}
+
+// A language may be split by topic; its files form one catalog.
+func TestLoadFSJoinsFilesOfOneLanguage(t *testing.T) {
+	b := mustLoad(t, map[string]string{
+		"en.json": `{"a":"A"}`, "en.jobs.json": `{"b":"B"}`, "hu.jobs.json": `{"b":"Bé"}`, "hu.json": `{"a":"Á"}`,
+	})
+	if got := b.Languages(); !slices.Equal(got, []string{"en", "hu"}) {
+		t.Fatalf("Languages() = %v, want [en hu]", got)
+	}
+	for lang, want := range map[string]string{"en": "A B", "hu": "Á Bé"} {
+		if got := b.T(lang, "a", nil) + " " + b.T(lang, "b", nil); got != want {
+			t.Errorf("%s: messages = %q, want %q", lang, got, want)
+		}
 	}
 }
 

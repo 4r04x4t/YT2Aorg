@@ -1,0 +1,13 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/session",
+    "body": null
+  },
+  "response": {
+    "status": 204,
+    "headers": {},
+    "body": null
+  }
+}

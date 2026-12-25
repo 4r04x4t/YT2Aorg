@@ -95,7 +95,12 @@ func (s *Store) MarkLiveSegmentUploaded(
 	if uploadedAt.IsZero() {
 		uploadedAt = s.now()
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE live_segments
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mark live segment uploaded: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `UPDATE live_segments
 		SET uploaded_at = ?, path = ''
 		WHERE job_id = ? AND sequence = ? AND uploaded_at = ''`,
 		timeValue(uploadedAt), jobID, sequence)
@@ -106,11 +111,20 @@ func (s *Store) MarkLiveSegmentUploaded(
 	if err != nil {
 		return fmt.Errorf("mark live segment uploaded: %w", err)
 	}
-	if affected == 1 {
-		return nil
+	if affected != 1 {
+		_ = tx.Rollback() // the store has one connection
+		_, err = s.GetLiveSegment(ctx, jobID, sequence)
+		return err
 	}
-	_, err = s.GetLiveSegment(ctx, jobID, sequence)
-	return err
+	// What was achieved counts at once: a run that is cut off afterwards is the
+	// first of a new series.
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET attempts = MIN(attempts, 1) WHERE id = ?`, jobID); err != nil {
+		return fmt.Errorf("mark live segment uploaded: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mark live segment uploaded: %w", err)
+	}
+	return nil
 }
 
 // NextLiveSegmentSequence returns the next resume-safe stream sequence.

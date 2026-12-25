@@ -1,6 +1,7 @@
 # ADR-0011: Private SQLite job-store schema and migrations
 
-- Status: Accepted
+- Status: Accepted; changed by [ADR-0018](0018-login-sessions-and-access.md) (database version 13, a copy before
+  every change of the format, encrypted logins, one waiting job per user and link)
 - Date: 2026-12-10
 - Plan decisions: D18, D29, D31
 

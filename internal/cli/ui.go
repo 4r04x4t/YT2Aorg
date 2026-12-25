@@ -25,6 +25,14 @@ func (u *ui) t(key string, kv ...string) string {
 	return u.bundle.T(u.lang, key, args)
 }
 
+// yes writes a setting that is on or off.
+func (u *ui) yes(on bool) string {
+	if on {
+		return u.t("cli.yes")
+	}
+	return u.t("cli.no")
+}
+
 // detectLanguage picks the language from the flag, the override in deps, or
 // the environment (YT2AORG_LANG, LC_ALL, LC_MESSAGES, LANG), in that order.
 func detectLanguage(flag, override string) string {

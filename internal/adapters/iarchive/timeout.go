@@ -43,6 +43,8 @@ func withTimeouts(t timeouts) Option {
 	return func(c *Client) { c.timeouts = t }
 }
 
+const expectContinueTimeout = 10 * time.Second
+
 // newTransport returns a transport like http.DefaultTransport (proxy from
 // the environment, HTTP/2, keep-alives) with the limits of t.
 func newTransport(t timeouts) *http.Transport {
@@ -51,6 +53,9 @@ func newTransport(t timeouts) *http.Transport {
 	tr.TLSHandshakeTimeout = t.tlsHandshake
 	tr.ResponseHeaderTimeout = t.responseHeader
 	tr.IdleConnTimeout = t.idleConn
+	// How long an upload waits to be told to go on. After that it sends the file
+	// unasked, so a server that never says it costs only this much.
+	tr.ExpectContinueTimeout = expectContinueTimeout
 	return tr
 }
 

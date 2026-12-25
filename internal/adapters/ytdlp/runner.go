@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/childenv"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
+	"github.com/4r04x4t/YT2Aorg/internal/core/route"
 )
 
 const (
@@ -40,23 +43,48 @@ type Options struct {
 	// FFmpegEnv holds extra environment entries only for the live ffmpeg
 	// process. It is primarily useful to isolate process tests.
 	FFmpegEnv []string
-	// TempDir is where the private yt-dlp config file that carries the
-	// proxy is written for the length of one call. Empty means os.TempDir().
+	// SleepRequests is the shortest pause between two runs for one site when the
+	// call sets none in FetchOptions. ExtraArgs hold the same pause for the
+	// requests within a run.
+	SleepRequests time.Duration
+	// Pace keeps the runs for one site apart. Runners with the same one take turns; nil
+	// gives this runner one of its own.
+	Pace *Pace
+	// TempDir is where the private yt-dlp config file that carries the proxy
+	// and the private copy of the cookies file are written for the length of
+	// one call. It is created when missing, and such files that a killed
+	// process left there are removed. Empty means os.TempDir().
 	TempDir string
+	// Sessions opens the login session named by domain.FetchOptions.Session.
+	Sessions ports.SessionFiles
+	// Routes, when set, gives every run its way to the site. A proxy named in
+	// domain.FetchOptions.Proxy takes its place for that call. nil uses that proxy, or
+	// none.
+	Routes *route.Gate
+	// RefuseProxies, when set, is why no proxy may be used on this computer.
+	RefuseProxies error
 	// OnProgress, when set, receives download progress. It is called from
 	// the goroutine that reads yt-dlp's output and must not block for long.
 	OnProgress func(Progress)
+	// OnWarning, when set, receives a message for everything that is left out
+	// although the call succeeds: a subtitle or thumbnail that could not be
+	// fetched, or a listing entry without a link. Secrets are already removed.
+	// It must be safe for concurrent use and must not block for long.
+	OnWarning func(string)
 }
 
 // Runner runs yt-dlp. It implements ports.Resolver and ports.Downloader and
 // is safe for concurrent use.
 type Runner struct {
 	opts Options
+	// grace is how long an interrupted yt-dlp may take to write what it has.
+	grace time.Duration
 }
 
 var (
-	_ ports.Resolver   = (*Runner)(nil)
-	_ ports.Downloader = (*Runner)(nil)
+	_ ports.Resolver         = (*Runner)(nil)
+	_ ports.ProbedDownloader = (*Runner)(nil)
+	_ ports.Downloader       = (*Runner)(nil)
 )
 
 // New returns a Runner for opts.
@@ -67,10 +95,13 @@ func New(opts Options) *Runner {
 	if opts.FFmpegBinary == "" {
 		opts.FFmpegBinary = "ffmpeg"
 	}
+	if opts.Pace == nil {
+		opts.Pace = &Pace{}
+	}
 	opts.ExtraArgs = append([]string(nil), opts.ExtraArgs...)
 	opts.Env = append([]string(nil), opts.Env...)
 	opts.FFmpegEnv = append([]string(nil), opts.FFmpegEnv...)
-	return &Runner{opts: opts}
+	return &Runner{opts: opts, grace: interruptGrace}
 }
 
 // runCall is one yt-dlp invocation.
@@ -79,7 +110,13 @@ type runCall struct {
 	dir  string
 	args []string
 	// onLine, when set, receives stdout line by line and run returns no stdout.
-	onLine   func(string)
+	onLine func(string)
+	// onErrLine, when set, also receives stderr line by line.
+	onErrLine func(string)
+	// onStart, when set, receives the started process.
+	onStart func(*os.Process)
+	// refused, when set, reports a bot check that yt-dlp did not end with.
+	refused  func() bool
 	redactor redactor
 }
 
@@ -102,9 +139,18 @@ func (r *Runner) run(ctx context.Context, c runCall) ([]byte, error) {
 	}
 	stderr := &tailBuffer{limit: stderrLimit}
 	cmd.Stderr = stderr
+	if c.onErrLine != nil {
+		cmd.Stderr = io.MultiWriter(stderr, &lineWriter{fn: c.onErrLine})
+	}
 
 	if err := cmd.Start(); err != nil {
+		if _, missing := exec.LookPath(cmd.Path); missing != nil {
+			err = fmt.Errorf("%w: %w", domain.ErrToolMissing, err)
+		}
 		return nil, fmt.Errorf("start yt-dlp: %w", err)
+	}
+	if c.onStart != nil {
+		c.onStart(cmd.Process)
 	}
 	err := cmd.Wait()
 	if lines != nil {
@@ -133,7 +179,7 @@ func (r *Runner) failure(err error, stderr string, red redactor) error {
 	if msg == "" {
 		msg = err.Error()
 	}
-	return &Error{Kind: Classify(stderr), Message: msg, ExitCode: code}
+	return &Error{Kind: Classify(stderr), Message: msg, ExitCode: code, pieces: piecesLost(stderr)}
 }
 
 // lineWriter splits written bytes into lines (without "\n" or "\r\n").

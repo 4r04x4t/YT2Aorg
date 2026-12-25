@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 type fakeChannelService struct {
@@ -23,12 +25,24 @@ type fakeChannelService struct {
 	closeErr error
 	listErr  error
 	addErr   error
+
+	states    app.ChannelVideoStates
+	statesErr error
+	pauses    []domain.SitePause
+}
+
+func (f *fakeChannelService) SitePauses(context.Context) ([]domain.SitePause, error) {
+	return f.pauses, nil
+}
+
+func (f *fakeChannelService) VideoStates(context.Context, string) (app.ChannelVideoStates, error) {
+	return f.states, f.statesErr
 }
 
 func (f *fakeChannelService) Add(_ context.Context, input app.ChannelAdd) (domain.Channel, error) {
 	f.added = input
 	if f.addErr != nil {
-		return domain.Channel{}, f.addErr
+		return domain.Channel{ID: "UC0000000000000000000001"}, f.addErr
 	}
 	return domain.Channel{
 		ID: "UC0000000000000000000001", URL: input.URL,
@@ -113,6 +127,48 @@ func TestChannelsList(t *testing.T) {
 	}
 	if !service.closed {
 		t.Fatal("channel service was not closed")
+	}
+}
+
+func TestChannelsAddReportsAWatchedChannel(t *testing.T) {
+	t.Parallel()
+
+	for lang, want := range map[string]string{"en": "already watched", "hu": "már figyelve van"} {
+		service, deps := channelServiceHarness()
+		service.addErr = fmt.Errorf("create channel: %w", ports.ErrChannelExists)
+		deps.Lang = lang
+		code, out, errOut := runWith(t, deps,
+			"channels", "add", "https://www.youtube.com/@invented", "--collection", "preservation")
+		if code != ExitError || out != "" || !strings.Contains(errOut, want) ||
+			!strings.Contains(errOut, "yt2aorg channels set UC0000000000000000000001") {
+			t.Errorf("%s: code=%d out=%q stderr=%q", lang, code, out, errOut)
+		}
+	}
+}
+
+func TestChannelsAddLeavesTheSectionToTheLink(t *testing.T) {
+	t.Parallel()
+
+	service, deps := channelServiceHarness()
+	code, _, errOut := runWith(t, deps,
+		"channels", "add", "https://www.youtube.com/@invented/streams", "--collection", "preservation")
+	if code != ExitOK || len(service.added.Options.Sections) != 0 {
+		t.Fatalf("code=%d stderr=%q sections=%v", code, errOut, service.added.Options.Sections)
+	}
+}
+
+func TestChannelsListShowsVideoStates(t *testing.T) {
+	t.Parallel()
+
+	service, deps := channelServiceHarness()
+	service.states = app.ChannelVideoStates{Waiting: 4, Streams: 3, Members: 2, Unavailable: 1}
+	code, out, errOut := runWith(t, deps, "channels", "list")
+	if code != ExitOK || !strings.Contains(out, "waiting 4, streams 3, members only 2, unavailable 1") {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
+	}
+	service.statesErr = errors.New("ledger unreadable")
+	if code, _, errOut := runWith(t, deps, "channels", "list"); code != ExitError || !strings.Contains(errOut, "ledger") {
+		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 }
 
@@ -294,5 +350,20 @@ func TestChannelsSurfacesEmptyAndServiceErrors(t *testing.T) {
 	}, "channels", "list")
 	if code != ExitError || !strings.Contains(errOut, "list failed") {
 		t.Fatalf("list error: code=%d stderr=%q", code, errOut)
+	}
+}
+
+// Nothing of a paused site is archived meanwhile, so the list of its channels says it.
+func TestChannelsListShowsPauses(t *testing.T) {
+	t.Parallel()
+
+	service, deps := channelServiceHarness()
+	service.channels = []domain.Channel{{ID: "twitch-examplestreamer", URL: "https://www.twitch.tv/examplestreamer", Collection: "x", Auto: true}}
+	service.pauses = []domain.SitePause{
+		{Site: "twitch.tv", Until: time.Now().Add(5 * time.Minute)}, {Site: "youtube.com", Until: time.Now().Add(time.Hour)},
+	}
+	code, out, errOut := runWith(t, deps, "channels", "list")
+	if code != ExitOK || !strings.Contains(out, "Paused until ") || !strings.Contains(out, "all jobs of twitch.tv") || strings.Contains(out, "youtube.com") {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out, errOut)
 	}
 }

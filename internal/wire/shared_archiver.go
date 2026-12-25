@@ -3,14 +3,12 @@ package wire
 import (
 	"context"
 	"fmt"
-	"os"
+	"log/slog"
 	"sync"
 
-	"github.com/4r04x4t/YT2Aorg/internal/adapters/avatar"
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
-	"github.com/4r04x4t/YT2Aorg/internal/core/livechat"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -19,12 +17,12 @@ type sharedArchiver struct {
 	cfg      config.Config
 	paths    config.Paths
 	segments ports.LiveSegmentStore
-	chatOnce sync.Once
-	chat     *livechat.Processor
+	jobs     ports.JobStore // nil keeps recordings that a video job could replace
+	access   *accessParts
+	logger   *slog.Logger // nil stands for the default logger
 
 	mu   sync.Mutex
 	real *app.Archiver
-	err  error
 }
 
 func (s *sharedArchiver) get(ctx context.Context) (*app.Archiver, error) {
@@ -33,19 +31,20 @@ func (s *sharedArchiver) get(ctx context.Context) (*app.Archiver, error) {
 	if s.real != nil {
 		return s.real, nil
 	}
-	runner, err := s.w.newRunner(ctx, s.cfg, s.paths, true, nil)
+	archiver, err := s.w.newArchiver(ctx, s.cfg, s.paths, true, logYtDlpWarning(s.log()))
 	if err != nil {
-		s.err = err
-		return nil, s.err
+		return nil, err
 	}
-	archiver, ok := runner.(*app.Archiver)
-	if !ok {
-		s.err = fmt.Errorf("unexpected archive runner %T", runner)
-		return nil, s.err
-	}
+	s.access.attach(archiver)
 	s.real = archiver
-	s.err = nil
-	return s.real, s.err
+	return s.real, nil
+}
+
+func (s *sharedArchiver) log() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
 }
 
 func (s *sharedArchiver) runner(
@@ -64,35 +63,24 @@ func (s *sharedArchiver) runner(
 	if !ok {
 		return nil, fmt.Errorf("live recorder is unavailable for %T", archiver.Resolver)
 	}
+	details, _ := archiver.Resolver.(ports.DetailsFetcher)
 	return &app.LiveArchiver{
-		Job: job, Recorder: recorder, Resolver: archiver.Resolver,
+		Details: details,
+		Job:     job, Recorder: recorder, Resolver: archiver.Resolver,
 		Archive: archiver.Store, Segments: s.segments, Items: archiver.Items,
 		WorkDir: archiver.WorkDir, Chat: job.Options.Chat,
+		Access: archiver.Access, Private: archiver.Private,
+		Disk:          archiver.LiveDisk(),
+		Holds:         archiver.Holds,
 		OnEvent:       onEvent,
-		ChatProcessor: s.chatProcessor(),
+		ChatProcessor: archiver.Extras.Chat,
+		Extras:        archiver.Extras.Fetcher,
+		ExtrasTimeout: archiver.Extras.Timeout,
+		HandOver:      handOver(s.jobs, job),
 		OnWarning: func(err error) {
-			_, _ = fmt.Fprintln(os.Stderr, "yt2aorg live chat:", err)
+			s.log().Warn("live recording", "job_id", job.ID, "error", withoutAddresses(err.Error()))
 		},
 	}, nil
-}
-
-func (s *sharedArchiver) chatProcessor() *livechat.Processor {
-	s.chatOnce.Do(func() {
-		s.chat = &livechat.Processor{AvatarFetcher: avatar.New(0)}
-	})
-	return s.chat
-}
-
-func (s *sharedArchiver) Entries(
-	ctx context.Context,
-	url string,
-	options domain.FetchOptions,
-) ([]ports.Entry, error) {
-	archiver, err := s.get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return archiver.Resolver.Entries(ctx, url, options)
 }
 
 func (s *sharedArchiver) Probe(
@@ -142,7 +130,12 @@ func (s *sharedArchiver) Verify(ctx context.Context, item domain.Item) error {
 	return archiver.Store.Verify(ctx, item)
 }
 
-var (
-	_ ports.Resolver = (*sharedArchiver)(nil)
-	_ ports.Archive  = (*sharedArchiver)(nil)
-)
+func (s *sharedArchiver) Present(ctx context.Context, item domain.Item) (bool, error) {
+	archiver, err := s.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	return archiver.Store.Present(ctx, item)
+}
+
+var _ ports.Archive = (*sharedArchiver)(nil)

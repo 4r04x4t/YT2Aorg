@@ -1,0 +1,23 @@
+{
+  "cli.jobs.reason.item_ownership_unverified": "an item with this identifier exists already, and nothing proves that this job created it: {url} - open it. If it is yours, run: yt2aorg jobs retry --item-is-mine {id} (adds what is missing). If it is not, run: yt2aorg jobs cancel {id}",
+  "cli.jobs.reason.upload_pending": "archive.org is still processing an earlier upload of this job; the server looks again by itself",
+  "cli.jobs.reason.other_streams": "the item {url} holds {file}, which the site no longer delivers; with the new files beside it, the item would have one video or audio file too many. Open the item. If it is complete, run: yt2aorg jobs cancel {id}. If it is not, remove {file} from the item with the archive.org account that uploads, then run: yt2aorg jobs retry {id}",
+  "cli.jobs.exists_unproven_item": "Not queued: {url} already has job {id}, which is blocked and does not run by itself.\n  Reason: {reason}",
+  "cli.jobs.reason.side_files_missing": "archive.org holds this video with its info.json, but not these files: {files} ({url}). Not every video has them. An older version began this item and kept no record of it, so nothing is sent by itself. To add what the site has, run: yt2aorg jobs retry --item-is-mine {id}. To leave the item as it is, run: yt2aorg jobs cancel {id}",
+  "cli.reason.side_files_missing": "the item holds the video, but smaller files such as the description or the thumbnail are missing",
+  "cli.side_file.description": "description",
+  "cli.side_file.thumbnail": "thumbnail",
+  "bot.side_file.description": "description",
+  "bot.side_file.thumbnail": "thumbnail",
+  "bot.reason_side_files_missing": "Archive.org holds this video with its info.json, but not these files: {files}. Not every video has them. {url}",
+  "bot.step_side_files_missing": "Nothing is sent by itself. To add what the site has, the administrator can run this command on the server: yt2aorg jobs retry --item-is-mine {id}. To leave the item as it is, send /cancel {id}.",
+  "cli.jobs.own_item": "Item: {url}",
+  "cli.jobs.own_item_queued": "Job {id} was queued again. It treats this item as yours and adds what is missing.",
+  "cli.jobs.no_item_question": "Job {id} is {state}. --item-is-mine is only for a job that is blocked because nobody knows whose item is in the way.",
+  "bot.reason_unproven_item": "An item with this identifier exists already on archive.org, and nothing proves that this job created it: {url}",
+  "bot.step_unproven_item": "Open the item. If it is yours, the administrator can let this job complete it with this command on the server: yt2aorg jobs retry --item-is-mine {id}. If it is somebody else's, send /cancel {id}; it is never changed.",
+  "bot.reason_other_streams": "The item {url} holds {file}, which the site no longer delivers. With the new files beside it, the item would have one video or audio file too many.",
+  "bot.step_other_streams": "Open the item. If it is complete, send /cancel {id}. If it is not, remove {file} from the item with the archive.org account that uploads, then retry the job.",
+  "bot.reason_upload_pending": "Archive.org is still processing an earlier upload of this video.",
+  "bot.step_upload_pending": "Retry in a few hours. What was uploaded is not lost."
+}

@@ -2,7 +2,8 @@ package livechat
 
 import (
 	"archive/zip"
-	"bytes"
+	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"iter"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,52 +28,63 @@ const (
 	defaultMaxAvatarTotal = 32 << 20
 )
 
-// Result lists generated side files and non-fatal avatar download warnings.
+// Result lists generated side files and non-fatal warnings.
 type Result struct {
+	// Files begins with the page. Archives of its pictures follow.
 	Files    []domain.File
 	Warnings []error
+	// Avatars and Emotes are how many pictures of authors and of emotes there are.
+	Avatars, Emotes int
 }
 
-// Processor builds offline replay files from yt-dlp live-chat JSON.
+// Processor builds offline replay files from live-chat JSON, see Parse.
 type Processor struct {
+	// AvatarFetcher fetches the pictures of authors and of emotes. MaxAvatarFile is
+	// the most bytes of a single one.
 	AvatarFetcher  ports.ChatAvatarFetcher
 	MaxAvatars     int
 	MaxAvatarFile  int64
 	MaxAvatarTotal int64
+	MaxEmotes      int
+	MaxEmoteTotal  int64
+	// StreamStart, when known, is when the stream began. Chat captured from a
+	// running stream is then timed from it; otherwise its times count from the
+	// moment the chat was joined.
+	StreamStart time.Time
+	// Title is the title of the video, which the page shows. "" stands for the stem.
+	Title string
 }
 
 // Process writes an escaped self-contained HTML replay and, when requested,
-// a zip containing one bounded image per public avatar URL.
+// a zip containing one bounded image per public avatar URL or emote. The files
+// are named after stem, normally the video ID. The recording is read twice and
+// never held in memory as a whole.
 func (p Processor) Process(
 	ctx context.Context,
 	raw domain.File,
-	identifier string,
+	stem string,
 	mode domain.ChatMode,
 ) (Result, error) {
 	if mode == domain.ChatOff {
 		return Result{}, nil
 	}
-	f, err := os.Open(raw.Path) // #nosec G304 -- recorder-owned private file
-	if err != nil {
-		return Result{}, fmt.Errorf("open live chat: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	messages, err := parseReader(f)
+	chat := recording{path: raw.Path, streamStart: p.StreamStart}
+	urls, emotes, warnings, err := chat.pictures()
 	if err != nil {
 		return Result{}, err
 	}
-	view := makeView(messages)
-	var warnings []error
-	avatars := map[string][]byte(nil)
-	types := map[string]string(nil)
+	var avatars avatarSet
 	if mode == domain.ChatMessagesAndAvatars {
-		avatars, types, warnings = p.fetchAvatars(ctx, messages)
-		applyAvatars(view, avatars, types)
+		var failed []error
+		avatars, failed = p.fetchAvatars(ctx, urls)
+		warnings = append(warnings, failed...)
+		avatars.emotes, failed = p.fetchEmotes(ctx, emotes)
+		warnings = append(warnings, failed...)
 	}
-	stem := safeStem(identifier)
+	stem = safeStem(stem)
 	dir := filepath.Dir(raw.Path)
 	htmlPath := filepath.Join(dir, stem+".live_chat.html")
-	if err := writeHTML(htmlPath, stem, view); err != nil {
+	if err := writeHTML(htmlPath, pageHeading{Title: cmp.Or(p.Title, stem), Video: stem}, chat, avatars); err != nil {
 		return Result{}, err
 	}
 	info, err := os.Stat(htmlPath)
@@ -81,77 +94,117 @@ func (p Processor) Process(
 	result := Result{
 		Files:    []domain.File{{Name: filepath.Base(htmlPath), Path: htmlPath, Size: info.Size()}},
 		Warnings: warnings,
+		Avatars:  len(avatars.images),
+		Emotes:   len(avatars.emotes.images),
 	}
-	if len(avatars) == 0 {
-		return result, nil
-	}
-	zipPath := filepath.Join(dir, stem+".chat_avatars.zip")
-	if err := writeAvatarZip(zipPath, avatars, types); err != nil {
+	if err := result.addZip(filepath.Join(dir, stem+".chat_avatars.zip"), avatars.images, avatarName); err != nil {
 		return Result{}, err
 	}
-	info, err = os.Stat(zipPath)
-	if err != nil {
-		return Result{}, fmt.Errorf("stat avatar zip: %w", err)
+	if err := result.addZip(filepath.Join(dir, stem+".chat_emotes.zip"), avatars.emotes.images, emoteName); err != nil {
+		return Result{}, err
 	}
-	result.Files = append(result.Files, domain.File{
-		Name: filepath.Base(zipPath), Path: zipPath, Size: info.Size(),
-	})
 	return result, nil
+}
+
+// addZip writes the images, if there are any, to an archive at path.
+func (r *Result) addZip(path string, images []avatarImage, name func(author, extension string) string) error {
+	if len(images) == 0 {
+		return nil
+	}
+	if err := writeZip(path, images, name); err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat picture zip: %w", err)
+	}
+	r.Files = append(r.Files, domain.File{Name: filepath.Base(path), Path: path, Size: info.Size()})
+	return nil
+}
+
+// avatarImage is one downloaded picture with its allowlisted MIME type. author is
+// the ID when it is the picture of an emote.
+type avatarImage struct {
+	author string
+	mime   string
+	data   []byte
+}
+
+// avatarSet holds each author's picture once. index maps an author to the
+// position of the picture, which also names its CSS class. emotes are the pictures
+// inside the messages.
+type avatarSet struct {
+	images []avatarImage
+	index  map[string]int
+	emotes emoteSet
+}
+
+// authorKey identifies the author of a message.
+func authorKey(message Message) string {
+	if message.ChannelID != "" {
+		return message.ChannelID
+	}
+	return message.Author
 }
 
 type viewMessage struct {
 	Author, ChannelID, Text, Offset string
 	Badges                          []string
-	Avatar                          template.URL
-	avatarKey                       string
+	// Avatar is the CSS class of the author's picture, "" without one.
+	Avatar string
+	// Parts replaces Text when the message has a picture in it.
+	Parts []viewPart
 }
 
-func makeView(messages []Message) []viewMessage {
-	view := make([]viewMessage, len(messages))
-	for i, message := range messages {
-		view[i] = viewMessage{
-			Author: message.Author, ChannelID: message.ChannelID, Text: message.Text,
-			Badges: append([]string(nil), message.Badges...), Offset: formatOffset(message.Offset),
-			avatarKey: message.ChannelID,
-		}
-		if view[i].avatarKey == "" {
-			view[i].avatarKey = message.Author
-		}
+func (s avatarSet) view(message Message) viewMessage {
+	view := viewMessage{
+		Author: message.Author, ChannelID: message.ChannelID, Text: message.Text,
+		Badges: message.Badges, Offset: formatOffset(message.Offset), Parts: s.emotes.parts(message),
+	}
+	if index, ok := s.index[authorKey(message)]; ok {
+		view.Avatar = avatarClass(index)
 	}
 	return view
 }
 
-func applyAvatars(messages []viewMessage, avatars map[string][]byte, types map[string]string) {
-	for index := range messages {
-		key := messages[index].avatarKey
-		data, ok := avatars[key]
-		if !ok {
-			continue
+// avatarClass names a picture by number, so no text from the chat reaches a
+// selector.
+func avatarClass(index int) string { return fmt.Sprintf("a%d", index) }
+
+// styles yields one CSS rule per picture. The page refers to a rule instead of
+// repeating the picture in every message of its author.
+func (s avatarSet) styles() iter.Seq[template.CSS] {
+	return func(yield func(template.CSS) bool) {
+		for index, image := range s.images {
+			if !yield(image.style(avatarClass(index))) {
+				return
+			}
 		}
-		// The MIME type is allowlisted before this data URL is constructed.
-		messages[index].Avatar = template.URL( // #nosec G203 -- only bounded, allowlisted images are embedded
-			"data:" + types[key] + ";base64," + base64.StdEncoding.EncodeToString(data))
+		if len(s.emotes.images) > 0 && !yield(emoteStyle) {
+			return
+		}
+		for index, image := range s.emotes.images {
+			if !yield(image.style(s.emotes.class(index))) {
+				return
+			}
+		}
 	}
 }
 
-func (p Processor) fetchAvatars(
-	ctx context.Context,
-	messages []Message,
-) (map[string][]byte, map[string]string, []error) {
-	avatars := make(map[string][]byte)
-	types := make(map[string]string)
-	byAuthor := make(map[string]string)
-	for _, message := range messages {
-		key := message.ChannelID
-		if key == "" {
-			key = message.Author
-		}
-		if byAuthor[key] == "" && message.AvatarURL != "" {
-			byAuthor[key] = message.AvatarURL
-		}
-	}
-	if len(byAuthor) == 0 {
-		return avatars, types, nil
+// style returns the CSS rule that shows the picture.
+func (i avatarImage) style(class string) template.CSS {
+	// html/template drops data URLs from untyped CSS. All variable parts are safe:
+	// the class is a letter and a number, the type is allowlisted, and base64 has no
+	// character with a meaning in CSS or HTML.
+	return template.CSS("." + class + // #nosec G203 -- number, allowlisted MIME type and base64 only
+		"{background-image:url(data:" + i.mime + ";base64," +
+		base64.StdEncoding.EncodeToString(i.data) + ")}")
+}
+
+func (p Processor) fetchAvatars(ctx context.Context, urls map[string]string) (avatarSet, []error) {
+	set := avatarSet{index: make(map[string]int)}
+	if len(urls) == 0 {
+		return set, nil
 	}
 	maxCount := p.MaxAvatars
 	if maxCount <= 0 {
@@ -165,62 +218,80 @@ func (p Processor) fetchAvatars(
 		maxTotal = defaultMaxAvatarTotal
 	}
 	if p.AvatarFetcher == nil {
-		return avatars, types, []error{errors.New("chat avatar fetcher is not configured")}
+		return set, []error{errors.New("chat avatar fetcher is not configured")}
 	}
-	authors := sortedKeys(byAuthor)
 	var (
 		total    int64
 		warnings []error
 	)
-	for _, author := range authors {
-		if len(avatars) >= maxCount {
+	for _, author := range sortedKeys(urls) {
+		if len(set.images) >= maxCount {
 			warnings = append(warnings, errors.New("chat avatar count limit reached"))
 			break
 		}
-		data, contentType, err := p.fetchAvatar(ctx, author, byAuthor[author], total, maxFile, maxTotal)
+		image, err := p.fetchPicture(ctx, "avatar for "+author, urls[author], total, maxFile, maxTotal)
 		if err != nil {
 			warnings = append(warnings, err)
 			continue
 		}
-		avatars[author] = data
-		types[author] = contentType
-		total += int64(len(data))
+		image.author = author
+		set.index[author] = len(set.images)
+		set.images = append(set.images, image)
+		total += int64(len(image.data))
 	}
-	return avatars, types, warnings
+	return set, warnings
 }
 
-func (p Processor) fetchAvatar(
+// fetchPicture fetches one picture; what names it in errors.
+func (p Processor) fetchPicture(
 	ctx context.Context,
-	author, url string,
+	what, url string,
 	total, maxFile, maxTotal int64,
-) ([]byte, string, error) {
+) (avatarImage, error) {
 	data, contentType, err := p.AvatarFetcher.Fetch(ctx, url)
 	if err != nil {
-		return nil, "", fmt.Errorf("fetch avatar for %s: %w", author, err)
+		return avatarImage{}, fmt.Errorf("fetch %s: %w", what, err)
 	}
 	if int64(len(data)) > maxFile || total+int64(len(data)) > maxTotal {
-		return nil, "", fmt.Errorf("avatar for %s exceeds configured limits", author)
+		return avatarImage{}, fmt.Errorf("%s exceeds configured limits", what)
 	}
-	if _, ok := imageMIME(contentType); !ok {
-		return nil, "", fmt.Errorf("avatar for %s is not a supported image", author)
+	mime := bareMIME(contentType)
+	if _, ok := imageMIME(mime); !ok {
+		return avatarImage{}, fmt.Errorf("%s is not a supported image", what)
 	}
-	return data, contentType, nil
+	return avatarImage{mime: mime, data: data}, nil
 }
 
-func writeHTML(path, title string, messages []viewMessage) error {
+// pageHeading names the video that the chat belongs to.
+type pageHeading struct{ Title, Video string }
+
+// writeHTML streams the page to path and removes it again when it is not
+// complete.
+func writeHTML(path string, heading pageHeading, chat recording, avatars avatarSet) (err error) {
 	page, err := template.New("chat").Parse(pageTemplate())
 	if err != nil {
 		return fmt.Errorf("parse live chat template: %w", err)
 	}
-	var output bytes.Buffer
-	if err := page.Execute(&output, struct {
-		Title    string
-		Messages []viewMessage
-	}{Title: title, Messages: messages}); err != nil {
-		return fmt.Errorf("render live chat: %w", err)
-	}
-	if err := os.WriteFile(path, output.Bytes(), 0o600); err != nil {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- output path is built in the private recorder directory
+	if err != nil {
 		return fmt.Errorf("write live chat viewer: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	var readErr error
+	output := bufio.NewWriter(f)
+	renderErr := page.Execute(output, struct {
+		pageHeading
+		Styles   iter.Seq[template.CSS]
+		Messages iter.Seq[viewMessage]
+	}{pageHeading: heading, Styles: avatars.styles(), Messages: func(yield func(viewMessage) bool) {
+		_, readErr = chat.each(func(message Message) bool { return yield(avatars.view(message)) })
+	}})
+	if err := errors.Join(renderErr, readErr, output.Flush(), f.Close()); err != nil {
+		return fmt.Errorf("render live chat: %w", err)
 	}
 	return nil
 }
@@ -228,31 +299,33 @@ func writeHTML(path, title string, messages []viewMessage) error {
 func pageTemplate() string {
 	return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>{{.Title}} — live chat</title>
 <style>
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}body{margin:0;background:Canvas;color:CanvasText}
 header{position:sticky;top:0;background:Canvas;padding:1rem;border-bottom:1px solid color-mix(in srgb,CanvasText 20%,transparent)}
 ol{list-style:none;margin:0;padding:0 1rem 3rem}li{display:grid;grid-template-columns:4.5rem 2rem 1fr;gap:.5rem;padding:.6rem 0;border-bottom:1px solid color-mix(in srgb,CanvasText 12%,transparent)}
-time{font-variant-numeric:tabular-nums;color:GrayText}img{width:2rem;height:2rem;border-radius:50%;object-fit:cover}.text{white-space:pre-wrap;overflow-wrap:anywhere}.badges{color:GrayText;font-size:.8rem}
-</style></head><body><header><h1>{{.Title}} — live chat</h1><p>Offline public replay.</p></header><ol>
-{{range .Messages}}<li><time>{{.Offset}}</time><span>{{if .Avatar}}<img src="{{.Avatar}}" alt="">{{end}}</span><div><strong>{{.Author}}</strong>{{if .ChannelID}} <small>@{{.ChannelID}}</small>{{end}}{{if .Badges}} <span class="badges">{{range .Badges}}[{{.}}] {{end}}</span>{{end}}<div class="text">{{.Text}}</div></div></li>{{end}}
-</ol></body></html>`
+time{font-variant-numeric:tabular-nums;color:GrayText}.avatar{width:2rem;height:2rem;border-radius:50%;background:center/cover}.text{white-space:pre-wrap;overflow-wrap:anywhere}.badges{color:GrayText;font-size:.8rem}
+{{range .Styles}}{{.}}
+{{end}}</style></head><body><header><h1>{{.Title}} — live chat</h1><p>Offline public replay. Video {{.Video}}. Times count from the start of the stream; a minus sign marks a message from before the start.</p></header><ol>
+{{range .Messages}}<li><time>{{.Offset}}</time><span{{if .Avatar}} class="avatar {{.Avatar}}"{{end}}></span><div><strong>{{.Author}}</strong>{{if .ChannelID}} <small>@{{.ChannelID}}</small>{{end}}{{if .Badges}} <span class="badges">{{range .Badges}}[{{.}}] {{end}}</span>{{end}}<div class="text">{{range .Parts}}{{if .Emote}}<span class="emote {{.Emote}}" role="img" title="{{.Text}}" aria-label="{{.Text}}"></span>{{else}}{{.Text}}{{end}}{{else}}{{.Text}}{{end}}</div></div></li>
+{{end}}</ol></body></html>`
 }
 
-func writeAvatarZip(path string, avatars map[string][]byte, types map[string]string) error {
+// writeZip writes pictures to an archive. name gives each one its file name.
+func writeZip(path string, images []avatarImage, name func(author, extension string) string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) // #nosec G304 -- output path is built in the private recorder directory
 	if err != nil {
 		return fmt.Errorf("create avatar zip: %w", err)
 	}
 	zw := zip.NewWriter(f)
-	for _, author := range sortedKeys(avatars) {
-		extension, ok := imageMIME(types[author])
+	for _, image := range images {
+		extension, ok := imageMIME(image.mime)
 		if !ok {
 			continue
 		}
-		name := avatarName(author, extension)
 		header := &zip.FileHeader{
-			Name:   name,
+			Name:   name(image.author, extension),
 			Method: zip.Deflate,
 		}
 		header.SetMode(0o600)
@@ -262,7 +335,7 @@ func writeAvatarZip(path string, avatars map[string][]byte, types map[string]str
 			_ = f.Close()
 			return fmt.Errorf("create avatar entry: %w", err)
 		}
-		if _, err := writer.Write(avatars[author]); err != nil {
+		if _, err := writer.Write(image.data); err != nil {
 			_ = zw.Close()
 			_ = f.Close()
 			return fmt.Errorf("write avatar entry: %w", err)
@@ -280,8 +353,13 @@ func avatarName(author, extension string) string {
 	return "avatar-" + hex.EncodeToString(sum[:8]) + "." + extension
 }
 
+// bareMIME strips parameters from a content type.
+func bareMIME(contentType string) string {
+	return strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+}
+
 func imageMIME(contentType string) (extension string, ok bool) {
-	switch strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0])) {
+	switch bareMIME(contentType) {
 	case "image/png":
 		return "png", true
 	case "image/jpeg":
@@ -295,13 +373,15 @@ func imageMIME(contentType string) (extension string, ok bool) {
 	}
 }
 
+// formatOffset prints a time as H:MM:SS, with a leading minus for a message
+// sent before the stream began.
 func formatOffset(offset time.Duration) string {
-	hours := offset / time.Hour
-	offset -= hours * time.Hour
-	minutes := offset / time.Minute
-	offset -= minutes * time.Minute
-	seconds := offset / time.Second
-	return fmt.Sprintf("%d:%02d:%02d", hours, minutes, seconds)
+	sign := ""
+	if offset <= -time.Second {
+		sign, offset = "-", -offset
+	}
+	seconds := int64(offset / time.Second)
+	return fmt.Sprintf("%s%d:%02d:%02d", sign, seconds/3600, seconds/60%60, seconds%60)
 }
 
 func sortedKeys[V any](values map[string]V) []string {

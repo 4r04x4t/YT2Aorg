@@ -1,0 +1,15 @@
+{
+  "bot.already_archived": "This video is already on archive.org, so there is nothing to do: {url}",
+  "bot.all_archived": "All {count} videos are already on archive.org, so there is nothing to do.",
+  "bot.preview_archived.one": "One of the {total} videos is already on archive.org and will be skipped.",
+  "bot.preview_archived.other": "{count} of the {total} videos are already on archive.org and will be skipped.",
+  "bot.preview_archived_partly": "Archive.org did not answer for every video, so more of them may be there already. Each job looks again before it downloads anything.",
+  "bot.archive_skipped.one": "One video was skipped because it is already on archive.org.",
+  "bot.archive_skipped.other": "{count} videos were skipped because they are already on archive.org.",
+  "bot.entries_limit_archived": "This link leads to {total} videos. {archived} of them are already on archive.org, but the other {left} are more than I accept from one link ({videos}).",
+  "cli.event.archived": "archived     {count} of {total} videos are on archive.org already and will be skipped",
+  "cli.jobs.archived.one": "Already on archive.org, so it needs no job: one video",
+  "cli.jobs.archived.other": "Already on archive.org, so they need no job: {count} videos",
+  "cli.jobs.archived_item": "  {url} -> {item}",
+  "cli.jobs.archived_more": "  and {count} more"
+}

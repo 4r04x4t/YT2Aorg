@@ -1,0 +1,18 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/settings/archive-keys",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "state": "unknown",
+      "source": "environment",
+      "path": null,
+      "command": null
+    }
+  }
+}

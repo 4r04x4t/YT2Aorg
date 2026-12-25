@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-// ChatMode controls live-chat capture for an observed channel.
+// ChatMode controls how much of a stream's chat is archived, live or as a replay.
 type ChatMode string
 
 // Supported live-chat modes.
@@ -15,6 +15,9 @@ const (
 // ChannelOptions is the immutable observer policy snapshotted with each
 // channel registration.
 type ChannelOptions struct {
+	// Name is what the channel calls itself. It is only shown to the user, and
+	// is no setting: the server finds it out and keeps it up to date.
+	Name       string        `json:"name,omitempty"`
 	Sections   []string      `json:"sections,omitempty"`
 	Interval   time.Duration `json:"interval,omitempty"`
 	Cron       string        `json:"cron,omitempty"`
@@ -23,10 +26,13 @@ type ChannelOptions struct {
 	Delay      time.Duration `json:"delay,omitempty"`
 	// DailyVideos and DailyBytes are per-channel daily safety limits. Zero
 	// means no limit.
-	DailyVideos int      `json:"daily_videos,omitempty"`
-	DailyBytes  int64    `json:"daily_bytes,omitempty"`
-	Backfill    bool     `json:"backfill,omitempty"`
-	Chat        ChatMode `json:"chat,omitempty"`
+	DailyVideos int   `json:"daily_videos,omitempty"`
+	DailyBytes  int64 `json:"daily_bytes,omitempty"`
+	Backfill    bool  `json:"backfill,omitempty"`
+	// Chat and Comments override the server's settings; fields that are not set
+	// follow them.
+	Chat     ChatMode       `json:"chat,omitempty"`
+	Comments CommentOptions `json:"comments,omitzero"`
 }
 
 // Channel is one watched channel or other-site source. ID is its permanent
@@ -65,6 +71,8 @@ type ChannelObservation struct {
 	PublishedAt  time.Time
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// Job is the state of the latest job for the video. Only ChannelDesk.Videos sets it.
+	Job JobState
 }
 
 // ChannelFilter selects registered channels.

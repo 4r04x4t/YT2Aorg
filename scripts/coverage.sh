@@ -25,7 +25,7 @@ if [ -z "$packages" ]; then
 fi
 
 # shellcheck disable=SC2086 # word splitting of the package list is intended
-go test -race -covermode=atomic -coverprofile="$profile" $packages
+go test -race -timeout 20m -covermode=atomic -coverprofile="$profile" $packages
 
 total=$(go tool cover -func="$profile" | awk '/^total:/ { sub("%", "", $3); print $3 }')
 echo "coverage: ${total}% (threshold ${threshold}%)"

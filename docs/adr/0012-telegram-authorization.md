@@ -1,6 +1,6 @@
 # ADR-0012: Telegram allowlist, roles and private-chat boundary
 
-- Status: Accepted
+- Status: Accepted; changed by [ADR-0015](0015-web-interface.md) (sessions of the web interface)
 - Date: 2026-12-10
 - Plan decisions: D20, D27, D33, D34
 
@@ -24,6 +24,11 @@ expose those operations and archive destinations to people outside the allowlist
   administrator-only unless explicitly enabled and are checked for public DNS/redirect/dial targets.
 - Logs contain error types, job IDs, states, site hosts and media identifiers only. Message text,
   titles, tokens, proxy credentials, cookie paths, signed URLs and webhook payloads are not logged.
+  Errors of a job are logged by type only; `yt2aorg jobs show` has their text. Some messages are logged
+  with their text, because nothing else would show them: errors of the job store, errors of a channel
+  check, whose addresses belong to public channels and videos, warnings of a live recording, and what
+  yt-dlp left out. In the last two every web address is shortened to its host, because the rest can name
+  a person, such as the photo of a chat user, or carry a signature.
 
 ## Consequences
 

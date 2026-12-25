@@ -1,0 +1,15 @@
+{
+  "pause.time_hours": "{time} ({hours} óra {minutes} perc múlva)",
+  "pause.time_minutes": "{time} ({minutes} perc múlva)",
+  "bot.pause.begin": "A(z) {site} webhely robotellenőrzést kért, vagy kevesebb kérést szeretne, ezért a videói szünetelnek eddig: {time}. {jobs}",
+  "bot.pause.again": "A(z) {site} webhely újra robotellenőrzést kért, vagy kevesebb kérést szeretne, ezért a szünet tovább tart, eddig: {time}. {jobs}",
+  "bot.pause.jobs.one": "Egy videója vár emiatt.",
+  "bot.pause.jobs.other": "{count} videója vár emiatt.",
+  "bot.pause.advice": "Semmi sem veszett el. A videók maguktól folytatódnak, és szólok, amikor ez megtörténik. Addig nem segít, ha újrapróbálja vagy újra elküldi őket.\n\nHa ez gyakran előfordul, a webhely bejelentkezett felhasználót vár. Mentsen el egy bejelentkezést itt a /sessions paranccsal, vagy a rendszergazda a kiszolgálón: yt2aorg sessions add cookies.txt --site {site}\nA videók közötti hosszabb szünet is segít (rate_limit.sleep_min és sleep_max a config.yaml fájlban).",
+  "bot.pause.end": "A sor folytatódik: a(z) {site} webhely újra válaszol. {jobs}",
+  "bot.pause.left.one": "Egy videója van még hátra.",
+  "bot.pause.left.other": "{count} videója van még hátra.",
+  "bot.pause.queue": "A(z) {site} összes videója szünetel eddig: {time}. A webhely robotellenőrzést kért, vagy kevesebb kérést szeretne. A videók maguktól folytatódnak; nincs teendője, és addig az újrapróbálás nem segít.",
+  "cli.jobs.paused": "Szünetel eddig: {time}. A szünet a(z) {site} összes feladatára vonatkozik, mert a webhely robotellenőrzést kért, vagy kevesebb kérést szeretne. A feladatok maguktól folytatódnak, addig az újrapróbálás nem segít. Ha ez gyakran előfordul, mentsen el egy bejelentkezést a webhelyhez: yt2aorg sessions add cookies.txt --site {site}\nA videók közötti hosszabb szünet is segít: rate_limit.sleep_min és sleep_max a config.yaml fájlban.",
+  "cli.jobs.reason.bot_check": "a webhely robotellenőrzést kért, ezért a kiszolgáló eddig nem keresi fel: {time}; a feladat ezután magától folytatódik"
+}

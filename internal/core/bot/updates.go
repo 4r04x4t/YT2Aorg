@@ -5,10 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
-	"github.com/4r04x4t/YT2Aorg/internal/core/links"
+	"github.com/4r04x4t/YT2Aorg/internal/core/access"
+	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
@@ -20,23 +19,7 @@ func (b *Bot) Handle(ctx context.Context, update ports.TelegramUpdate) error {
 		return nil
 	}
 	lang := b.language(user, update.LanguageCode)
-	var err error
-	if update.CallbackData != "" {
-		err = b.handleCallback(ctx, user, update, lang)
-	} else if strings.HasPrefix(strings.TrimSpace(update.Text), "/") {
-		parts := strings.Fields(update.Text)
-		if len(parts) > 0 && strings.EqualFold(parts[0], "/channels") {
-			err = b.commandChannels(ctx, user, update, lang, parts)
-		} else {
-			err = b.handleCommand(ctx, user, update, lang)
-		}
-	} else if token := b.awaitingToken(user.ID, update.ChatID); token != "" {
-		err = b.handleCollectionReply(ctx, user, update, token, lang)
-	} else if update.Document != nil {
-		err = b.handleDocument(ctx, user, update, lang)
-	} else {
-		err = b.handleLinks(ctx, user, update, lang)
-	}
+	err := b.handle(ctx, user, update, lang)
 	if err == nil {
 		return nil
 	}
@@ -46,120 +29,65 @@ func (b *Bot) Handle(ctx context.Context, update ports.TelegramUpdate) error {
 	return err
 }
 
+func (b *Bot) handle(ctx context.Context, user User, update ports.TelegramUpdate, lang string) error {
+	if update.CallbackData != "" {
+		return b.handleCallback(ctx, user, update, lang)
+	}
+	// A login must not stay in the chat, whatever was written with it.
+	if update.Document != nil {
+		return b.handleDocument(ctx, user, update, lang)
+	}
+	if access.LooksLikeCookies([]byte(update.Text)) {
+		return b.strayLogin(ctx, update, lang)
+	}
+	if isCommand(update.Text) {
+		return b.runCommand(ctx, user, update, lang)
+	}
+	if token := b.awaitingToken(user.ID, update.ChatID); token != "" && !b.dropsQuestion(user.ID, update) {
+		return b.handleCollectionReply(ctx, user, update, token, lang)
+	}
+	return b.handleLinks(ctx, user, update, lang)
+}
+
+func (b *Bot) runCommand(ctx context.Context, user User, update ports.TelegramUpdate, lang string) error {
+	if commandName(update.Text) == "/channels" {
+		return b.commandChannels(ctx, user, update, lang, strings.Fields(update.Text))
+	}
+	return b.handleCommand(ctx, user, update, lang)
+}
+
+func isCommand(text string) bool { return strings.HasPrefix(strings.TrimSpace(text), "/") }
+
+// commandName returns the command at the beginning of a message in lowercase,
+// without the name of the bot that Telegram adds in some places: "/sessions" for
+// "/Sessions@my_bot add". It is empty for other messages.
+func commandName(text string) string {
+	if !isCommand(text) {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.ToLower(strings.Fields(text)[0]), "@")
+	return name
+}
+
 func (b *Bot) handleLinks(
 	ctx context.Context,
 	user User,
 	update ports.TelegramUpdate,
 	lang string,
 ) error {
-	urls := extractTelegramLinks(update.Text)
-	for _, raw := range urls {
-		target, err := links.Parse(raw)
-		if err != nil {
-			continue
-		}
-		if !b.reservePreview(user.ID) {
-			if err := b.sendText(ctx, update.ChatID, b.t(lang, "bot.preview_limit")); err != nil {
-				return err
-			}
-			continue
-		}
-		preview, err := b.preview(ctx, user, update.ChatID, target.Canonical, lang)
-		if err != nil {
-			b.releasePreviewReservation(user.ID)
-			key := "bot.preview_failed"
-			switch {
-			case errors.Is(err, domain.ErrBotCheck):
-				key = "bot.preview_blocked"
-			case errors.Is(err, errTelegramEntriesLimit):
-				key = "bot.entries_limit"
-			case errors.Is(err, context.DeadlineExceeded):
-				key = "bot.preview_timeout"
-			case errors.Is(err, domain.ErrLinkNotAllowed):
-				key = "bot.link_not_allowed"
-			case errors.Is(err, domain.ErrUnsafeLink):
-				key = "bot.link_unsafe"
-			}
-			if sendErr := b.sendText(ctx, update.ChatID,
-				b.t(lang, key, map[string]string{"url": botURL(raw)})); sendErr != nil {
-				return sendErr
-			}
-			continue
-		}
-		message := telegramBoundedMessage(b.previewMessage(lang, preview))
-		messageID, err := b.client.Send(ctx, update.ChatID, message)
-		if err != nil {
-			b.releasePreviewReservation(user.ID)
-			return err
-		}
-		preview.MessageID = messageID
-		b.mu.Lock()
-		b.previews[preview.Token] = preview
-		b.mu.Unlock()
-		b.releasePreviewReservation(user.ID)
+	list := app.ParseLinkText(update.Text)
+	if list.Empty() {
+		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.no_links"))
 	}
-	return nil
+	if waiting, err := b.notReady(ctx, update.ChatID, lang); waiting {
+		return err
+	}
+	return b.openLinks(ctx, user, update.ChatID, lang, list)
 }
 
-func (b *Bot) preview(
-	ctx context.Context,
-	user User,
-	chatID int64,
-	sourceURL string,
-	lang string,
-) (*telegramPreview, error) {
-	resolveCtx, cancel := context.WithTimeout(ctx, b.resolveTimeout)
-	defer cancel()
-	select {
-	case b.resolveSlots <- struct{}{}:
-		defer func() { <-b.resolveSlots }()
-	case <-resolveCtx.Done():
-		return nil, resolveCtx.Err()
-	}
-	if b.urlPolicy != nil {
-		if err := b.urlPolicy.Validate(resolveCtx, sourceURL, user.Role == RoleAdmin); err != nil {
-			return nil, err
-		}
-	}
-	entries, err := b.resolver.Entries(resolveCtx, sourceURL, b.defaultOptions.Fetch)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, errors.New("no videos found")
-	}
-	if len(entries) > b.maxEntries {
-		return nil, errTelegramEntriesLimit
-	}
-	first, err := b.resolver.Probe(resolveCtx, firstURL(entries, sourceURL), b.defaultOptions.Fetch)
-	if err != nil {
-		return nil, err
-	}
-	size, err := first.EstimatedSize()
-	if err != nil {
-		return nil, err
-	}
-	token, err := telegramToken()
-	if err != nil {
-		return nil, err
-	}
-	return &telegramPreview{
-		Token:      token,
-		UserID:     user.ID,
-		ChatID:     chatID,
-		SourceURL:  sourceURL,
-		Entries:    append([]ports.Entry(nil), entries...),
-		Options:    cloneJobOptions(b.defaultOptions).Durable(),
-		Title:      first.Title,
-		Site:       telegramSite(first.WebpageURL, first.Extractor),
-		Duration:   time.Duration(first.Duration * float64(time.Second)),
-		Size:       size,
-		VideoCount: len(entries),
-		Language:   lang,
-		CreatedAt:  b.now(),
-	}, nil
-}
-
+// handleDocument takes a list of links, or the login that comes with /sessions.
+// Every other file is first looked at for a login, whatever its name and its
+// caption are; only then a caption that is a command counts.
 func (b *Bot) handleDocument(
 	ctx context.Context,
 	user User,
@@ -167,32 +95,53 @@ func (b *Bot) handleDocument(
 	lang string,
 ) error {
 	document := update.Document
-	if !strings.EqualFold(filepath.Ext(document.Name), ".txt") {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.document_type"))
+	if commandName(update.Text) == "/sessions" {
+		return b.runCommand(ctx, user, update, lang)
 	}
 	if document.Size > maxTelegramDocumentBytes {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.document_size"))
+		return b.unreadDocument(ctx, update, lang, "bot.document_size")
 	}
 	data, err := b.client.Download(ctx, document.ID)
 	if err != nil {
-		return err
+		return errors.Join(b.unreadDocument(ctx, update, lang, "bot.document_unread"), err)
 	}
 	if len(data) > maxTelegramDocumentBytes {
-		return b.sendText(ctx, update.ChatID, b.t(lang, "bot.document_size"))
+		return b.unreadDocument(ctx, update, lang, "bot.document_size")
 	}
-	lines := strings.Split(string(data), "\n")
-	urls := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		urls = append(urls, line)
-		if len(urls) >= maxTelegramLinks {
-			break
-		}
+	if access.LooksLikeCookies(data) {
+		return b.strayLogin(ctx, update, lang)
 	}
-	return b.handleLinks(ctx, user, ports.TelegramUpdate{
-		UserID: user.ID, ChatID: update.ChatID, Text: strings.Join(urls, "\n"), LanguageCode: lang,
-	}, lang)
+	if isCommand(update.Text) {
+		return b.runCommand(ctx, user, update, lang)
+	}
+	if !strings.EqualFold(filepath.Ext(document.Name), ".txt") {
+		return b.unreadDocument(ctx, update, lang, "bot.document_type")
+	}
+	// Only now: a login must not stay in the chat because the server waits for its setup.
+	if waiting, err := b.notReady(ctx, update.ChatID, lang); waiting {
+		return err
+	}
+	list := app.ParseLinkFile(data)
+	switch {
+	case list.Empty(), len(list.Links) == 0 && namesCookies(document.Name):
+		// The answer to a list repeats what it cannot read. That may be a login.
+		return b.unreadDocument(ctx, update, lang, "bot.document_empty")
+	case len(list.Links) > 1:
+		return b.openList(ctx, user, update.ChatID, lang, list)
+	default:
+		return b.openLinks(ctx, user, update.ChatID, lang, list)
+	}
+}
+
+func namesCookies(file string) bool { return strings.Contains(strings.ToLower(file), "cookie") }
+
+// unreadDocument answers a file that the bot cannot use. When its name speaks of
+// cookies, the message is deleted; otherwise the user is told what to do in case
+// it holds a login.
+func (b *Bot) unreadDocument(ctx context.Context, update ports.TelegramUpdate, lang, reason string) error {
+	note := b.t(lang, "bot.document_maybe_login")
+	if namesCookies(update.Document.Name) {
+		note = b.t(lang, "bot.sessions_how") + "\n\n" + b.deleteMessage(ctx, update, lang)
+	}
+	return b.sendText(ctx, update.ChatID, b.t(lang, reason)+"\n\n"+note)
 }

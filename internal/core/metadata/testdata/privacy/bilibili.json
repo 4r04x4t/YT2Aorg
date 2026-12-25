@@ -1,0 +1,81 @@
+{
+ "_type": "video",
+ "epoch": 1765000000,
+ "duration": 61.5,
+ "view_count": 12345678901234567890,
+ "average_rating": 4.1,
+ "chapters": null,
+ "availability": "public",
+ "_version": {
+  "version": "2026.12.12",
+  "release_git_head": null,
+  "repository": "yt-dlp/yt-dlp"
+ },
+ "id": "BV1bK411W797_p2",
+ "extractor": "BiliBili",
+ "extractor_key": "BiliBili",
+ "title": "物语中的人物是如何吐槽自己的OP的 p02",
+ "description": "",
+ "webpage_url": "https://www.bilibili.com/video/BV1bK411W797?p=2",
+ "original_url": "https://www.bilibili.com/video/BV1bK411W797?p=2&vd_source=0123456789abcdef0123456789abcdefTESTSECRET&mid=987654321&share_session_id=TESTSECRET&spm_id_from=333.1007.top_right_bar",
+ "uploader": "打牌还是打桩",
+ "uploader_id": "150259984",
+ "upload_date": "20190603",
+ "timestamp": 1559537410,
+ "thumbnail": "http://i0.hdslb.com/bfs/archive/2f2ec1a5b6c7d8e9f0.jpg",
+ "bangumi": null,
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+  "Accept": "*/*",
+  "Accept-Language": "en-us,en;q=0.5",
+  "Sec-Fetch-Mode": "navigate",
+  "Referer": "https://www.bilibili.com/video/BV1bK411W797?p=2",
+  "X-CSRF": "TESTSECRET"
+ },
+ "formats": [
+  {
+   "format_id": "30280",
+   "abr": 127.51,
+   "url": "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/31/21/62131/62131-1-30280.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=3405803785&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000",
+   "cookies": "SESSDATA=TESTSECRET; Domain=.bilibili.com; DedeUserID=987654321; Domain=.bilibili.com"
+  },
+  {
+   "format_id": "30032",
+   "tbr": 397.0,
+   "url": "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/31/21/62131/62131-1-30032.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=3405803785&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000",
+   "manifest_url": "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/31/21/62131/62131-1-30032.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=0xCB007109&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000"
+  },
+  {
+   "format_id": "mcdn",
+   "url": "https://xy111x7x7xxy.mcdn.bilivideo.cn:4483/upgcxcode/31/21/62131/62131-1-30032.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=2001%3Adb8%3A85a3%3A%3A7&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000"
+  }
+ ],
+ "subtitles": {
+  "danmaku": [
+   {
+    "ext": "xml",
+    "url": "https://comment.bilibili.com/62131.xml"
+   }
+  ],
+  "ai-zh": [
+   {
+    "ext": "srt",
+    "url": "https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/1?auth_key=1796918215-TESTSECRET-0-0123456789abcdef0123456789abcdef"
+   }
+  ]
+ },
+ "requested_formats": [
+  {
+   "format_id": "30032",
+   "tbr": 397.0,
+   "url": "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/31/21/62131/62131-1-30032.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=3405803785&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000",
+   "manifest_url": "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/31/21/62131/62131-1-30032.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=0xCB007109&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000"
+  },
+  {
+   "format_id": "30280",
+   "abr": 127.51,
+   "url": "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/31/21/62131/62131-1-30280.m4s?e=ig8euxZM2rNcNbdlhoNvNC8BqJIzNbfqXBvEqxTEto8BTrNvN0GvT90W5JZMkX_YN0MvXg8gNEV4NC8xNEV4N03eN0B5tZlqNxTEto8BTrNvNeZVuJ10Kj_g2UB02J0mN0B5tZlqNCNEto8BTrNvNC7MTX502C8f2jmMQJ6mqF2fka1mqx6gqj0eN0B599M=&uipk=5&nbs=1&deadline=1796918215&gen=playurlv3&os=cosovbv&oi=3405803785&trid=TESTSECRETu&mid=987654321&platform=pc&og=cos&upsig=TESTSECRET&uparams=e,uipk,nbs,deadline,gen,os,oi,trid,mid,platform,og&bvc=vod&nettype=0&bw=40000&logo=80000000",
+   "cookies": "SESSDATA=TESTSECRET; Domain=.bilibili.com; DedeUserID=987654321; Domain=.bilibili.com"
+  }
+ ]
+}

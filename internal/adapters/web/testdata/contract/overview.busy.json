@@ -1,0 +1,164 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/overview",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "server": {
+        "version": "0.3.0",
+        "started_at": "2026-12-23T08:00:00Z",
+        "time": "2026-12-23T12:00:00Z",
+        "ready": true,
+        "look_up": true,
+        "queue": "running",
+        "hold": null,
+        "telegram": false,
+        "workers": {
+          "video": {
+            "busy": 1,
+            "total": 1
+          },
+          "live": {
+            "busy": 1,
+            "total": 1
+          }
+        }
+      },
+      "notices": [
+        {
+          "code": "cap_near",
+          "severity": "warning",
+          "count": null,
+          "params": {
+            "time": "2027-01-01T00:00:00Z"
+          }
+        },
+        {
+          "code": "blocked",
+          "severity": "warning",
+          "count": 1,
+          "params": {}
+        }
+      ],
+      "disk": {
+        "free_bytes": 21474836480,
+        "reserve_bytes": 1000000000
+      },
+      "data_cap": {
+        "limit_bytes": 100000000000,
+        "used_bytes": 83000000000,
+        "period": "month",
+        "resets_at": "2027-01-01T00:00:00Z"
+      },
+      "counts": {
+        "queued": 3,
+        "active": 3,
+        "blocked": 1,
+        "needs_session": 0,
+        "failed": 0,
+        "done": 12,
+        "skipped": 2,
+        "cancelled": 1
+      },
+      "running": [
+        {
+          "id": "000000000000000000000000005eed00",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0001",
+          "title": "Harbour at dawn",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "downloading",
+          "collection": null,
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0001",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": {
+            "step": "download",
+            "file": "EXAMPLE0001.f137.mp4",
+            "done_bytes": 157286400,
+            "total_bytes": 419430400,
+            "total_estimated": false,
+            "bytes_per_second": 5242880,
+            "seconds_left": 50,
+            "updated_at": "2026-12-23T11:59:59Z"
+          },
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": null
+        },
+        {
+          "id": "000000000000000000000000005eed02",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0003",
+          "title": "Town council, live",
+          "site": "www.youtube.com",
+          "kind": "live",
+          "state": "downloading",
+          "collection": null,
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0003",
+          "item_url": null,
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": true,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": null,
+          "created_at": "2026-12-23T11:40:00Z",
+          "updated_at": "2026-12-23T11:58:00Z",
+          "started_at": "2026-12-23T11:57:00Z",
+          "finished_at": null
+        }
+      ],
+      "recent": [
+        {
+          "id": "000000000000000000000000005eed06",
+          "url": "https://www.youtube.com/watch?v=EXAMPLE0007",
+          "title": "Winter market",
+          "site": "www.youtube.com",
+          "kind": "video",
+          "state": "done",
+          "collection": "test_collection",
+          "streams": "mux",
+          "identifier": "youtube-EXAMPLE0007",
+          "item_url": "https://archive.org/details/youtube-EXAMPLE0007",
+          "attempts": 1,
+          "max_attempts": 5,
+          "next_run_at": null,
+          "problem": null,
+          "can_retry": false,
+          "can_cancel": false,
+          "owner": {
+            "id": 0,
+            "local": true
+          },
+          "progress": null,
+          "created_at": "2026-12-23T11:20:00Z",
+          "updated_at": "2026-12-23T11:30:00Z",
+          "started_at": "2026-12-23T11:21:00Z",
+          "finished_at": "2026-12-23T11:30:00Z"
+        }
+      ]
+    }
+  }
+}

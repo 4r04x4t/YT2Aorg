@@ -1,6 +1,6 @@
 # ADR-0006: Pluggable workers, job store and hosting providers
 
-- Status: Accepted
+- Status: Accepted; [ADR-0020](0020-google-colab.md) proposes to replace the sentence about Google Colab
 - Date: 2026-12-10
 - Plan decisions: D12, D13, D19, D29
 

@@ -1,0 +1,19 @@
+{
+  "role": "user",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/setup",
+    "body": null
+  },
+  "response": {
+    "status": 403,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "admin_only",
+        "field": null,
+        "params": {}
+      }
+    }
+  }
+}

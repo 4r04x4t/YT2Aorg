@@ -14,10 +14,15 @@ type Paths struct {
 	Work string
 	// Bin holds the external tools installed by `yt2aorg setup`.
 	Bin string
+	// File is the configuration file when it is not config.yaml in Config.
+	File string
 }
 
 // ConfigFile returns the path of the configuration file.
 func (p Paths) ConfigFile() string {
+	if p.File != "" {
+		return p.File
+	}
 	return filepath.Join(p.Config, "config.yaml")
 }
 

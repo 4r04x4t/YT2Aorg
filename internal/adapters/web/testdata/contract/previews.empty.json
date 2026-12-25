@@ -1,0 +1,21 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/previews",
+    "body": {
+      "text": "  \n"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {},
+    "body": {
+      "error": {
+        "code": "links_empty",
+        "field": "text",
+        "params": {}
+      }
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/jobs/000000000000000000000000005eed05",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "id": "000000000000000000000000005eed05",
+      "url": "https://www.youtube.com/watch?v=EXAMPLE0006",
+      "title": "Old bridge",
+      "site": "www.youtube.com",
+      "kind": "video",
+      "state": "queued",
+      "collection": null,
+      "streams": "mux",
+      "identifier": null,
+      "item_url": null,
+      "attempts": 0,
+      "max_attempts": 5,
+      "next_run_at": null,
+      "problem": {
+        "key": "archive_keys",
+        "on_hold": true,
+        "continues": true,
+        "command": null,
+        "detail": "internet archive refused access: the access keys were rejected"
+      },
+      "can_retry": false,
+      "can_cancel": true,
+      "owner": {
+        "id": 0,
+        "local": true
+      },
+      "progress": null,
+      "created_at": "2026-12-23T11:40:00Z",
+      "updated_at": "2026-12-23T11:58:00Z",
+      "started_at": "2026-12-23T11:57:00Z",
+      "finished_at": null,
+      "live": null,
+      "extras": {
+        "plan": {
+          "comments": "top",
+          "comment_limits": {
+            "top": 500,
+            "all": 5000
+          },
+          "chat": "messages",
+          "comment_count": null,
+          "recording": false,
+          "emotes": false,
+          "no_comments": null,
+          "no_chat": null
+        },
+        "held": null,
+        "gaps": []
+      }
+    }
+  }
+}

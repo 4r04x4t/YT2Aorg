@@ -129,6 +129,8 @@ func (f *fakeArchive) Append(_ context.Context, item domain.Item) error {
 
 func (f *fakeArchive) Verify(context.Context, domain.Item) error { return f.verifyErr }
 
+func (f *fakeArchive) Present(context.Context, domain.Item) (bool, error) { return false, nil }
+
 // fakeDisk reports a fixed amount of free space, optionally per directory.
 type fakeDisk struct {
 	free   uint64

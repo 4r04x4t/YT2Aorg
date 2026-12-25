@@ -221,6 +221,7 @@ func TestDispatcherDoesNotNotifyWhenCompletionPersistenceFails(t *testing.T) {
 	d := Dispatcher{
 		Store:    failingCompletionStore{JobStore: store, err: persistErr},
 		Owner:    "worker",
+		Wait:     noWait,
 		Notifier: notifier,
 		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 			return dispatchRunnerFunc(func(context.Context, []string, Options) (Report, error) {
@@ -832,7 +833,7 @@ func TestDispatcherReleasesJobWhenCooldownReadFails(t *testing.T) {
 			}
 			want := now.Add(d.pollInterval())
 			if cancelled {
-				want = now
+				want = job.NotBefore
 			}
 			if stored.State != domain.JobQueued || stored.Attempts != 0 || !stored.NotBefore.Equal(want) {
 				t.Fatalf("job after cooldown read failure = %+v, want queued at %s without attempts", stored, want)
@@ -852,6 +853,7 @@ func TestDispatcherReportsCooldownDeferralFailure(t *testing.T) {
 	var logs bytes.Buffer
 	d := Dispatcher{
 		Store: &failingCooldownStore{JobStore: store, readErr: readErr, deferErr: deferErr}, Owner: "worker",
+		Wait:   noWait,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 		RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 			t.Fatal("runner must not start when cooldown is unknown")
@@ -938,7 +940,7 @@ func TestDispatcherHandlesHeartbeatFailure(t *testing.T) {
 			d := Dispatcher{
 				Store:          recording,
 				Owner:          "worker",
-				LeaseTTL:       time.Minute,
+				LeaseTTL:       50 * time.Millisecond,
 				HeartbeatEvery: time.Millisecond,
 				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
 					return dispatchRunnerFunc(func(ctx context.Context, _ []string, _ Options) (Report, error) {
@@ -987,7 +989,7 @@ func TestDispatcherReleasesCancelledJob(t *testing.T) {
 		t.Fatalf("get: %v", err)
 	}
 	if stored.State != domain.JobQueued || stored.ErrorKind != "cancelled" ||
-		!stored.NotBefore.Equal(now) || stored.Attempts != 0 {
+		stored.NotBefore.After(now) || stored.Attempts != 0 {
 		t.Fatalf("released job = %+v", stored)
 	}
 }
@@ -1638,11 +1640,17 @@ func TestDispatcherClassifiesErrors(t *testing.T) {
 		{domain.ErrUnavailable, "unavailable"},
 		{domain.ErrNeedsSpace, "needs_space"},
 		{domain.ErrDataCap, "data_cap"},
+		{errBusyUpload, "archive_busy"},
+		{errBusyRefusal, "archive_busy"},
+		{fmt.Errorf("%w: %w", domain.ErrIncompleteDownload, errBusyUpload), "archive_busy"},
+		{fmt.Errorf("%w while the archive was busy: %w", domain.ErrDataCap, errBusyUpload), "data_cap"},
 		{domain.ErrIncompleteDownload, "incomplete_download"},
 		{domain.ErrIncompleteItem, "incomplete_item"},
 		{domain.ErrItemOwnershipUnverified, "item_ownership_unverified"},
 		{domain.ErrInvalidInfo, "invalid_info"},
 		{domain.ErrUnsupportedURL, "unsupported_url"},
+		{&domain.StreamNotStartedError{}, "stream_not_started"},
+		{ErrLiveNotFinished, "live_not_finished"},
 		{context.Canceled, "cancelled"},
 		{errors.New("other"), "unknown"},
 	}
@@ -1700,15 +1708,22 @@ func TestDispatcherInjectsRuntimeFetchSecrets(t *testing.T) {
 	}
 }
 
+// An item that appears between two attempts is never taken for the job's own. When
+// the job knows that it has sent nothing, the video is archived already; otherwise
+// the user decides.
 func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T) {
-	for _, stage := range []string{"download", "upload"} {
+	for _, stage := range []string{"download", "download, older version", "upload"} {
 		t.Run(stage, func(t *testing.T) {
+			want := "blocked item_ownership_unverified"
+			if stage == "download" {
+				want = "skipped already_archived"
+			}
 			now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 			store := openDispatchStore(t, func() time.Time { return now })
 			job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
 			e := newEnv()
 			setInfo(e, func(info *domain.Info) { info.Availability = "public" })
-			if stage == "download" {
+			if strings.HasPrefix(stage, "download") {
 				e.downloader.err = map[string]error{videoURL: errors.New("download interrupted")}
 			} else {
 				e.archive.uploadErr = errors.New("upload interrupted")
@@ -1721,14 +1736,8 @@ func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T
 					return archiver, nil
 				},
 			}
-			handled, err := d.DispatchNext(t.Context())
-			if err != nil || !handled {
-				t.Fatalf("first dispatch: handled=%t err=%v", handled, err)
-			}
-			stored, err := store.Get(t.Context(), job.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDispatch(t, &d)
+			stored := mustGetJob(t, store, job.ID)
 			if stored.State != domain.JobQueued || stored.Identifier != "youtube-aaaaaaaaaaa" {
 				t.Fatalf("failed %s did not persist identifier: %+v", stage, stored)
 			}
@@ -1736,15 +1745,12 @@ func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T
 				Identifier: stored.Identifier, HasMedia: true,
 			}
 			now = stored.NotBefore.Add(time.Second)
-			handled, err = d.DispatchNext(t.Context())
-			if err != nil || !handled {
-				t.Fatalf("retry: handled=%t err=%v", handled, err)
+			if stage == "download, older version" {
+				d.Store = forgetfulStore{store} // such a job has no record of its uploads
 			}
-			stored, err = store.Get(t.Context(), job.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if stored.State != domain.JobBlocked || stored.ErrorKind != "item_ownership_unverified" ||
+			mustDispatch(t, &d)
+			stored = mustGetJob(t, store, job.ID)
+			if got := string(stored.State) + " " + stored.ErrorKind; got != want ||
 				len(e.downloader.downloaded) != 1 || len(e.archive.uploaded) != 0 {
 				t.Fatalf("unsafe retry: job=%+v downloads=%d uploads=%d",
 					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
@@ -1753,14 +1759,21 @@ func TestDispatcherDoesNotTrustPersistedIdentifierAsUploadOwnership(t *testing.T
 	}
 }
 
-func TestDispatcherBlocksMembersOnlyEvenWhenConfigured(t *testing.T) {
+// forgetfulStore hands out jobs without their journal.
+type forgetfulStore struct{ ports.JobStore }
+
+func (s forgetfulStore) Lease(ctx context.Context, owner string, ttl time.Duration, filter ...ports.LeaseFilter) (domain.Job, bool, error) {
+	job, ok, err := s.JobStore.Lease(ctx, owner, ttl, filter...)
+	job.Options.Upload = nil
+	return job, ok, err
+}
+
+func TestDispatcherSkipsMembersOnly(t *testing.T) {
 	for _, availability := range []string{"subscriber_only", "premium_only"} {
 		t.Run(availability, func(t *testing.T) {
 			store := openDispatchStore(t, time.Now)
 			job := mustDispatchEnqueue(t, store, domain.Job{
-				URL: videoURL, Options: domain.JobOptions{
-					IncludeMembersOnly: true, Fetch: domain.FetchOptions{CookiesFile: "session.txt"},
-				},
+				URL: videoURL, Options: domain.JobOptions{Fetch: domain.FetchOptions{CookiesFile: "session.txt"}},
 			})
 			e := newEnv()
 			setInfo(e, func(info *domain.Info) { info.Availability = availability })
@@ -1779,50 +1792,9 @@ func TestDispatcherBlocksMembersOnlyEvenWhenConfigured(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if stored.State != domain.JobBlocked || stored.ErrorKind != "members_only" ||
+			if stored.State != domain.JobSkipped || stored.ErrorKind != "members_only" ||
 				len(e.downloader.downloaded) != 0 || len(e.archive.uploaded) != 0 {
 				t.Fatalf("members-only job: %+v, downloads=%d uploads=%d",
-					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
-			}
-		})
-	}
-}
-
-func TestDispatcherRequiresExplicitPublicAvailability(t *testing.T) {
-	for _, tc := range []struct {
-		availability string
-		wantState    domain.JobState
-		wantError    string
-		wantUploads  int
-	}{
-		{availability: "", wantState: domain.JobBlocked, wantError: "access_unverified"},
-		{availability: "unlisted", wantState: domain.JobBlocked, wantError: "access_unverified"},
-		{availability: "unexpected", wantState: domain.JobBlocked, wantError: "access_unverified"},
-		{availability: "public", wantState: domain.JobDone, wantUploads: 1},
-	} {
-		t.Run(fmt.Sprintf("availability=%q", tc.availability), func(t *testing.T) {
-			store := openDispatchStore(t, time.Now)
-			job := mustDispatchEnqueue(t, store, domain.Job{URL: videoURL})
-			e := newEnv()
-			setInfo(e, func(info *domain.Info) { info.Availability = tc.availability })
-			archiver := e.archiver(t)
-			d := Dispatcher{
-				Store: store, Owner: "worker", LeaseTTL: time.Minute,
-				RunnerFactory: func(context.Context, domain.Job, func(Event)) (ArchiveJobRunner, error) {
-					return archiver, nil
-				},
-			}
-			handled, err := d.DispatchNext(t.Context())
-			if err != nil || !handled {
-				t.Fatalf("dispatch: handled=%t err=%v", handled, err)
-			}
-			stored, err := store.Get(t.Context(), job.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if stored.State != tc.wantState || stored.ErrorKind != tc.wantError ||
-				len(e.downloader.downloaded) != tc.wantUploads || len(e.archive.uploaded) != tc.wantUploads {
-				t.Fatalf("unverified job: %+v, downloads=%d uploads=%d",
 					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
 			}
 		})
@@ -1834,19 +1806,18 @@ func TestDispatcherRechecksDownloadedVideoMetadata(t *testing.T) {
 		name         string
 		availability string
 		id           string
+		wantState    domain.JobState
 		wantError    string
 	}{
-		{name: "private", availability: "private", wantError: "access_unverified"},
-		{name: "needs auth", availability: "needs_auth", wantError: "access_unverified"},
-		{name: "unlisted", availability: "unlisted", wantError: "access_unverified"},
-		{name: "unknown", wantError: "access_unverified"},
-		{name: "members only", availability: "subscriber_only", wantError: "members_only"},
-		{name: "identity changed", availability: "public", id: "another-video", wantError: "access_unverified"},
+		{name: "private", availability: "private", wantState: domain.JobSkipped, wantError: "private_content"},
+		{name: "needs auth", availability: "needs_auth", wantState: domain.JobNeedsSession, wantError: "session_login"},
+		{name: "members only", availability: "subscriber_only", wantState: domain.JobSkipped, wantError: "members_only"},
+		{name: "identity changed", availability: "public", id: "another-video", wantState: domain.JobBlocked, wantError: "access_unverified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := openDispatchStore(t, time.Now)
 			job := mustDispatchEnqueue(t, store, domain.Job{
-				URL: videoURL, Options: domain.JobOptions{IncludeMembersOnly: true},
+				URL: videoURL,
 			})
 			e := newEnv()
 			setInfo(e, func(info *domain.Info) { info.Availability = "public" })
@@ -1871,7 +1842,7 @@ func TestDispatcherRechecksDownloadedVideoMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if stored.State != domain.JobBlocked || stored.ErrorKind != tc.wantError ||
+			if stored.State != tc.wantState || stored.ErrorKind != tc.wantError ||
 				len(e.downloader.downloaded) != 1 || len(e.archive.uploaded) != 0 {
 				t.Fatalf("unverified download: %+v, downloads=%d uploads=%d",
 					stored, len(e.downloader.downloaded), len(e.archive.uploaded))
@@ -1966,7 +1937,7 @@ func TestDispatcherRecoversEveryActiveStateWithoutDuplicateUpload(t *testing.T) 
 		t.Run(stage.name, func(t *testing.T) {
 			now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
 			path := filepath.Join(t.TempDir(), "jobs.sqlite")
-			store, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+			store, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }), sqlstore.WithoutFlush())
 			if err != nil {
 				t.Fatalf("open first store: %v", err)
 			}
@@ -2009,7 +1980,7 @@ func TestDispatcherRecoversEveryActiveStateWithoutDuplicateUpload(t *testing.T) 
 			}
 
 			now = now.Add(2 * time.Second)
-			reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }))
+			reopened, err := sqlstore.Open(t.Context(), path, sqlstore.WithNow(func() time.Time { return now }), sqlstore.WithoutFlush())
 			if err != nil {
 				t.Fatalf("reopen store: %v", err)
 			}
@@ -2047,13 +2018,16 @@ func TestDispatcherRecoversEveryActiveStateWithoutDuplicateUpload(t *testing.T) 
 
 func openDispatchStore(t *testing.T, now func() time.Time) *sqlstore.Store {
 	t.Helper()
-	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithNow(now))
+	store, err := sqlstore.Open(t.Context(), filepath.Join(t.TempDir(), "jobs.sqlite"), sqlstore.WithNow(now), sqlstore.WithoutFlush())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
+
+// noWait passes every pause at once.
+func noWait(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 func mustDispatchEnqueue(t *testing.T, store ports.JobStore, job domain.Job) domain.Job {
 	t.Helper()

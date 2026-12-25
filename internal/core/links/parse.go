@@ -85,10 +85,51 @@ func Parse(raw string) (Target, error) {
 	case "youtu.be":
 		return parseShortLink(u)
 	}
+	if twitch, ok := Twitch(s); ok {
+		return Target{Kind: KindOther, Canonical: twitch.Canonical}, nil
+	}
 	// url.Parse keeps a raw query as typed; escape spaces so the canonical
 	// link is a single, stable token.
-	u.RawQuery = strings.ReplaceAll(u.RawQuery, " ", "%20")
+	u.RawQuery = dropShareIDs(u.Hostname(), strings.ReplaceAll(u.RawQuery, " ", "%20"))
 	return Target{Kind: KindOther, Canonical: u.String()}, nil
+}
+
+// dropShareIDs removes the parameters that some sites add when a link is
+// copied. They name the account or device that shared the link, not the video;
+// on sites that yt-dlp only knows generically they would become part of the
+// item's name. Every other byte of query is kept.
+func dropShareIDs(host, query string) string {
+	host = "." + strings.ToLower(host)
+	kept := make([]string, 0, strings.Count(query, "&")+1)
+	for _, parameter := range strings.Split(query, "&") {
+		name, _, _ := strings.Cut(parameter, "=")
+		switch strings.ToLower(name) {
+		case "fbclid", "igsh", "igshid":
+			continue
+		case "si": // elsewhere it may mean something else
+			if strings.HasSuffix(host, ".soundcloud.com") {
+				continue
+			}
+		}
+		kept = append(kept, parameter)
+	}
+	return strings.Join(kept, "&")
+}
+
+// WithoutPersonalParts returns link without the parts that name the person who
+// opened or shared it and never the video: a user name with its password, and
+// the share IDs that Parse removes. Every other link stays as it is.
+func WithoutPersonalParts(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return link
+	}
+	query := dropShareIDs(u.Hostname(), u.RawQuery)
+	if u.User == nil && query == u.RawQuery {
+		return link
+	}
+	u.User, u.RawQuery = nil, query
+	return u.String()
 }
 
 // fail returns an ErrUnsupportedURL with a reason. The link itself is left
