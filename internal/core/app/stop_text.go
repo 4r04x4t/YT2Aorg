@@ -35,14 +35,29 @@ func waitsForArchive(job domain.Job, now time.Time) bool {
 	return waits
 }
 
-// DataCapResets returns when the period begins in which a video that the data cap has
-// stopped may run; known is false for every other error.
-func DataCapResets(err error) (at time.Time, known bool) {
-	var refused *dataCapRetryError
-	if !errors.As(err, &refused) {
-		return time.Time{}, false
+// EarliestTry returns when a video that met err may be tried again, or for a stream when it
+// begins; known is false when err does not tell.
+func EarliestTry(err error) (at time.Time, known bool) {
+	var (
+		dataCap *dataCapRetryError
+		login   *domain.SessionNeededError
+		stream  *domain.StreamNotStartedError
+		site    *SitePausedError
+		pending *UploadPendingError
+	)
+	switch {
+	case errors.As(err, &dataCap):
+		at = dataCap.retryAt
+	case errors.As(err, &login):
+		at = login.RestsUntil
+	case errors.As(err, &stream):
+		at = stream.StartsAt
+	case errors.As(err, &site):
+		at = site.Until
+	case errors.As(err, &pending):
+		at = pending.RetryAt
 	}
-	return refused.retryAt, !refused.retryAt.IsZero()
+	return at, !at.IsZero()
 }
 
 // inWords explains job for the log.

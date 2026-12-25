@@ -305,6 +305,7 @@ func (u *ui) printResult(w io.Writer, r app.Result) {
 	if key != "" {
 		_, _ = fmt.Fprintln(w, "           "+u.t("cli.hint", "text", u.t(key, "site", sanitize(app.SiteOf(r.URL)))))
 	}
+	u.printWhen(w, r)
 	u.printExtras(w, r)
 	if r.Status == app.StatusPlanned {
 		printMetadata(w, r.Metadata)

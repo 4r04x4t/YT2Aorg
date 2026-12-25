@@ -33,7 +33,8 @@ func guides() map[string]guide {
 				"Whenever YT2Aorg stops or pauses, it says three things: the cause, what you can do, and when it goes on\n" +
 				"by itself, or that it does not. You find them in all of these places:\n\n" +
 				"- `yt2aorg jobs list` explains the codes of its last column below the list, and `yt2aorg jobs show <id>` one job\n" +
-				"- `yt2aorg archive` and `yt2aorg jobs run`, with `--json` in the fields `cause`, `action` and `goes_on`\n" +
+				"- `yt2aorg archive` and `yt2aorg jobs run`, with `--json` in the fields `cause`, `action` and `goes_on`;\n" +
+				"  a run that could not begin explains it in `text`\n" +
 				"- the log on stderr, in the fields `reason`, `help` and `goes_on`\n" +
 				"- the web interface: the overview, the list and the page of the job\n" +
 				"- the Telegram bot: the message of the job and `/queue`\n" +
@@ -47,7 +48,8 @@ func guides() map[string]guide {
 				"| blocked or failed | not by itself; `yt2aorg jobs retry <id>` or a retry button tries it again |\n" +
 				"| skipped | not at all; when the reason is gone, add the link again |\n\n" +
 				"`yt2aorg archive`, `yt2aorg jobs run` and the notebook end when they cannot go on. Then nothing goes on by\n" +
-				"itself: run the same command, or the same step, again. Exit code 3 of these commands means that videos are left.",
+				"itself: run the same command, or the same step, again. Exit code 3 of these commands means that videos are left.\n" +
+				"An upload that archive.org has refused is sent again only after `yt2aorg jobs retry` with the job ID or the item identifier.",
 			reasons: "Every reason", reason: "What happened", server: "What you can do", notebook: "What you can do in Google Colab",
 			notHere: "does not happen there",
 			holds:   "When the whole queue stands still",
@@ -73,7 +75,8 @@ func guides() map[string]guide {
 				"Amikor a YT2Aorg leáll vagy szünetel, három dolgot mond meg: az okot, azt, hogy mit tehet Ön, és azt, hogy\n" +
 				"mikor folytatódik magától, vagy hogy nem folytatódik. Ezeken a helyeken találja meg:\n\n" +
 				"- a `yt2aorg jobs list` a lista alatt elmagyarázza az utolsó oszlop kódjait, a `yt2aorg jobs show <azonosító>` pedig egy feladatot\n" +
-				"- `yt2aorg archive` és `yt2aorg jobs run`, a `--json` kapcsolóval a `cause`, `action` és `goes_on` mezőben\n" +
+				"- `yt2aorg archive` és `yt2aorg jobs run`, a `--json` kapcsolóval a `cause`, `action` és `goes_on` mezőben;\n" +
+				"  ha a futás el sem kezdődhetett, a `text` mező magyarázza meg\n" +
 				"- a stderr kimenetre írt napló `reason`, `help` és `goes_on` mezője (angolul)\n" +
 				"- a webes felület: az áttekintés, a lista és a feladat oldala\n" +
 				"- a Telegram-bot: a feladat üzenete és a `/queue`\n" +
@@ -88,7 +91,8 @@ func guides() map[string]guide {
 				"| kihagyva | egyáltalán nem; ha az ok megszűnt, adja hozzá újra a hivatkozást |\n\n" +
 				"A `yt2aorg archive`, a `yt2aorg jobs run` és a jegyzetfüzet véget ér, ha nem tud továbbmenni. Ekkor semmi sem\n" +
 				"folytatódik magától: futtassa újra ugyanazt a parancsot vagy lépést. E parancsok 3-as kilépési kódja azt jelenti,\n" +
-				"hogy maradtak videók.",
+				"hogy maradtak videók. Amit az archive.org elutasított, azt a program csak akkor küldi el újra, ha lefuttatja a\n" +
+				"`yt2aorg jobs retry` parancsot a feladat vagy az elem azonosítójával.",
 			reasons: "Minden ok", reason: "Mi történt", server: "Mit tehet", notebook: "Mit tehet a Google Colabban",
 			notHere: "ott nem fordul elő",
 			holds:   "Ha az egész várólista áll",
@@ -117,7 +121,7 @@ func (g guide) page(texts Texts) string {
 	fmt.Fprintf(&out, "# %s\n\n%s\n\n## %s\n\n%s\n\n## %s\n\n%s\n\n", g.title, g.intro, g.when, g.whenText, g.holds, strings.Join(g.holdRows, "\n"))
 	fmt.Fprintf(&out, "## %s\n\n| | %s | %s | %s |\n|---|---|---|---|\n", g.reasons, g.reason, g.server, g.notebook)
 	cell := func(text string) string {
-		text = strings.NewReplacer("|", "\\|", "{site}", "<site>").Replace(strings.Join(strings.Fields(text), " "))
+		text = strings.NewReplacer("|", "\\|", "{site}", "<site>", "{id}", texts.text("stop.list.id", nil)).Replace(strings.Join(strings.Fields(text), " "))
 		// Outside of a command, a word in angle brackets would vanish.
 		parts := strings.Split(text, "`")
 		for i := 0; i < len(parts); i += 2 {

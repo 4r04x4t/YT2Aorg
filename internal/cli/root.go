@@ -74,6 +74,7 @@ func (u *ui) errorText(err error) string {
 		state  *jobStateError
 		paused *app.SitePausedError
 		failed *configError
+		ended  *runFailure
 	)
 	switch {
 	case errors.Is(err, errNoLinks):
@@ -88,6 +89,9 @@ func (u *ui) errorText(err error) string {
 		return u.pausedText(paused)
 	case errors.As(err, &failed):
 		return u.t("cli.error.config", "error", failed.Error())
+	}
+	if errors.As(err, &ended) {
+		return ended.text
 	}
 	return err.Error()
 }

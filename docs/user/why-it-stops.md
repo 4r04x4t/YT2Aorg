@@ -6,7 +6,8 @@ Whenever YT2Aorg stops or pauses, it says three things: the cause, what you can 
 by itself, or that it does not. You find them in all of these places:
 
 - `yt2aorg jobs list` explains the codes of its last column below the list, and `yt2aorg jobs show <id>` one job
-- `yt2aorg archive` and `yt2aorg jobs run`, with `--json` in the fields `cause`, `action` and `goes_on`
+- `yt2aorg archive` and `yt2aorg jobs run`, with `--json` in the fields `cause`, `action` and `goes_on`;
+  a run that could not begin explains it in `text`
 - the log on stderr, in the fields `reason`, `help` and `goes_on`
 - the web interface: the overview, the list and the page of the job
 - the Telegram bot: the message of the job and `/queue`
@@ -25,6 +26,7 @@ by itself, or that it does not. You find them in all of these places:
 
 `yt2aorg archive`, `yt2aorg jobs run` and the notebook end when they cannot go on. Then nothing goes on by
 itself: run the same command, or the same step, again. Exit code 3 of these commands means that videos are left.
+An upload that archive.org has refused is sent again only after `yt2aorg jobs retry` with the job ID or the item identifier.
 
 ## When the whole queue stands still
 

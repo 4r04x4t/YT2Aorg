@@ -39,6 +39,7 @@ ENDS = {
     "waits live_not_finished": [[end.waits_live]],
     "held archive_keys": [[end.held_archive_keys]],
     "refused": [[end.refused]],
+    "refused archive_access": [[end.refused]],
     "stopped": [[end.stopped]],
     "taken_over": [[drive.taken_over]],
 }

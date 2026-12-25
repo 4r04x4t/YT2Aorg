@@ -97,3 +97,20 @@ func TestAStoppedServerIsNamedInTheMessage(t *testing.T) {
 	job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "cancelled"}
 	wantText(t, bot.progressText("en", job), "Waiting in the queue", "The server was stopped", "goes on by itself")
 }
+
+// Nothing installs a missing program by itself, and the job stops after its last attempt.
+func TestAMissingProgramNeedsTheAdministrator(t *testing.T) {
+	t.Parallel()
+	bot, _, _ := newTestBot(t)
+	for lang, want := range map[string][]string{
+		"en": {"The administrator", "yt2aorg setup", "tries again by itself", "stops"},
+		"hu": {"A rendszergazda", "yt2aorg setup", "magától újrapróbálkozik", "megáll"},
+	} {
+		for _, wait := range []time.Duration{0, time.Hour} {
+			job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: "tool_missing", NotBefore: bot.now().Add(wait)}
+			text := bot.statusNote(lang, 1, job)
+			wantText(t, text, want...)
+			rejectText(t, text, "you do not have to do anything", "You do not have to do anything", "nincs teendője", "Nincs teendője")
+		}
+	}
+}

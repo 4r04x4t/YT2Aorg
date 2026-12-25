@@ -244,6 +244,9 @@ func (u *ui) nothingAdded(urls []string) error {
 // jobStart says when a job runs. The time of a past broadcast is the start of its
 // stream, which only decides about the order.
 func (u *ui) jobStart(job domain.Job) string {
+	if until, waits := app.ArchiveWait(job, time.Now()); waits {
+		return formatJobTime(until)
+	}
 	if job.State != domain.JobQueued {
 		return "-" // it runs, or it does not run again by itself
 	}

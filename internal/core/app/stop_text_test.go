@@ -244,3 +244,30 @@ func TestTheOverviewNamesEveryReason(t *testing.T) {
 		}
 	}
 }
+
+// A full disk is looked at every minute. The hold is explained once, not 1,440 times a day.
+func TestTheLogExplainsAHoldOnce(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	store := openDispatchStore(t, clock.now)
+	mustDispatchEnqueue(t, store, domain.Job{URL: link(1)})
+	var logs bytes.Buffer
+	d := explained(&Dispatcher{Store: store, Now: clock.now, RunnerFactory: runnerFactory(func(_ context.Context, url string) (Report, error) {
+		return Report{Results: []Result{{URL: url, Status: StatusBlocked, Err: domain.ErrDiskFull}}}, nil
+	})}, &logs)
+	for range 5 {
+		mustDispatch(t, d)
+		clock.advance(diskFullPause)
+	}
+	lines := logLines(t, &logs)
+	var told []map[string]any
+	for _, line := range lines {
+		if line["reason"] != nil {
+			told = append(told, line)
+		}
+	}
+	want := map[string]any{"msg": "the video queue is on hold", "reason": "cause disk_full", "help": "do queued"}
+	if len(told) != 1 || !hasFields(told[0], want) || told[0]["goes_on"] == nil {
+		t.Errorf("%d lines explain the hold, want one with %v:\n%s", len(told), want, logs.String())
+	}
+}

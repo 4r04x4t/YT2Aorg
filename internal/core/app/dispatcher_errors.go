@@ -67,7 +67,10 @@ func (d *Dispatcher) logJobState(job domain.Job, state domain.JobState) {
 	}
 	job.State = state
 	if state == domain.JobQueued && job.ErrorKind != "" {
-		args = append(append(args, "error_kind", job.ErrorKind), d.inWords(job)...)
+		args = append(args, "error_kind", job.ErrorKind)
+		if !holdsQueue(job.ErrorKind) { // tried again every minute; the line about the hold explains it once
+			args = append(args, d.inWords(job)...)
+		}
 	}
 	d.Logger.Info("job state changed", args...)
 }

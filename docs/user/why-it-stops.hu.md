@@ -6,7 +6,8 @@ Amikor a YT2Aorg leáll vagy szünetel, három dolgot mond meg: az okot, azt, ho
 mikor folytatódik magától, vagy hogy nem folytatódik. Ezeken a helyeken találja meg:
 
 - a `yt2aorg jobs list` a lista alatt elmagyarázza az utolsó oszlop kódjait, a `yt2aorg jobs show <azonosító>` pedig egy feladatot
-- `yt2aorg archive` és `yt2aorg jobs run`, a `--json` kapcsolóval a `cause`, `action` és `goes_on` mezőben
+- `yt2aorg archive` és `yt2aorg jobs run`, a `--json` kapcsolóval a `cause`, `action` és `goes_on` mezőben;
+  ha a futás el sem kezdődhetett, a `text` mező magyarázza meg
 - a stderr kimenetre írt napló `reason`, `help` és `goes_on` mezője (angolul)
 - a webes felület: az áttekintés, a lista és a feladat oldala
 - a Telegram-bot: a feladat üzenete és a `/queue`
@@ -25,7 +26,8 @@ mikor folytatódik magától, vagy hogy nem folytatódik. Ezeken a helyeken tal�
 
 A `yt2aorg archive`, a `yt2aorg jobs run` és a jegyzetfüzet véget ér, ha nem tud továbbmenni. Ekkor semmi sem
 folytatódik magától: futtassa újra ugyanazt a parancsot vagy lépést. E parancsok 3-as kilépési kódja azt jelenti,
-hogy maradtak videók.
+hogy maradtak videók. Amit az archive.org elutasított, azt a program csak akkor küldi el újra, ha lefuttatja a
+`yt2aorg jobs retry` parancsot a feladat vagy az elem azonosítójával.
 
 ## Ha az egész várólista áll
 

@@ -76,10 +76,12 @@ func (u *ui) printReport(w io.Writer, rep app.Report, plan twitchPlan, stopped b
 		u.printHowToGoOn(w, rep)
 	case len(left) > 0 && errors.Is(left[0].Err, domain.ErrBotCheck):
 		_, _ = fmt.Fprintln(w, "\n"+u.t("cli.go_on.bot_check"))
+	case len(left) > 0 && errors.Is(left[0].Err, domain.ErrArchiveSpam):
+		u.printLeft(w, rep)
 	case len(left) > 0:
 		_, _ = fmt.Fprintln(w, "\n"+u.t("cli.go_on.repaired"))
-		if _, known := app.DataCapResets(left[0].Err); known {
-			_, _ = fmt.Fprintln(w, u.blockNext(left[0].Err))
+		if _, known := app.EarliestTry(left[0].Err); known {
+			_, _ = fmt.Fprintln(w, u.stops().WithoutJob(left[0]).Next)
 		}
 	default:
 		u.printLeft(w, rep)

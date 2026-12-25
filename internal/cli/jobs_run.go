@@ -305,9 +305,9 @@ func (o runOutput) refused(err error) error {
 	switch {
 	case err == nil:
 	case !errors.As(err, &refusal):
-		o.failed(err)
+		return o.failed(err)
 	case o.json:
-		o.print(outputLine{Type: lineEnd, Status: refusal.status, Reason: refusal.reason, Text: refusal.text})
+		o.print(outputLine{Type: lineEnd, Status: refusal.status, Reason: refusal.reason, Text: refusal.text, Next: o.u.t("stop.when.command")})
 	}
 	return err
 }

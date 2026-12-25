@@ -106,7 +106,7 @@ func TestArchiveJSONNamesTheEnd(t *testing.T) {
 		"full disk":    {left(domain.ErrDiskFull), "held", "disk_full", "disk", 1},
 		"spam":         {left(domain.ErrArchiveSpam), "held", "archive_spam", "info@archive.org", 1},
 		"keys":         {left(domain.ErrArchiveKeys), "held", "archive_keys", "archive.org/account/s3.php", 1},
-		"collection":   {left(domain.ErrArchiveAccess), "refused", "archive_access", "change-collection", 1},
+		"collection":   {left(domain.ErrArchiveAccess), "refused", "archive_access", "--collection opensource_movies", 1},
 		"data cap":     {left(domain.ErrDataCap)[:1], "waits", "data_cap", "data_cap.limit", 0},
 		"one is gone":  {[]app.Result{{URL: vURL, Status: app.StatusBlocked, Err: domain.ErrUnavailable}}, "finished", "", "not archived: 1", 0},
 		"all archived": {[]app.Result{{URL: vURL, Status: app.StatusDone}}, "finished", "", "Nothing waits", 0},

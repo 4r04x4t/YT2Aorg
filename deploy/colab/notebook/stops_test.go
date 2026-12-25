@@ -111,3 +111,25 @@ print(why_ended({"status": "waits", "reason": "bot_check", "wait_seconds": 7200,
 		}
 	}
 }
+
+// A program that dies without a last word is a stop as well, and one end names one time.
+func TestTheNotebookExplainsASilentEnd(t *testing.T) {
+	const script = `
+silent = [node.value for node in ast.walk(ast.Module(body, [])) if isinstance(node, ast.Constant) and "{code}" in str(node.value)]
+print(silent[0].format(code=3))
+print(why_ended({"status": "waits", "reason": "site_unreachable", "wait_seconds": 7200, "cause": "Why.", "text": "x"}))
+collection = {"status": "refused", "cause": "Why.", "text": "x"}
+assert why_ended(collection) == why_ended({**collection, "reason": "archive_access"}), why_ended({**collection, "reason": "archive_access"})
+`
+	for language, want := range map[string][]string{
+		"en": {"code 3", "log.txt", "It does not go on by itself: run this step again.", "report it", "The earliest time to run this step again is in 2 hours 0 minutes."},
+		"hu": {"3 kóddal", "log.txt", "Magától nem folytatódik: futtassa újra ezt a lépést.", "jelentse", "Ezt a lépést legkorábban ennyi idő múlva futtassa újra: 2 óra 0 perc."},
+	} {
+		out := runCell(t, language, script)
+		for _, text := range want {
+			if !strings.Contains(out, text) {
+				t.Errorf("%s: the output lacks %q:\n%s", language, text, out)
+			}
+		}
+	}
+}

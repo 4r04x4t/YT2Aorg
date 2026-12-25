@@ -83,8 +83,8 @@ func (b *Bot) waitingText(lang string, viewer int64, job domain.Job) string {
 	case "data_cap", "session_rests":
 		args["step"] = b.t(lang, "bot.wait_"+job.ErrorKind)
 		return b.t(lang, "bot.wait_step", args)
-	case "needs_space":
-		args["step"] = b.t(lang, "bot.wait_needs_space")
+	case "needs_space", "tool_missing":
+		args["step"] = b.t(lang, "bot.wait_"+job.ErrorKind)
 		return b.t(lang, "bot.waiting_step", args)
 	// Waiting alone changes nothing, or the next run may end in front of an item
 	// that was left behind: both say what comes next.
@@ -117,6 +117,8 @@ func (b *Bot) statusNote(lang string, viewer int64, job domain.Job) string {
 	switch {
 	case b.waiting(job):
 		return b.waitingText(lang, viewer, job)
+	case job.State == domain.JobQueued && (job.ErrorKind == "needs_space" || job.ErrorKind == "tool_missing"):
+		return b.t(lang, "bot.wait_turn_step", map[string]string{"reason": b.reasonText(lang, job), "step": b.t(lang, "bot.wait_"+job.ErrorKind)})
 	case job.State == domain.JobQueued && job.ErrorKind != "":
 		return b.t(lang, "bot.wait_turn", map[string]string{"reason": b.reasonText(lang, job)})
 	case job.State == domain.JobNeedsSession:

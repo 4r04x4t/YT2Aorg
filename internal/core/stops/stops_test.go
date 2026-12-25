@@ -145,6 +145,8 @@ func ends() map[string][]string {
 		"server stopped":       {"stop.server", "stop.server_failed"},
 		"Colab session ended":  {"stop.notebook.limit", "stop.notebook.saved_off"},
 		"videos without a run": {"stop.end.problems", "stop.end.left"},
+		"end of a run":         {"stop.end.waits.cause", "stop.end.stopped.cause", "stop.end.taken_over.cause", "stop.end.taken_over.do", "stop.when.run_stopped"},
+		"waits behind a hold":  {"stop.hold.queue"},
 	}
 }
 

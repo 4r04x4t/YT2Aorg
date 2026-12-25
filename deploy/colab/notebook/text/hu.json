@@ -38,7 +38,7 @@
   "run.stopped_short": "Leállítva",
   "run.stopped": "Leállítva. Futtassa újra ezt a lépést, és ott folytatja, ahol abbahagyta.",
   "run.finished": "Befejezve",
-  "run.failed": "A program {code} kóddal ért véget, és nem írta ki az okát. Az üzeneteit a yt2aorg/log.txt fájl tartalmazza, a bal oldali fájlnézetben.",
+  "run.failed": "A program {code} kóddal ért véget, és nem írta ki az okát. Az üzeneteit a yt2aorg/log.txt fájl tartalmazza, a bal oldali fájlnézetben. Magától nem folytatódik: futtassa újra ezt a lépést. Ha ez nem segít, jelentse ezzel a fájllal együtt: https://github.com/4r04x4t/YT2Aorg/issues",
 
   "keys.title": "2. lépés: Az archive.org-kulcsok betöltése",
   "keys.what": "Beolvassa a két kulcsot a Colab *Titkos kulcsok* (Secrets) részéből, és megkérdezi az archive.org-ot, hogy érvényesek-e. Ha egy titok hiányzik, egy mező kéri be a kulcsot; amit oda ír, az rejtve marad, és nem lesz elmentve. A 4. lépés próbafutása kulcsok nélkül is működik.",

@@ -351,6 +351,9 @@ func (u *ui) jobHint(job domain.Job) string {
 	default:
 		return ""
 	}
+	if job.State == domain.JobQueued && !repairable(job.ErrorKind) {
+		return "" // the hint would ask for a retry, which a waiting job does not need
+	}
 	switch job.ErrorKind {
 	case "archive_access":
 		if !refusedCollection(job) {
@@ -371,11 +374,14 @@ func (u *ui) jobHint(job domain.Job) string {
 	case "age_restricted":
 		return u.loginHint("cli.hint.server_login", job)
 	case "live_interrupted":
-		if job.State != domain.JobQueued { // a queued one continues by itself
-			return u.t("cli.hint." + job.ErrorKind)
-		}
+		return u.t("cli.hint." + job.ErrorKind)
 	}
 	return ""
+}
+
+// repairable reports a problem that somebody can solve while a job waits.
+func repairable(kind string) bool {
+	return slices.Contains([]string{"archive_access", "archive_keys", "cookies_file", "disk_full", "needs_space"}, kind)
 }
 
 // refusedJob names the state of a job that cannot be retried or cancelled now;
@@ -499,7 +505,7 @@ func (u *ui) formatJobDetail(ctx context.Context, service JobService, job domain
 	if hint != "" {
 		detail += "\n" + u.t("cli.hint", "text", hint)
 	}
-	detail += u.stopDetail(job, hint, u.spamHold(ctx, service), time.Now())
+	detail += u.stopDetail(job, hint, u.holdOf(ctx, service, job), time.Now())
 	if job.State == domain.JobCancelled && job.Kind == domain.JobLive {
 		detail += "\n" + u.t("cli.jobs.cancelled_live", "id", sanitize(job.ID))
 	}

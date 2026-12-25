@@ -124,6 +124,10 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 - While archive.org's spam check holds the whole queue, the overview, every waiting job, `jobs list`, `/queue` and the log
   say so. Before, only the refused job did.
 - An upload that waits because archive.org is too busy says so everywhere, with the time of the next try.
+- The advice fits the place where it is read: a job that waits is not to be retried, `jobs run` promises nothing for the
+  time after its end, `archive` does not speak of jobs that it does not have, and both name the time of the next try when
+  it is known. `jobs show` says so when the full disk, the keys or the cookies file hold the whole queue.
+- While the server tries again every minute after such a problem, the log explains it once.
 - The web overview names the reasons for which jobs wait or have stopped.
 - The Colab notebook says for how long the session runs, and at the next start that the last one was cut off.
 Archiving:

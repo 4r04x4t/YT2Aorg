@@ -38,7 +38,7 @@
   "run.stopped_short": "Stopped",
   "run.stopped": "Stopped. Run this step again to go on where it ended.",
   "run.finished": "Finished",
-  "run.failed": "The program ended with code {code} and gave no reason. The file yt2aorg/log.txt in the folder view on the left holds its messages.",
+  "run.failed": "The program ended with code {code} and gave no reason. The file yt2aorg/log.txt in the folder view on the left holds its messages. It does not go on by itself: run this step again. If that does not help, report it with that file: https://github.com/4r04x4t/YT2Aorg/issues",
 
   "keys.title": "Step 2: Load your archive.org keys",
   "keys.what": "Reads the two keys from the *Secrets* of Colab and asks archive.org whether they are valid. When a secret is missing, a field asks for the key; what you type there is hidden and is not saved. A trial run in step 4 works without keys.",

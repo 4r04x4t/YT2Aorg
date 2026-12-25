@@ -14,6 +14,7 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/config"
 	"github.com/4r04x4t/YT2Aorg/internal/core/app"
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/stops"
 )
 
 // Types of an outputLine.
@@ -227,7 +228,7 @@ func (o runOutput) result(r app.Result, job *domain.Job) {
 		line.Reason, line.Hint = app.ErrorKind(r.Err), o.hint(r, job)
 		line.Detail = sanitize(r.Err.Error())
 		if !errors.Is(r.Err, domain.ErrAlreadyArchived) {
-			line.stopFields(o.u.stops(), domain.Job{URL: r.URL, ErrorKind: line.Reason}, o.resultNext(r, job, time.Now()))
+			line.explain(o.resultText(r, job, time.Now()))
 		}
 	}
 	if job != nil {
@@ -290,8 +291,8 @@ func (o runOutput) hint(r app.Result, job *domain.Job) string {
 	switch {
 	case key == "", job != nil && errors.Is(r.Err, app.ErrLiveNotFinished): // the job waits for the end of the stream
 		return ""
-	case job != nil && job.State == domain.JobQueued && errors.Is(r.Err, domain.ErrArchiveBusy):
-		return "" // the job tries again, so there is no command to run again
+	case job != nil && job.State == domain.JobQueued && !siteAsksForPause(r.Err) && !repairable(app.ErrorKind(r.Err)):
+		return "" // the job tries again, so there is nothing to retry
 	case job != nil && job.State == domain.JobNeedsSession:
 		return o.u.loginHint(key, *job)
 	}
@@ -310,7 +311,7 @@ func (o runOutput) waiting(next domain.Job, pause time.Duration) {
 		key = "cli.run.wait.bot_check"
 	}
 	cause := ""
-	if next.State == domain.JobQueued {
+	if next.State == domain.JobQueued && next.ErrorKind != "upload_pending" { // that text says it itself
 		cause = o.waitCause(next)
 	}
 	o.print(outputLine{
@@ -427,12 +428,12 @@ func (o runOutput) ended(rep app.QueueReport, now time.Time) {
 		key += "_" + rep.Problem
 	}
 	parts = append(parts, cause+o.u.t(key, "time", o.lengthText(pause), "left", strconv.Itoa(rep.Left.Videos), "id", sanitize(rep.Held)))
-	if kind := line.Reason; kind != "" && kind != app.ArchiveSpamKind {
-		job := domain.Job{URL: rep.Left.Next.URL, ErrorKind: kind}
-		line.stopFields(o.u.stops(), job, "")
-		if rep.End == app.QueueWaits && rep.Left.Next.URL != "" {
-			parts = append(parts, sentence(line.Action))
-		}
+	if rep.End == app.QueueRefused {
+		line.Reason = "archive_access"
+	}
+	line.explain(o.endText(rep, line.Reason, now))
+	if rep.End == app.QueueWaits && line.Reason != "" && rep.Left.Next.URL != "" {
+		parts = append(parts, stops.Sentence(line.Action))
 	}
 	if rep.Left.Streams > 0 {
 		parts = append(parts, o.u.t("cli.run.streams_left", "count", strconv.Itoa(rep.Left.Streams)))

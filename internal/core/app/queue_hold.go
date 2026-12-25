@@ -212,8 +212,10 @@ func (d *Dispatcher) admit() (filters []ports.LeaseFilter, try int) {
 func (d *Dispatcher) hold(ctx context.Context, job domain.Job, problem serverProblem) error {
 	first := d.queueHold().place(problem, d.now())
 	if first && d.Logger != nil {
-		d.Logger.Error("the video queue is on hold", "job_id", job.ID, "problem", problem.kind,
-			"repair", problem.repair, "retry_every", problem.pause.String())
+		args := []any{"job_id", job.ID, "problem", problem.kind, "repair", problem.repair, "retry_every", problem.pause.String()}
+		held := job
+		held.State = domain.JobQueued
+		d.Logger.Error("the video queue is on hold", append(args, d.inWords(held)...)...)
 	}
 	notBefore := job.NotBefore
 	if job.Kind == domain.JobLive {
