@@ -155,7 +155,7 @@ jobs:
           args: release --snapshot --clean --skip=publish
       - name: Lint the installer, the service scripts and the release check
         if: runner.os == 'Linux'
-        run: shellcheck -s sh deploy/get.sh deploy/install.sh deploy/freebsd/yt2aorg deploy/openrc/yt2aorg scripts/release-check.sh
+        run: shellcheck -s sh deploy/get.sh deploy/install.sh deploy/freebsd/yt2aorg deploy/openrc/yt2aorg scripts/release-check.sh scripts/server-bundle.sh
       - name: Install, run and uninstall (sh)
         if: runner.os != 'Windows'
         shell: bash

@@ -260,22 +260,19 @@ Ha a régi program ezt írja ki: `job database version 15 is newer than this bin
 
 ## Ha telepített szolgáltatásként fut
 
-A telepítő mindezt elvégzi, csak a megfelelő pillanatot nem találja meg. Várja meg, amíg nem fut feltöltés; az
-[install-script.md](install-script.md#commands-for-the-service) oldal (angolul) megmutatja, hogyan futtathatja a `jobs list`
-parancsot a szolgáltatás nevében. Ezután állítsa le a szolgáltatást, mentse el a mappáját, és futtassa újra a telepítőt:
+Futtassa újra a telepítőt. Megvárja a megfelelő pillanatot, mentést készít, és újraindítja a szolgáltatást. Hogy pontosan mit tesz,
+és hogyan térhet vissza, azt [A kiszolgáló gondozása](server-care.hu.md#frissítés) oldal írja le:
 
 ```bash
-sudo systemctl stop yt2aorg
-sudo tar -C /var/lib/yt2aorg --exclude=./work -czf /root/yt2aorg-backup.tar.gz .
-curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service
+curl -fsSL https://raw.githubusercontent.com/4r04x4t/YT2Aorg/main/deploy/get.sh | sudo sh -s -- --service --wait
 ```
 
-A várólista addig áll, amíg a program elkészül, ez 5–15 perc. A telepítő a végén elindítja a szolgáltatást.
+A kiszolgáló tovább dolgozik, amíg az új program elkészül, ez 5–15 perc, és csak az újraindítás idejére áll le.
 
 ## Innen a szolgáltatásig
 
-A szolgáltatásnak saját fiókja és saját mappája van, ezért üres várólistával kezd. A telepítését, valamint a kulcsok, a
-beállítások, a feladatok és a csatornák átvitelét
-[a webes felület útmutatója](../user/web-interface.hu.md#kezi-inditas-utan) írja le. Az ottani parancsok a
+A szolgáltatásnak saját fiókja és saját mappája van, ezért üres várólistával kezd. A telepítését, valamint a kulcsok és a
+beállítások átvitelét [a webes felület útmutatója](../user/web-interface.hu.md#kezi-inditas-utan) írja le. A feladatok, a
+csatornák és az elutasított feltöltések [egyetlen kapcsolóval átköltöznek](server-care.hu.md#átköltözés-régi-kiszolgálóról). Az ottani parancsok a
 `$HOME/.local/share/yt2aorg` mappából másolnak; ha a kiszolgálója a `YT2AORG_HOME` változót használta, azt a mappát írja a
 helyére. Akkor végezze el, amikor sem feltöltés, sem felvétel nem fut, és utána ne indítsa el újra a régi kiszolgálót.

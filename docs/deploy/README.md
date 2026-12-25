@@ -11,6 +11,7 @@ native service definitions.
 | [One command](install-script.md#one-command) (`get.sh`) on Linux, macOS, FreeBSD | Installs missing system packages, gets the newest release or builds the program from source, and hands over to `install.sh` |
 | [Install script](install-script.md#what-the-other-scripts-do) (`install.sh`, `install.ps1`) on Linux, macOS, FreeBSD, Windows | Downloads a release archive and verifies its SHA-256 checksum, or takes a program built from source; installs it, then runs `yt2aorg setup` (yt-dlp, Deno, keys) unless told not to |
 | [Self-hosted server](server.md) on systemd, OpenRC, FreeBSD `rc.d`, launchd and Windows SCM | Installs and starts `yt2aorg serve` with an owner-only state directory and restart policy |
+| [Looking after a server](server-care.md) ([magyarul](server-care.hu.md)) on Linux | Installs from a folder without a release, moves an old server, backs up before an update, goes back, makes a file for developers without secrets, and removes everything |
 | [Google Colab notebook](colab.md), English and Hungarian | Archives smaller lists from the browser, on a computer that Google lends for a few hours. Installs YT2Aorg with `get.sh`, takes the keys from Colab Secrets, shows a plan first, and goes on after a lost session |
 | [Upgrading a server](upgrade.md) ([magyarul](upgrade.hu.md)) | From a server that runs an older version to this one: backup, order, going back |
 | Release archives (GoReleaser) | `tar.gz` for Linux, macOS and FreeBSD, `zip` for Windows, amd64 and arm64, with `checksums.txt` |

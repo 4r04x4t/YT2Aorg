@@ -190,7 +190,8 @@ adatok a saját felhasználója mappájában maradtak, ez általában a `~/.loca
 
 - **Kulcsok:** adja meg őket újra az oldalon.
 - **Webhelyek bejelentkezései:** mentse el őket újra, mert csak a régi mappában lévő titkos kulccsal nyithatók meg.
-- **Várólista és csatornák:** adja hozzá őket újra, vagy másolja át. Várja meg, amíg nem fut feltöltés, majd állítsa le a
+- **Várólista és csatornák:** a telepítő a `--take-over` kapcsolóval [átveszi őket](../deploy/server-care.hu.md#átköltözés-régi-kiszolgálóról),
+  az archive.org által elutasított feltöltésekkel együtt. Kézzel is átmásolhatja: várja meg, amíg nem fut feltöltés, majd állítsa le a
   Ctrl+C billentyűkkel a kézzel indított kiszolgálót. **Ez felülírja, ami a szolgáltatás várólistáján most van:**
 
   ```bash

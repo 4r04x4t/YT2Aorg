@@ -84,6 +84,7 @@ func Deps(sys System, info buildinfo.Info) cli.Deps {
 		WebLogin:     w.webLogin,
 
 		ServiceCommand: w.serviceCommand,
+		Care:           serverCare{w},
 	}
 }
 

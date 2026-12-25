@@ -181,7 +181,8 @@ still in the folder of your user, normally `~/.local/share/yt2aorg`.
 
 - **Keys:** enter them again on the page.
 - **Logins of websites:** save them again, because they can only be opened with the secret key in the old folder.
-- **Queue and channels:** add them again, or copy them. Wait until no upload runs, then stop the server that you
+- **Queue and channels:** the installer [takes them over](../deploy/server-care.md#move-from-an-old-server) with
+  `--take-over`, together with the uploads that archive.org refused. Or copy them by hand. Wait until no upload runs, then stop the server that you
   started by hand with Ctrl+C. **This replaces what the service has in its queue by now:**
 
   ```bash

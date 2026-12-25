@@ -9,7 +9,7 @@ GORELEASER    := go run github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION
 GOBIN         := $(shell go env GOPATH)/bin
 
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover check hooks snapshot tidy web web-check release-check
+.PHONY: help build fmt lint test cover check hooks snapshot server-bundle tidy web web-check release-check
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -42,6 +42,11 @@ hooks: ## Install the git hooks (lefthook)
 snapshot: ## Build release artifacts locally without publishing
 	$(GORELEASER) check
 	$(GORELEASER) build --snapshot --clean
+
+SERVER_BUNDLE ?= $(HOME)/.local/share/yt2aorg-work/port4/server-bundle
+
+server-bundle: ## Build a folder that installs a server without a release (SERVER_BUNDLE=dir)
+	sh scripts/server-bundle.sh "$(SERVER_BUNDLE)"
 
 web: ## Build the web interface into the Go package that embeds it
 	cd web && npm ci --ignore-scripts && npm run build
