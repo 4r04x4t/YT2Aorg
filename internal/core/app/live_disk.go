@@ -82,6 +82,7 @@ func (d *LiveDisk) claim(
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-wait:
+		case <-time.After(d.interval): // a hold may have begun
 		}
 	}
 }

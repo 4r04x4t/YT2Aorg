@@ -354,3 +354,43 @@ func TestNoStreamWaitsForRoomDuringAHold(t *testing.T) {
 		t.Fatalf("report = %+v, %v", report, err)
 	}
 }
+
+// A stream that waits for room when a hold begins must notice it.
+func TestAHoldEndsTheWaitForRoom(t *testing.T) {
+	archiver, _ := liveDisk(1_250, 1_000, 0)
+	disk := archiver.LiveDisk()
+	disk.interval = time.Millisecond
+	first, err := disk.claim(t.Context(), t.TempDir(), domain.Info{}, testSegment, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.release()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	looks := 0
+	_, err = disk.claim(ctx, t.TempDir(), domain.Info{}, testSegment, func() bool { looks++; return looks > 3 })
+	if !errors.Is(err, domain.ErrNeedsSpace) {
+		t.Errorf("err = %v after %d looks", err, looks)
+	}
+}
+
+// A refusal that is not the spam check holds nothing else, so a full disk uses up attempts
+// as before.
+func TestARefusedStreamWithoutRoomDoesNotWaitForEver(t *testing.T) {
+	b := newLiveBench(t)
+	archiver, disk := liveDisk(10_000, 1_000, 0)
+	b.limit(archiver)
+	b.archive.fails["upload"] = []error{domain.ErrArchiveRefused}
+	b.adjust = func(a *LiveArchiver) { a.Holds = b.store }
+	b.recorder.plays(untilStopped(func(r *recording) {
+		if err := r.deliver(1, "one"); err != nil {
+			t.Error(err)
+		}
+		disk.free.Store(999)
+	}))
+	result := b.run(Options{})
+	b.want(result, StatusFailed, domain.ErrNeedsSpace)
+	if errors.Is(result.Err, domain.ErrUploadsHeld) {
+		t.Errorf("err = %v", result.Err)
+	}
+}

@@ -367,7 +367,7 @@ func (r *liveRun) giveUp(ctx context.Context, err error) Result {
 			return r.fail(publishErr)
 		} else if publishErr != nil {
 			r.warn(publishErr)
-			if errors.Is(err, domain.ErrNeedsSpace) && holdsBack(publishErr) {
+			if errors.Is(err, domain.ErrNeedsSpace) && holdsBack(r.sendable(ctx)) {
 				// Not the stream is at fault, and no upload makes room.
 				err = fmt.Errorf("%w: %w", errHeldNoRoom, err)
 			}
