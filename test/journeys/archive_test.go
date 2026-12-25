@@ -73,7 +73,7 @@ type heldUpload struct {
 
 func newArchive() *archive { return &archive{items: map[string]*item{}} }
 
-// holdUpload stops the next upload of a media file half way. Receive from
+// holdUpload stops the next upload of a media file on its way. Receive from
 // arrived to wait for it and close release to let it continue.
 func (a *archive) holdUpload() *heldUpload { return a.holdUploadOf("") }
 
@@ -263,12 +263,22 @@ func (a *archive) refusal(r *http.Request, id string) *s3Problem {
 	}
 }
 
-// readHeld reads the body. It pauses in the middle when the upload is held.
+// swallowed is more than the buffers of a connection take. The program has handed over the
+// whole of a smaller file while archive.org has read half of it, and the rest arrives
+// even when the program is killed. That is holdAnswer, not an upload that broke off.
+const swallowed = 4 << 20
+
+// readHeld reads the body. It pauses after the first megabyte when the upload is held, and before the
+// beginning of a small file: the program waits for the answer to its headers.
 func readHeld(r *http.Request, held *heldUpload) ([]byte, error) {
 	if held == nil || held.whole {
 		return readAll(r.Body, nil)
 	}
-	first, err := readAll(io.LimitReader(r.Body, r.ContentLength/2), nil)
+	before := int64(1 << 20)
+	if r.ContentLength < swallowed {
+		before = 0
+	}
+	first, err := readAll(io.LimitReader(r.Body, before), nil)
 	if err != nil {
 		return first, err
 	}

@@ -146,7 +146,7 @@ func TestArchiveBesideTheServer(t *testing.T) {
 	})
 }
 
-// awaitUpload waits until half of the video file is on archive.org.
+// awaitUpload waits until the upload is held, see holdUpload.
 func (w *world) awaitUpload(held *heldUpload, program *process) {
 	w.t.Helper()
 	select {

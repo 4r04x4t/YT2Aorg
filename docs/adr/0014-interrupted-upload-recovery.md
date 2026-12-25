@@ -57,8 +57,12 @@ moment. The next run could send the same file twice. Three designs were compared
 | Before the last bytes, which are sent only when the note is on the disk | Never sent twice. If the program dies between the note and the last bytes, the job waits for a file that did not arrive |
 
 The third one is used, because a needless question to the owner can be answered and a second upload cannot be taken
-back. The moment is as long as one write to the disk, once for each file. A small file is sent in one piece, so for it
-the note comes before the first byte.
+back. A small file is sent in one piece, so for it the note comes before the first byte.
+
+"Given to the connection" is not "arrived": the system keeps the last bytes, up to some megabytes, until the network has
+taken them. It still sends them when the program is killed, so then the file arrives and the job goes on by itself. When the
+computer loses its power or the connection breaks in these last seconds, they are lost, and the job waits for a file that
+will not come. That is the price of the rule, and the owner's retry ends it.
 
 - A file with this note counts like an accepted one: the next run waits for the listing without using up an attempt, and
   after 24 hours (a recording: 12 hours) the job is blocked as `upload_unlisted`. Only the owner's retry sends it again.
@@ -66,7 +70,7 @@ the note comes before the first byte.
   in front of archive.org says that it got no answer (502 and 504), the client does not repeat the request.
 - Every other answer than success says that archive.org does not have the file. The note is removed, and the request may be
   repeated as before. That includes 500: it is the archive's own answer.
-- A program that is killed before that, in the middle of a file, leaves no note. The next run sends the file without
+- An upload that ends before that, in the middle of a file, leaves no note. The next run sends the file without
   waiting, because archive.org stores nothing without the last byte.
 - A recording keeps the note in its state file, for segments and for side files.
 - A side file that the item already lists with the same content is not sent once more when an unfinished item is
