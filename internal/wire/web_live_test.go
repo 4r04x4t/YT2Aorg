@@ -204,7 +204,11 @@ func TestLostToolComesBackByItself(t *testing.T) {
 	defer cancel()
 	program := filepath.Join(s.paths.Bin, "yt-dlp")
 	missing := func() string { return s.setup("GET", "/api/v1/setup") }
-	waitUntil(ctx, t, s.done, func() bool { return missing() == "" })
+	// Until the first look has ended, the page lists nothing and is not ready.
+	waitUntil(ctx, t, s.done, func() bool {
+		var page setupAnswer
+		return s.call("GET", "/api/v1/setup", nil, &page) == http.StatusOK && page.Ready
+	})
 	wantErr(t, "lose yt-dlp", os.Rename(program, program+".away"), nil)
 	wantEqual(t, "missing after a look", s.setup("POST", "/api/v1/setup/check"), "ytdlp")
 	link := map[string]string{"text": "https://www.youtube.com/watch?v=aaaaaaaaaaa"}
