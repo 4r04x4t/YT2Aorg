@@ -67,7 +67,7 @@ func (c *fakeCare) Support(_ context.Context, _ config.Config, problem error, _ 
 	return errors.Join(c.err, err, c.read(in))
 }
 
-func (c *fakeCare) Prepare(config.Paths) (bool, error)       { return c.created, c.err }
+func (c *fakeCare) Prepare(config.Paths) (bool, error)      { return c.created, c.err }
 func (c *fakeCare) HasBot(config.Config, config.Paths) bool { return c.hasBot }
 func (c *fakeCare) SaveBot(_ config.Config, _ config.Paths, token string, admin int64) error {
 	c.token, c.admin = token, admin

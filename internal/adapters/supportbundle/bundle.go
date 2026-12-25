@@ -36,7 +36,7 @@ func Pack(parts []Part, scrubber *Scrubber, now time.Time) ([]byte, error) {
 	archive := tar.NewWriter(compressed)
 	for _, part := range parts {
 		header := &tar.Header{
-			Typeflag: tar.TypeReg, Name: path.Join(Folder, part.Name), Mode: 0o600, Size: int64(len(part.Text)), ModTime: now,
+			Typeflag: tar.TypeReg, Name: path.Join(Folder, part.Name), Mode: 0o600, Size: int64(len(part.Text)), ModTime: now.Truncate(time.Second),
 		}
 		if err := archive.WriteHeader(header); err != nil {
 			return nil, fmt.Errorf("pack %s: %w", part.Name, err)

@@ -78,6 +78,9 @@ func TestScrubberRemovesWhatLooksPrivate(t *testing.T) {
 			t.Errorf("%q became %q", text, out)
 		}
 	}
+	if out := testScrubber().Figures("MemoryPeak=18900000000 user 424242"); out != "MemoryPeak=18900000000 user <number>" {
+		t.Errorf("figures: %q", out)
+	}
 	const keep = "job 0123456789abcdef0123456789abcdef failed after 3 tries: 503 Slow Down on 127.0.0.1:8091 at 12:30:06 /var/lib/yt2aorg/work"
 	if out := testScrubber().Text(keep); out != keep {
 		t.Errorf("useful words are gone: %q", out)

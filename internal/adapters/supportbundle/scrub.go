@@ -133,6 +133,10 @@ const longNumber = 8
 // Text cleans text of any kind.
 func (s *Scrubber) Text(text string) string { return s.clean(text, true) }
 
+// Figures cleans text in which long numbers are sizes and counts, such as the output of
+// df. Known IDs are removed all the same.
+func (s *Scrubber) Figures(text string) string { return s.clean(text, false) }
+
 // clean removes everything known and everything that looks private. Long numbers stay
 // where they are known to be a size or a count.
 func (s *Scrubber) clean(text string, longNumbers bool) string {

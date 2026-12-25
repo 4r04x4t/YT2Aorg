@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"path"
 	"runtime"
 	"slices"
 	"strconv"
@@ -55,12 +56,12 @@ func (c serverCare) Support(
 	scrubber := supportbundle.NewScrubber(known)
 	parts := []supportbundle.Part{
 		{Name: "versions.txt", Text: scrubber.Text(c.versions(ctx, cfg, paths))},
-		{Name: "state.txt", Text: scrubber.Text(c.state(ctx, cfg, paths, damaged))},
+		{Name: "state.txt", Text: scrubber.Figures(c.state(ctx, cfg, paths, damaged))},
 		{Name: "problems.txt", Text: scrubber.Log(problemLines(texts.Problems))},
 		{Name: "settings.txt", Text: scrubber.Text(settingLines(cfg, problem))},
 	}
 	for name, clean := range map[string]func(string) string{
-		partJournal: scrubber.Log, partUnit: scrubber.Unit, partService: scrubber.Text, partSystem: scrubber.Text,
+		partJournal: scrubber.Log, partUnit: scrubber.Unit, partService: scrubber.Figures, partSystem: scrubber.Figures,
 	} {
 		if text := collected[name]; text != "" {
 			parts = append(parts, supportbundle.Part{Name: name, Text: clean(text)})
@@ -212,6 +213,9 @@ func (w *wiring) knownSecrets(
 	cfg config.Config, paths config.Paths, texts sqlstore.PrivateTexts, names []string,
 ) (supportbundle.Known, error) {
 	known := supportbundle.Known{Private: append(names, texts.Texts...), Numbers: texts.Numbers}
+	for _, text := range texts.Texts {
+		known.Private = append(known.Private, videoNames(text)...)
+	}
 	known.Secrets = append(known.Secrets, texts.Sealed...)
 	// Everybody may know these, and developers need them.
 	known.Private = slices.DeleteFunc(known.Private, func(text string) bool {
@@ -236,6 +240,30 @@ func (w *wiring) knownSecrets(
 	}
 	err := w.fileSecrets(cfg, paths, texts.Sealed, &known)
 	return known, err
+}
+
+// videoNames returns the ID of a video in its link or in the name of its item. Messages
+// name files after it alone.
+func videoNames(text string) (names []string) {
+	candidates := []string{}
+	if parsed, err := url.Parse(text); err == nil && parsed.Host != "" {
+		candidates = append(candidates, path.Base(parsed.Path))
+		for _, values := range parsed.Query() {
+			candidates = append(candidates, values...)
+		}
+	}
+	for _, candidate := range slices.Clone(append(candidates, text)) {
+		if _, id, found := strings.Cut(candidate, "-"); found && !strings.ContainsAny(id, " /") {
+			candidates = append(candidates, id)
+		}
+	}
+	for _, candidate := range candidates {
+		// Ordinary words, such as "videos" at the end of a link, stay readable.
+		if strings.ContainsAny(candidate, "0123456789") || strings.ToLower(candidate) != candidate {
+			names = append(names, candidate)
+		}
+	}
+	return names
 }
 
 func hostOf(address string) string {

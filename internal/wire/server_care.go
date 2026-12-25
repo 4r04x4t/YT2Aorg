@@ -138,6 +138,9 @@ rate_limit:
 
 // Prepare implements cli.ServerCare.
 func (c serverCare) Prepare(paths config.Paths) (created bool, err error) {
+	if _, err := os.Lstat(filepath.Join(paths.Data, queueFile)); err == nil {
+		return false, nil // no new server, and its owner did not ask for other pauses
+	}
 	path := paths.ConfigFile()
 	if err := ensureDirs(filepath.Dir(path)); err != nil {
 		return false, err

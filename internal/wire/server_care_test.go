@@ -140,6 +140,12 @@ func TestPrepareNeverChangesSettings(t *testing.T) {
 			t.Errorf("created = %v, %v", created, err)
 		}
 	}
+	// A server that works already keeps its pace.
+	used := newCareServer(t)
+	used.fill()
+	if created, err := used.care.Prepare(used.paths); err != nil || created {
+		t.Errorf("a server in use got settings: %v, %v", created, err)
+	}
 	cfg, warning, err := config.Load(s.paths.ConfigFile())
 	if err != nil || warning != "" || cfg.RateLimit.SleepMin.Std().Minutes() != 3 || cfg.RateLimit.SleepMax.Std().Minutes() != 6 {
 		t.Errorf("%+v %q %v", cfg.RateLimit, warning, err)
@@ -354,12 +360,13 @@ func TestSupportHoldsNoSecretFromAnyPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.fill(
+		`INSERT INTO sent_uploads VALUES ('youtube-aB3dE5gH7jK', '{}', '')`,
 		careJob("one", "failed", `{"meta":{"title":["Holiday at home"]}}`, "unknown", `upload of Holiday at home: LOW `+fakeAccess+`:`+fakeSecret),
 		`INSERT INTO cookie_sessions (id, name, site, user_id, secret, created_at, updated_at) VALUES ('s', 'my login', 'video.example', 0, '`+sealed+`', '', '')`,
 	)
 	private := []string{
 		fakeAccess, fakeSecret, fakeToken, "AAothertokenothertokenothertoken", fakeCookie, fakeMail, "owner.of.this", "theowner", "7999999999", "7123456789",
-		"collection_of_mine", "proxypass", "proxyuser", "proxy.example", "Holiday at home", "https://video.example/watch/one", "item-of-one", "myserver", "kovacs", sealed,
+		"collection_of_mine", "proxypass", "proxyuser", "proxy.example", "Holiday at home", "https://video.example/watch/one", "item-of-one", "myserver", "kovacs", "aB3dE5gH7jK", sealed,
 	}
 	journal := "2026-12-25T12:00:00+0000 yt2aorg[7]: free words\n"
 	for _, value := range private {
@@ -395,6 +402,22 @@ func TestSupportHoldsNoSecretFromAnyPlace(t *testing.T) {
 	}
 	if again, err := s.care.Overview(t.Context(), s.cfg, s.paths); err != nil || again.Jobs[domain.JobFailed] != 1 {
 		t.Errorf("%+v, %v", again, err)
+	}
+}
+
+func TestVideoNames(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string][]string{
+		"https://www.youtube.com/watch?v=aB3dE5gH7jK": {"aB3dE5gH7jK"},
+		"https://www.twitch.tv/videos/2212345678":     {"2212345678"},
+		"https://www.youtube.com/@somebody/videos":    nil,
+		"youtube-aB3dE5gH7jK":                         {"aB3dE5gH7jK"},
+		"A title - with 3 words":                      nil,
+	} {
+		if got := videoNames(text); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", text, got, want)
+		}
 	}
 }
 
