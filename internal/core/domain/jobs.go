@@ -64,6 +64,10 @@ type JobOptions struct {
 	// OwnItem is the identifier of an existing item that the user declared their
 	// own, so that this job may complete it; "" when there is none.
 	OwnItem string `json:"own_item,omitempty"`
+	// Unfinished is the item that the job had begun when archive.org refused
+	// its upload, noted at a retry of a job without a record of that upload.
+	// While it holds a video and no info.json, it is not taken for archived.
+	Unfinished string `json:"unfinished,omitempty"`
 	// Resend is when the user last asked to send again what archive.org had
 	// accepted and never listed. A live job sends nothing that was accepted
 	// later; a video job notes it in Upload instead.

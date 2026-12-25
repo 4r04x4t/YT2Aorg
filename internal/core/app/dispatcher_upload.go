@@ -16,7 +16,7 @@ const uploadPendingKind = "upload_pending"
 // stores a change of the job under the job's lease, so it fails as soon as
 // another worker owns the job, and then no further file is sent.
 func (d *Dispatcher) uploadProof(job domain.Job, save func(context.Context, domain.UploadJournal) error) *UploadProof {
-	proof := &UploadProof{OwnItem: job.Options.OwnItem, Save: save, Now: d.now}
+	proof := &UploadProof{OwnItem: job.Options.OwnItem, Unfinished: job.Options.Unfinished, Save: save, Now: d.now}
 	if job.Options.Upload != nil {
 		proof.Journal = *job.Options.Upload
 	}
@@ -84,6 +84,7 @@ func (d *Dispatcher) awaitArchive(ctx context.Context, job domain.Job, result Re
 // keepUploadProof returns options with the evidence of the options they
 // replace. Whoever changes a job's options does not know about its uploads.
 func keepUploadProof(options, replaced domain.JobOptions) domain.JobOptions {
-	options.Upload, options.OwnItem, options.Resend = replaced.Upload, replaced.OwnItem, replaced.Resend
+	options.Upload, options.OwnItem = replaced.Upload, replaced.OwnItem
+	options.Resend, options.Unfinished = replaced.Resend, replaced.Unfinished
 	return options
 }

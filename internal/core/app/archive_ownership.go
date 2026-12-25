@@ -21,6 +21,8 @@ type UploadProof struct {
 	Journal domain.UploadJournal
 	// OwnItem is an item that the user declared their own for this job.
 	OwnItem string
+	// Unfinished is an item that the job began and left without a journal.
+	Unfinished string
 	// Save stores the journal with the job. It must fail when the job no longer
 	// belongs to this worker, because a file is sent right after it. An empty
 	// journal means that the file is not in the journal.
@@ -96,6 +98,15 @@ func (p *UploadProof) recall(res *Result) {
 // claims reports whether the user declared the item their own.
 func (p *UploadProof) claims(identifier string) bool {
 	return p != nil && p.OwnItem != "" && p.OwnItem == identifier
+}
+
+// leftUnfinished reports an item that the job began and that still lacks the
+// file saying what the video is.
+func (p *UploadProof) leftUnfinished(existing domain.ExistingItem) bool {
+	return p != nil && p.Unfinished == existing.Identifier && existing.HasMedia &&
+		!slices.ContainsFunc(existing.Originals, func(file domain.ArchivedFile) bool {
+			return strings.HasSuffix(file.Name, ".info.json")
+		})
 }
 
 // sentTo reports whether the journal is about the item.

@@ -203,7 +203,7 @@ func checkName(items ItemFactory, info domain.Info) error {
 
 func checkExistingOwnership(existing domain.ExistingItem, opts Options) error {
 	unverified := opts.UnverifiedItemIdentifier != "" && existing.Identifier == opts.UnverifiedItemIdentifier
-	if unverified && !opts.Proof.claims(existing.Identifier) {
+	if (unverified || opts.Proof.leftUnfinished(existing)) && !opts.Proof.claims(existing.Identifier) {
 		return fmt.Errorf("%w: %s", domain.ErrItemOwnershipUnverified, itemURL(existing.Identifier))
 	}
 	return nil

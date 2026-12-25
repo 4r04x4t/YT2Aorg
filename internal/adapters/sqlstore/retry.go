@@ -66,15 +66,20 @@ func (s *Store) RetryOwnItem(ctx context.Context, id, identifier string, notBefo
 // retryUpload tells the job's record of its upload that the user wants another
 // attempt. resend is when the user asked for it after the job had stopped for a
 // file that the archive accepted and never listed, else the zero time: it is the
-// only way such a file is sent again.
-func retryUpload(ctx context.Context, tx *sql.Tx, id string, state domain.JobState, resend time.Time) error {
+// only way such a file is sent again. unfinished is the item of a refused
+// upload, which a job without a record must not forget with its identifier.
+func retryUpload(
+	ctx context.Context, tx *sql.Tx, id string, state domain.JobState, resend time.Time, unfinished string,
+) error {
 	return changeOptions(ctx, tx, id, func(options *domain.JobOptions) bool {
 		if !resend.IsZero() {
 			options.Resend = resend
 		}
 		if options.Upload == nil {
-			return !resend.IsZero()
-			return false
+			if unfinished != "" {
+				options.Unfinished = unfinished
+			}
+			return unfinished != "" || !resend.IsZero()
 		}
 		journal := options.Upload.Retried(state == domain.JobDone || !resend.IsZero())
 		options.Upload = &journal
@@ -128,8 +133,9 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 		return fmt.Errorf("retry job: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var url, state, kind string
-	if err := tx.QueryRowContext(ctx, `SELECT url, state, error_kind FROM jobs WHERE id = ?`, id).Scan(&url, &state, &kind); err != nil {
+	var url, state, kind, identifier string
+	if err := tx.QueryRowContext(ctx, `SELECT url, state, error_kind, identifier FROM jobs WHERE id = ?`, id).
+		Scan(&url, &state, &kind, &identifier); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			_ = tx.Rollback()
 			// id may name the item of a refusal that has no job.
@@ -158,7 +164,11 @@ func (s *Store) retry(ctx context.Context, id string, notBefore time.Time, prepa
 	if kind == "upload_unlisted" {
 		resend = now
 	}
-	if err := retryUpload(ctx, tx, id, domain.JobState(state), resend); err != nil {
+	var unfinishedItem string
+	if kind == "archive_spam" || kind == "archive_refused" {
+		unfinishedItem = identifier
+	}
+	if err := retryUpload(ctx, tx, id, domain.JobState(state), resend, unfinishedItem); err != nil {
 		return fmt.Errorf("retry job: %w", err)
 	}
 	if prepare != nil {
