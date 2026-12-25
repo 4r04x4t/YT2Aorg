@@ -57,6 +57,33 @@ func refuseFile(fake *fakeIA, suffix string, times int, answer func(http.Respons
 
 const forever = 1 << 30
 
+// answerPuts makes fake answer the PUTs of a file by answers, one after the
+// other; the last one repeats. A nil answer stores the file.
+func answerPuts(fake *fakeIA, answers []func(http.ResponseWriter)) {
+	fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+		answer := answers[min(attempt, len(answers))-1]
+		if answer == nil {
+			return false
+		}
+		answer(w)
+		return true
+	}
+}
+
+// sentPuts returns how many PUTs of the named file of item reached fake.
+func sentPuts(fake *fakeIA, item domain.Item, name string) int {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return fake.attempts["/"+item.Identifier+"/"+name]
+}
+
+// do sends the request built by build the way an upload is sent, but without
+// the charge of retries: it waits out a busy archive as the policy says. The
+// tests of the retry rules send through it.
+func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
+	return c.doAttempts(ctx, exchange{build: build, patient: true})
+}
+
 func TestDefaultRetryPolicyIsPatient(t *testing.T) {
 	want := RetryPolicy{
 		MaxAttempts: 8, BaseDelay: 2 * time.Second, MaxDelay: 2 * time.Minute,
@@ -263,45 +290,70 @@ func TestZeroBusyPatienceCountsBusyAnswers(t *testing.T) {
 	}
 }
 
-// TestOnlyOtherFailuresUseUpAttempts checks that busy answers are not counted
-// against MaxAttempts while internal server errors still are.
+// TestOnlyOtherFailuresUseUpAttempts checks, on the way that uploads take,
+// that busy answers are not counted against MaxAttempts while internal server
+// errors still are. Each kind of wait grows on its own: the busy waits with
+// the busy answers, the others with the other failures.
 func TestOnlyOtherFailuresUseUpAttempts(t *testing.T) {
-	broken, tooMany, ok := status(http.StatusInternalServerError), status(http.StatusTooManyRequests), status(http.StatusOK)
-	type answers = []func(http.ResponseWriter)
+	const s = time.Second
+	broken, tooMany := status(http.StatusInternalServerError), status(http.StatusTooManyRequests)
+	type (
+		answers = []func(http.ResponseWriter)
+		waits   = []time.Duration
+	)
 	for _, tt := range []struct {
 		name      string
-		responses answers // the last one repeats
-		wantHits  int
+		responses answers // the last one repeats; nil stores the file
+		wantWaits waits   // the longest that every wait may be; half of it is the shortest
 		wantErr   string
 	}{
-		{"503 more often than MaxAttempts, then success", answers{slowDown, slowDown, slowDown, slowDown, slowDown, ok}, 6, ""},
-		{"429 is busy too", answers{tooMany, tooMany, tooMany, tooMany, tooMany, ok}, 6, ""},
-		{"internal errors end after MaxAttempts", answers{broken}, 3, "giving up after 3 attempts"},
-		{"busy before the internal errors", answers{slowDown, slowDown, slowDown, slowDown, slowDown, broken}, 8, "giving up after 8 attempts"},
-		{"busy between the internal errors", answers{broken, slowDown, tooMany, broken, slowDown, broken, ok}, 6, "giving up after 6 attempts"},
-		{"two internal errors leave one try", answers{broken, slowDown, broken, slowDown, slowDown, ok}, 6, ""},
+		{
+			"503 more often than MaxAttempts, then success",
+			answers{slowDown, slowDown, slowDown, slowDown, slowDown, nil}, waits{s, 2 * s, 4 * s, 8 * s, 8 * s}, "",
+		},
+		{"429 is busy too", answers{tooMany, tooMany, tooMany, tooMany, tooMany, nil}, waits{s, 2 * s, 4 * s, 8 * s, 8 * s}, ""},
+		{"internal errors end after MaxAttempts", answers{broken}, waits{s, 2 * s}, "giving up after 3 attempts"},
+		{
+			"busy before the internal errors", answers{slowDown, slowDown, slowDown, slowDown, slowDown, broken},
+			waits{s, 2 * s, 4 * s, 8 * s, 8 * s, s, 2 * s}, "giving up after 8 attempts",
+		},
+		{"internal errors before the busy answers", answers{broken, broken, slowDown, slowDown, nil}, waits{s, 2 * s, s, 2 * s}, ""},
+		{
+			"busy between the internal errors", answers{broken, slowDown, tooMany, broken, slowDown, broken, nil},
+			waits{s, s, 2 * s, 2 * s, 4 * s}, "giving up after 6 attempts",
+		},
+		{
+			"two internal errors leave one try", answers{broken, slowDown, broken, slowDown, slowDown, nil},
+			waits{s, s, 2 * s, 2 * s, 4 * s}, "",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var hits atomic.Int32
-			h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				tt.responses[min(int(hits.Add(1)), len(tt.responses))-1](w)
-			})
-			c, rec := newTestClient(t, h, WithRetry(patient(time.Hour)))
-			resp, err := c.do(t.Context(), func(ctx context.Context) (*http.Request, error) {
-				return http.NewRequestWithContext(ctx, http.MethodGet, c.archiveURL+"/x", nil)
-			})
-			if err == nil {
-				_ = resp.Body.Close()
-			}
+			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+			fake := newFakeIA(t)
+			answerPuts(fake, tt.responses)
+			c, rec := newTestClient(t, fake, WithRetry(patient(time.Hour)))
+			err := c.Upload(t.Context(), item)
+			stored := 1
 			switch {
 			case tt.wantErr == "" && err != nil:
 				t.Fatal(err)
-			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr) ||
-				!strings.Contains(err.Error(), "HTTP 500") || errors.Is(err, domain.ErrArchiveBusy)):
-				t.Fatalf("err = %v, want %q after an internal error", err, tt.wantErr)
+			case tt.wantErr != "":
+				stored = 0
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || !strings.Contains(err.Error(), "HTTP 500") ||
+					errors.Is(err, domain.ErrArchiveBusy) || errors.Is(err, domain.ErrNothingUploaded) {
+					t.Fatalf("err = %v, want only %q after an internal error", err, tt.wantErr)
+				}
 			}
-			if n := int(hits.Load()); n != tt.wantHits || len(rec.all()) != tt.wantHits-1 {
-				t.Errorf("sent %d requests and waited %d times, want %d and %d", n, len(rec.all()), tt.wantHits, tt.wantHits-1)
+			got := rec.all()
+			if sent := sentPuts(fake, item, "a.webm"); sent != len(tt.wantWaits)+1 || len(got) != len(tt.wantWaits) ||
+				len(fake.recordedPuts()) != stored {
+				t.Fatalf("sent %d requests, waited %v and stored %d files; want %d requests, %d waits and %d files",
+					sent, got, len(fake.recordedPuts()), len(tt.wantWaits)+1, len(tt.wantWaits), stored)
+			}
+			for i, longest := range tt.wantWaits {
+				if got[i] < longest/2 || got[i] > longest {
+					t.Errorf("wait %d = %v, want within [%v, %v]: %v", i+1, got[i], longest/2, longest, got)
+				}
 			}
 		})
 	}

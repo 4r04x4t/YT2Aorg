@@ -519,27 +519,20 @@ func (a *attempts) mark(err error) error {
 	return err
 }
 
-// do sends the request built by build, retrying per the policy. build is
-// called once per attempt so request bodies can be reopened. Any response
-// that is not retryable is returned to the caller, who must close its body.
-// do sends like an upload (putFile adds the charge of retries), so it waits
-// out a busy archive as the policy says.
-func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
-	return c.doAttempts(ctx, exchange{build: build, patient: true})
-}
-
-// doBuffered is do for small answers: each attempt, reading the body
-// included, ends after timeout (when > 0), and the returned response holds
-// at most limit bytes of the body in memory. A timed-out or broken attempt
-// is retried like any transient network error. It has no patience with a
-// busy archive: a busy answer is one of MaxAttempts.
+// doBuffered sends a request with a small answer, retrying per the policy:
+// each attempt, reading the body included, ends after timeout (when > 0), and
+// the returned response holds at most limit bytes of the body in memory. A
+// timed-out or broken attempt is retried like any transient network error.
+// It has no patience with a busy archive: a busy answer is one of MaxAttempts.
 func (c *Client) doBuffered(ctx context.Context, timeout time.Duration, limit int64, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
 	return c.doAttempts(ctx, exchange{build: build, timeout: timeout, limit: limit})
 }
 
 // doAttempts sends the request of x until there is an answer to hand on, the
 // attempts are used up or, for a patient request, the patience with a busy
-// archive is. do, doBuffered and putFile send through it.
+// archive is. x.build is called once per attempt so that a request body can
+// be reopened. Any response that is not retryable is returned to the caller,
+// who must close its body. doBuffered and putFile send through it.
 func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, error) {
 	state := attempts{refused: true}
 	for {
