@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -325,6 +326,77 @@ func TestInterruptedCopyIsNoCopy(t *testing.T) {
 				t.Errorf("drafts are left: %v", found)
 			}
 		})
+	}
+}
+
+// TestAnUpgradeThatIsRepeatedLaterSavesTheJobsOfNow: the first try saved the database
+// and stopped, for example because the disk was full. The old program went on for some
+// days, so the copy of that day is not what an owner who goes back needs.
+func TestAnUpgradeThatIsRepeatedLaterSavesTheJobsOfNow(t *testing.T) {
+	path := databaseAt(t, 4, ownersDatabase()...)
+	earlier, err := os.ReadFile(databaseAt(t, 4)) // #nosec G304 -- a file of this test
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := path + ".v4.bak"
+	if err := os.WriteFile(target, earlier, 0o600); err != nil { // #nosec G703 -- a file of this test
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
+	if err := os.Chtimes(target, day, day); err != nil {
+		t.Fatal(err)
+	}
+	openAt(t, path)
+	if jobs := jobsIn(t, target); jobs != len(ownersJobs) {
+		t.Errorf("the copy holds %d jobs, want those of now", jobs)
+	}
+	kept := path + ".v4-20261201T020304Z.bak"
+	if raw, err := os.ReadFile(kept); err != nil || !bytes.Equal(raw, earlier) { // #nosec G304 -- a file of this test
+		t.Errorf("the earlier copy is lost: %v", err)
+	}
+}
+
+// jobsIn counts the jobs of a copy without changing it.
+func jobsIn(t *testing.T, path string) (jobs int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM jobs`).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	return jobs
+}
+
+// TestUpgradeAfterAnInterruptedOne: the program was killed after it had saved the
+// database, and while it saved it. The next start needs no second copy and leaves no rest.
+func TestUpgradeAfterAnInterruptedOne(t *testing.T) {
+	path := databaseAt(t, 4, ownersDatabase()...)
+	db, err := sql.Open("sqlite", sqliteDSN(path, "FULL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Store{db: db}).saveOldFormat(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	first, err := os.Stat(path + ".v4.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rest := range []string{"1", "1-journal"} {
+		if err := os.WriteFile(path+".v4.bak"+draftMark+rest, []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openAt(t, path)
+	if again, err := os.Stat(path + ".v4.bak"); err != nil || !os.SameFile(first, again) {
+		t.Errorf("the copy was replaced by the same one: %v", err)
+	}
+	if found, _ := filepath.Glob(path + ".v4*"); len(found) != 1 {
+		t.Errorf("files are left: %v", found)
 	}
 }
 

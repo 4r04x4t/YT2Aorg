@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	_ "embed"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -57,35 +59,39 @@ func allMigrations() []string {
 }
 
 // saveOldFormat copies the database next to itself before its format changes,
-// because an older program cannot open the new one. The first good copy of a
-// version stays. A copy gets its name only when it is complete, and one that is
-// not, such as the rest of an interrupted start, is replaced.
-func (s *Store) saveOldFormat(ctx context.Context, path string) error {
+// because an older program cannot open the new one. The copy holds the jobs of now: one
+// of an earlier try, after which the old program went on, gets the time at which it was
+// made as its name. A copy gets its name only when it is complete, and one that is not,
+// such as the rest of an interrupted start, is replaced. It returns the name of the copy,
+// or "" when the format does not change.
+func (s *Store) saveOldFormat(ctx context.Context, path string) (string, error) {
 	var version int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return fmt.Errorf("read job schema version: %w", err)
+		return "", fmt.Errorf("read job schema version: %w", err)
 	}
 	if version == 0 || version >= schemaVersion {
-		return nil
+		return "", nil
 	}
 	target := fmt.Sprintf("%s.v%d.bak", path, version)
-	if checkCopy(ctx, target, version) == nil {
-		return nil
-	}
 	if err := s.copyTo(ctx, target, version); err != nil {
-		if checkCopy(ctx, target, version) == nil {
-			return nil // another process has made it, and may have changed the format already
+		if s.changedMeanwhile(ctx, version) && checkCopy(ctx, target, version) == nil {
+			return target, nil // another process has made the copy and changed the format already
 		}
-		return fmt.Errorf("copy the job database to %s before its format changes: %w", target, err)
+		return "", fmt.Errorf("copy the job database to %s before its format changes: %w", target, err)
 	}
-	return nil
+	return target, nil
+}
+
+func (s *Store) changedMeanwhile(ctx context.Context, version int) bool {
+	var now int
+	return s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&now) == nil && now != version
 }
 
 // draftMark is between the name of a copy and a random part while it is written.
 const draftMark = ".new-"
 
 func (s *Store) copyTo(ctx context.Context, target string, version int) (err error) {
-	removeOldDrafts(target)
+	removeDrafts(target, time.Hour)
 	file, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+draftMark+"*") // mode 0600
 	if err != nil {
 		return err
@@ -108,19 +114,64 @@ func (s *Store) copyTo(ctx context.Context, target string, version int) (err err
 	if err := syncFile(draft); err != nil {
 		return err
 	}
+	if err := takeName(ctx, draft, target, version); err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(target))
+}
+
+// takeName gives a finished draft the name of the copy, unless the copy there is the
+// same. A different good one keeps its content under another name.
+func takeName(ctx context.Context, draft, target string, version int) error {
+	if checkCopy(ctx, target, version) == nil {
+		same, err := sameContent(draft, target)
+		if err != nil {
+			return err
+		}
+		if same {
+			return os.Remove(draft)
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			return err
+		}
+		made := info.ModTime().UTC().Format("20060102T150405Z")
+		if err := keepAs(target, strings.TrimSuffix(target, ".bak")+"-"+made+".bak"); err != nil {
+			return err
+		}
+	}
 	return os.Rename(draft, target)
 }
 
-// removeOldDrafts deletes what an interrupted start has left. Another process may
-// be writing a young one.
-func removeOldDrafts(target string) {
+// keepAs gives a file a second name, so that the first one can be replaced in one step. A
+// file system without such names gets a new one. Another process may have done it.
+func keepAs(path, name string) error {
+	err := os.Link(path, name)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	return os.Rename(path, name)
+}
+
+func sameContent(one, other string) (bool, error) {
+	first, err := os.ReadFile(one) // #nosec G304 -- a copy of the job database
+	if err != nil {
+		return false, err
+	}
+	second, err := os.ReadFile(other) // #nosec G304 -- as above
+	return err == nil && bytes.Equal(first, second), err
+}
+
+// removeDrafts deletes what an interrupted start has left. Another process may be
+// writing a young one. It needs none any more once the format has changed.
+func removeDrafts(target string, age time.Duration) {
 	entries, err := os.ReadDir(filepath.Dir(target))
 	if err != nil {
 		return // making the copy reports it
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err == nil && strings.HasPrefix(entry.Name(), filepath.Base(target)+draftMark) && time.Since(info.ModTime()) > time.Hour {
+		if err == nil && strings.HasPrefix(entry.Name(), filepath.Base(target)+draftMark) && time.Since(info.ModTime()) >= age {
 			_ = os.Remove(filepath.Join(filepath.Dir(target), entry.Name())) // the next copy tries again
 		}
 	}
@@ -128,6 +179,19 @@ func removeOldDrafts(target string) {
 
 func syncFile(path string) error {
 	file, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- a copy that was just made
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
+}
+
+// syncDirectory makes the names in a directory survive a loss of power. Windows cannot do
+// that and needs not: NTFS keeps the order of these changes.
+func syncDirectory(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	file, err := os.Open(dir) // #nosec G304 -- the directory of the job database
 	if err != nil {
 		return err
 	}

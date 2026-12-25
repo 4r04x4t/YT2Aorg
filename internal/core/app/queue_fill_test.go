@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,10 +304,17 @@ func TestFillLeavesARefusedUploadAlone(t *testing.T) {
 					t.Fatal(err)
 				}
 				leased.State, leased.ErrorKind = domain.JobBlocked, kind
+				leased.Identifier, leased.ErrorMessage = "youtube-refused", "no, says archive.org"
 				if err := h.store.Complete(t.Context(), leased); err != nil {
 					t.Fatal(err)
 				}
-				fill(t, QueueFiller{Store: h.store, Picker: picks(videoURL), Replace: replace}, Options{Collection: "mine"})
+				report, queued := fill(t, QueueFiller{Store: h.store, Picker: picks(videoURL), Replace: replace}, Options{Collection: "mine"})
+				if queued != 0 || report.Count(StatusBlocked) != 1 {
+					t.Errorf("queued %d, and nobody is told that the video does not run: %+v", queued, report)
+				} else if told := report.Results[0]; ErrorKind(told.Err) != kind || told.Identifier != "youtube-refused" ||
+					told.URL != videoURL || !strings.Contains(told.Err.Error(), "says archive.org") {
+					t.Errorf("told %+v", told)
+				}
 				if stored := h.get(job.ID); stored.State != domain.JobBlocked {
 					t.Errorf("job = %+v", stored)
 				}
