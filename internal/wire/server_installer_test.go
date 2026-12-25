@@ -209,6 +209,9 @@ func TestBundleInstallsACompleteServerWithOneCommand(t *testing.T) {
 
 	box := newCareSandbox(t)
 	box.write("etc/systemd/system/yt2aorg-record.service", "[Unit]\n") // an old one, made by hand
+	// Its rule does not cover the new service, and must not keep the installer from writing one.
+	const byHand = "$nrconf{override_rc}{qr(^yt2aorg-)} = 0;\n"
+	box.write("etc/needrestart/conf.d/50-yt2aorg.conf", byHand)
 	out, code := box.install()
 	if code != 0 {
 		t.Fatalf("code=%d\n%s", code, out)
@@ -224,9 +227,12 @@ func TestBundleInstallsACompleteServerWithOneCommand(t *testing.T) {
 	if config := box.read(careHome + "/config.yaml"); !strings.Contains(config, "sleep_min: 3m") {
 		t.Errorf("config.yaml:\n%s", config)
 	}
-	rule := box.read("etc/needrestart/conf.d/50-yt2aorg.conf")
+	rule := box.read("etc/needrestart/conf.d/50-yt2aorg-service.conf")
 	if !strings.Contains(rule, `$nrconf{override_rc}->{qr(^yt2aorg\.service$)} = 0;`) {
 		t.Errorf("needrestart:\n%s", rule)
+	}
+	if box.read("etc/needrestart/conf.d/50-yt2aorg.conf") != byHand {
+		t.Error("a rule that somebody wrote by hand was changed")
 	}
 	if perl, err := exec.LookPath("perl"); err == nil {
 		cmd := exec.CommandContext(t.Context(), perl, "-e", `our %nrconf; eval do { local $/; <STDIN> }; die $@ if $@;
@@ -524,7 +530,7 @@ func fullServer(t *testing.T) *careSandbox {
 var (
 	installedPaths = []string{
 		careHome, "var/backups/yt2aorg", "usr/local/bin/yt2aorg", "usr/local/sbin/yt2aorg-server",
-		"etc/systemd/system/yt2aorg.service", "etc/needrestart/conf.d/50-yt2aorg.conf",
+		"etc/systemd/system/yt2aorg.service", "etc/needrestart/conf.d/50-yt2aorg-service.conf",
 	}
 	otherPaths = []string{
 		"srv/photos/holiday.jpg", "home/.config/internetarchive/ia.ini", "etc/systemd/system/yt2aorg-record.service",
@@ -643,12 +649,12 @@ func TestRemoveEverythingStopsBeforeItDeletesTooMuch(t *testing.T) {
 	if err := os.Symlink(box.path("srv/moved"), box.path(careHome)); err != nil {
 		t.Fatal(err)
 	}
-	box.write("etc/needrestart/conf.d/50-yt2aorg.conf", "written by hand")
+	box.write("etc/needrestart/conf.d/50-yt2aorg-service.conf", "written by hand")
 	out, code := remove()
-	if code != 0 || !box.exists("srv/moved/jobs.sqlite") || !box.exists(careHome) || !box.exists("etc/needrestart/conf.d/50-yt2aorg.conf") {
+	if code != 0 || !box.exists("srv/moved/jobs.sqlite") || !box.exists(careHome) || !box.exists("etc/needrestart/conf.d/50-yt2aorg-service.conf") {
 		t.Errorf("link: code=%d\n%s", code, out)
 	}
-	assertInOrder(t, out, "50-yt2aorg.conf: this installer did not write it", "it is a link to another place")
+	assertInOrder(t, out, "50-yt2aorg-service.conf: this installer did not write it", "it is a link to another place")
 }
 
 func TestUninstallKeepsTheDataAndSaysWhere(t *testing.T) {
@@ -659,7 +665,7 @@ func TestUninstallKeepsTheDataAndSaysWhere(t *testing.T) {
 		t.Fatalf("an upload runs: code=%d\n%s", code, out)
 	}
 	out, code := box.install("--uninstall", "--interrupt")
-	if code != 0 || box.exists("usr/local/bin/yt2aorg") || box.exists("etc/needrestart/conf.d/50-yt2aorg.conf") || !box.exists(careHome+"/jobs.sqlite") {
+	if code != 0 || box.exists("usr/local/bin/yt2aorg") || box.exists("etc/needrestart/conf.d/50-yt2aorg-service.conf") || !box.exists(careHome+"/jobs.sqlite") {
 		t.Errorf("code=%d\n%s", code, out)
 	}
 	assertInOrder(t, out, "still in "+box.path(careHome), "backups made before updates", "yt2aorg-server --remove-everything")

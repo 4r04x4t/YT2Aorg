@@ -64,6 +64,7 @@ delete_confirmed=0 forget_newer=0 service_stopped=0 keys_asked=0
 backup_root=/var/backups/yt2aorg
 helper=/usr/local/sbin/yt2aorg-server
 needrestart_dir=/etc/needrestart/conf.d
+needrestart_rule=$needrestart_dir/50-yt2aorg-service.conf
 # This script and the files it writes hold this line. Only such files are deleted.
 owner_mark="Written by the YT2Aorg installer"
 
@@ -754,7 +755,7 @@ uninstall_unix_service() {
 	case "$os" in
 	linux)
 		need_root_service Linux
-		remove_marked "$needrestart_dir/50-yt2aorg.conf"
+		remove_marked "$needrestart_rule"
 		if has_systemd; then
 			systemctl disable --now yt2aorg.service >/dev/null 2>&1 || true
 			rm -f /etc/systemd/system/yt2aorg.service
@@ -947,19 +948,18 @@ install_helper() {
 # middle of an upload. needrestart is there on every Ubuntu server.
 protect_from_needrestart() {
 	[ "$os" = linux ] && [ -d "$needrestart_dir" ] || return 0
-	rule="$needrestart_dir/50-yt2aorg.conf"
-	if [ -e "$rule" ] && ! has_mark "$rule"; then
-		say "note: $rule was not written by this installer, so it stays as it is"
+	if [ -e "$needrestart_rule" ] && ! has_mark "$needrestart_rule"; then
+		say "note: $needrestart_rule was not written by this installer, so it stays as it is"
 		return 0
 	fi
-	cat >"$rule.new" <<EOF
+	cat >"$needrestart_rule.new" <<EOF
 # $owner_mark.
 # A restart in the middle of an upload or a recording would cut it off. Updates of the
 # system leave the server alone; it uses them after its next start.
 \$nrconf{override_rc}->{qr(^yt2aorg\\.service\$)} = 0;
 EOF
-	chmod 0644 "$rule.new"
-	mv -f "$rule.new" "$rule"
+	chmod 0644 "$needrestart_rule.new"
+	mv -f "$needrestart_rule.new" "$needrestart_rule"
 }
 
 # note_other_units warns about servers that somebody set up by hand. Two of them with
@@ -1079,7 +1079,7 @@ collect_parts() {
 	fi
 	{
 		echo "other services named yt2aorg: $(other_units | wc -l)"
-		if [ -e "$needrestart_dir/50-yt2aorg.conf" ]; then echo "needrestart: has a rule"; else echo "needrestart: no rule"; fi
+		if [ -e "$needrestart_rule" ]; then echo "needrestart: has a rule"; else echo "needrestart: no rule"; fi
 		echo "backups: $(list_backups | wc -l)"
 	} >>"$1/service.txt"
 	{
@@ -1168,7 +1168,7 @@ find_removal() {
 		stays "$definition" "it is not the service of this installer"
 	fi
 	goes_program "$bin_dir/$NAME"
-	for file in "$needrestart_dir/50-yt2aorg.conf" "$helper"; do
+	for file in "$needrestart_rule" "$helper"; do
 		if has_mark "$file"; then goes "$file"; elif [ -e "$file" ]; then stays "$file" "this installer did not write it"; fi
 	done
 	goes_folder "$service_home"

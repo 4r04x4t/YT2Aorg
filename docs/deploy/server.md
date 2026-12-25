@@ -74,6 +74,9 @@ verdict](#archiveorg-takes-an-upload-for-spam). The web interface and the bot sa
 The first lines say whether Telegram is on, where the web interface is, how to log in and which commands add
 work.
 
+Logs for the developers, updates, a way back and a complete removal are on the page
+[Looking after a server](server-care.md) ([magyarul](server-care.hu.md)).
+
 ### Accounts and folders
 
 The Unix service account has no login shell. Directories are owner-only and the unit limits
