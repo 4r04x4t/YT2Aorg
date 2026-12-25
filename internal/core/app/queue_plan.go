@@ -65,10 +65,16 @@ func (p QueuePlanner) markUnfinished(jobs []domain.Job, report *Report) {
 		}
 		result := Result{URL: job.URL, Identifier: sentItem(job), Status: StatusUnfinished}
 		result.ItemURL = itemURL(result.Identifier)
+		if job.Options.Collection != "" {
+			result.Collections = []string{job.Options.Collection}
+		}
 		at := slices.IndexFunc(report.Results, func(r Result) bool { return r.Identifier == result.Identifier })
 		switch {
 		case at >= 0:
 			result.Title = report.Results[at].Title
+			if known := report.Results[at].Collections; len(known) > 0 {
+				result.Collections = known
+			}
 			report.Results[at] = result
 		case job.State == domain.JobFailed, job.State == domain.JobCancelled, job.State == domain.JobNeedsSession:
 			// These need their link.

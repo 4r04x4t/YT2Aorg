@@ -65,3 +65,18 @@ func TestHelpOfJobsRunSpeaksOfRefusedUploads(t *testing.T) {
 	_, out, _ := runWith(t, (&fakeQueue{}).deps(t), "jobs", "run", "--help")
 	requireContains(t, out, "archive.org has refused")
 }
+
+// A program that asks people what to do with a refused upload has to know when they have
+// answered already: a second `jobs cancel` fails.
+func TestJobsRunTellsWhatWasLeftOut(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[domain.JobState]bool{domain.JobBlocked: false, domain.JobCancelled: true} {
+		job := spamJob()
+		job.State = state
+		q := &fakeQueue{planned: app.QueuePlan{Refused: []domain.Job{job}}}
+		_, out, _ := runWith(t, q.deps(t), "jobs", "run", "--dry-run", "--json", vURL)
+		if first := jsonLines(t, out)[0]; first.Job != job.ID || first.LeftOut != want {
+			t.Errorf("%s: %+v", state, first)
+		}
+	}
+}

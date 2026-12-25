@@ -56,8 +56,10 @@ type outputLine struct {
 	Identifier string `json:"identifier,omitempty"`
 	URL        string `json:"url,omitempty"`
 	ItemURL    string `json:"item_url,omitempty"`
-	// Collections are those of an item that existed before.
+	// Collections are those of an item that existed before, also when the upload goes on.
 	Collections []string `json:"collections,omitempty"`
+	// LeftOut says that the user has cancelled this refused upload.
+	LeftOut bool `json:"left_out,omitempty"`
 	// Number and Total place the video in the run.
 	Number int `json:"number,omitempty"`
 	Total  int `json:"total,omitempty"`
@@ -216,6 +218,7 @@ func (o runOutput) result(r app.Result, job *domain.Job) {
 	}
 	if job != nil {
 		line.Job, line.Identifier = job.ID, cmp.Or(line.Identifier, job.Identifier)
+		line.LeftOut = job.State == domain.JobCancelled
 		if unprovenItem(line.Reason) {
 			line.ItemURL = itemPage(*job)
 		}
