@@ -60,6 +60,9 @@ type workerConfig struct {
 	Attempts int
 	// KillAt ends the process with SIGKILL at this step; 0 never does.
 	KillAt int64
+	// Padding makes the video longer by so many bytes, so that a connection cannot
+	// swallow it at once.
+	Padding int
 }
 
 // steps counts what a worker does to the job store, the archive and the disk.
@@ -215,7 +218,7 @@ func (s recoverySource) Download(_ context.Context, _, dir string, _ domain.Fetc
 	if s.Separate {
 		contents[".f1"+s.Media], contents[".f2.m4a"] = "video "+attempt, "audio "+attempt
 	} else {
-		contents[s.Media] = "video " + attempt
+		contents[s.Media] = "video " + attempt + strings.Repeat(" ", s.Padding)
 	}
 	for i := range s.Subtitles {
 		contents[fmt.Sprintf(".x%d.vtt", i)] = "WEBVTT"
@@ -250,7 +253,9 @@ func newWorker(cfg workerConfig, reach func()) (*worker, error) {
 	if !roots.AppendCertsFromPEM(cfg.Cert) {
 		return nil, errors.New("no certificate")
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		// Like the program's own: a file waits for the answer to its headers.
+		ExpectContinueTimeout: time.Minute}
 	client, err := iarchive.New(iarchive.Credentials{AccessKey: "test-access", SecretKey: "test-secret"},
 		iarchive.WithArchiveURL(cfg.Site), iarchive.WithS3URL(cfg.Site), iarchive.WithIdentifier(testIdentifier),
 		iarchive.WithHTTPClient(&http.Client{Transport: steppedTransport{next: transport, steps: counter}}),
@@ -308,19 +313,27 @@ func TestRecoveryWorker(t *testing.T) {
 	fmt.Printf("steps=%d\n", w.steps.count.Load())
 }
 
-// runUntilKilled runs one server process and returns how many steps it took;
-// killed is true when it ended at cfg.KillAt.
-func runUntilKilled(t *testing.T, cfg workerConfig) (count int64, killed bool) {
+// childProcess prepares a run of this test binary in which only the test with this
+// name does anything. It finds cfg in the variable env.
+func childProcess(t *testing.T, test, env string, cfg any) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRecoveryWorker$", "-test.count=1") // #nosec G204 G702 -- this test binary
-	command.Env = append(os.Environ(), recoveryWorkerEnv+"="+string(raw))
-	var output bytes.Buffer
-	command.Stdout, command.Stderr = &output, &output
-	err = command.Run()
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+test+"$", "-test.count=1") // #nosec G204 G702 -- this test binary
+	command.Env = append(os.Environ(), env+"="+string(raw))
+	output := &bytes.Buffer{}
+	command.Stdout, command.Stderr = output, output
+	return command, output
+}
+
+// runUntilKilled runs one server process and returns how many steps it took;
+// killed is true when it ended at cfg.KillAt.
+func runUntilKilled(t *testing.T, cfg workerConfig) (count int64, killed bool) {
+	t.Helper()
+	command, output := childProcess(t, "TestRecoveryWorker", recoveryWorkerEnv, cfg)
+	err := command.Run()
 	_, rest, finished := strings.Cut(output.String(), "steps=")
 	if !finished {
 		var exit *exec.ExitError

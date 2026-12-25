@@ -55,6 +55,10 @@ type liveState struct {
 	// Accepted holds the files that archive.org accepted but does not list
 	// yet, by their names.
 	Accepted map[string]time.Time `json:"accepted,omitempty"`
+	// Unanswered holds the files that archive.org was given whole and did not answer
+	// for yet, by their names. It is saved right before the last bytes are sent, so a
+	// run that finds one here does not know whether archive.org has it.
+	Unanswered map[string]time.Time `json:"unanswered,omitempty"`
 	// Unsent names, by its first file, an upload of several files that has not
 	// sent them all. Without it, an accepted first file stands for the whole upload.
 	Unsent   map[string]bool `json:"unsent,omitempty"`

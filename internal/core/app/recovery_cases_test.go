@@ -60,6 +60,7 @@ func requireKind(t *testing.T, job domain.Job, state domain.JobState, kind strin
 // every step instead of killing it.
 func TestStoppedServerFinishesTheUpload(t *testing.T) {
 	t.Parallel()
+	asked := 0
 	for at := int64(1); ; at++ {
 		r := newRecovery(t)
 		r.cfg.KillAt = at
@@ -78,11 +79,16 @@ func TestStoppedServerFinishesTheUpload(t *testing.T) {
 			if at < 20 {
 				t.Fatalf("only %d steps", steps)
 			}
+			if asked > 4 {
+				t.Errorf("the owner was asked at %d steps, want at most one for each file", asked)
+			}
 			return
 		}
 		r.cfg.KillAt = 0
 		r.cfg.Media, r.cfg.Image = ".mp4", ".jpg"
-		r.requireArchived(r.settle())
+		if r.requireFinished() {
+			asked++
+		}
 	}
 }
 

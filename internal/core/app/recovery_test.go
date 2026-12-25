@@ -171,9 +171,40 @@ func (r *recovery) requireOneSet(files map[string]string) {
 	}
 }
 
+// unansweredFile names the file whose last bytes the job was about to send, or "".
+func unansweredFile(job domain.Job) string {
+	if job.Options.Upload != nil {
+		for _, file := range job.Options.Upload.Files {
+			if file.Unanswered {
+				return file.Name
+			}
+		}
+	}
+	return ""
+}
+
+// requireFinished settles the job of a server that was cut off. The item becomes
+// complete without anybody's help, except when that server had just noted that it
+// sends the last bytes of a file and did not send them. From the note alone nobody can
+// tell that from an answer that was lost, so the job waits for the file and then for
+// its owner, instead of risking to send a file twice. asked reports that case.
+func (r *recovery) requireFinished() (asked bool) {
+	r.t.Helper()
+	unanswered := unansweredFile(r.stored())
+	job := r.settle()
+	if unanswered == "" || slices.Contains(r.site.uploads(), recoveryItem+"/"+unanswered) {
+		r.requireArchived(job)
+		return false
+	}
+	r.release(job)
+	r.requireArchived(r.settle())
+	return true
+}
+
 // TestKilledServerFinishesTheUpload kills the server with SIGKILL at every
 // step of a run: before and after each write to the job store, each request to
-// the archive and the download. The next server must finish the same item.
+// the archive and the download. The next server must finish the same item, see
+// requireFinished.
 func TestKilledServerFinishesTheUpload(t *testing.T) {
 	t.Parallel()
 	variants := map[string]func(*recovery){
@@ -206,7 +237,7 @@ func TestKilledServerFinishesTheUpload(t *testing.T) {
 				}
 				r.cfg.KillAt = 0
 				change(r)
-				r.requireArchived(r.settle())
+				r.requireFinished()
 			})
 		}
 	}

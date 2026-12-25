@@ -34,7 +34,7 @@ func TestRemovedVideo(t *testing.T) {
 			r.site.remove(recoveryVideo + ".webp")
 			r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
 		}},
-		"video missing": {asked: true, change: func(r *recovery) {
+		"video missing": {asked: true, lost: true, change: func(r *recovery) {
 			r.site.remove(recoveryVideo + ".webm")
 			r.cfg.Clock = r.cfg.Clock.Add(listingGrace + time.Hour)
 		}},

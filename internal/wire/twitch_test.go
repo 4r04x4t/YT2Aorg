@@ -61,7 +61,7 @@ func TestSiteWrappersKeepEverything(t *testing.T) {
 		"own items": implements[interface {
 			FindOwn(context.Context, domain.Info) (domain.ExistingItem, bool, error)
 			Item(context.Context, string) (domain.ExistingItem, bool, error)
-			UploadAnnounced(context.Context, domain.Item, bool, func(context.Context, domain.SentFile) error, func(context.Context) error, func(context.Context, int64) error) error
+			ports.AnnouncingArchive
 		}](archive),
 	} {
 		if !ok {

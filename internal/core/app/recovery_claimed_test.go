@@ -101,7 +101,8 @@ func TestClaimedUploadIsAwaited(t *testing.T) {
 			requireKind(t, r.runOnce(), domain.JobQueued, "upload_pending")
 			change(r)
 			r.requireArchived(r.settle())
-			if r.downloads != 1 || len(r.site.uploads()) != 4 {
+			// The item has the same description already.
+			if r.downloads != 1 || len(r.site.uploads()) != 3 {
 				t.Fatalf("downloads = %d, uploads = %v", r.downloads, r.site.uploads())
 			}
 		})
@@ -145,7 +146,7 @@ func TestKilledServerFinishesAClaimedItem(t *testing.T) {
 			runUntilKilled(t, r.cfg)
 			r.cfg.KillAt = 0
 			r.cfg.Media, r.cfg.Image = ".mp4", ".jpg"
-			r.requireArchived(r.settle())
+			r.requireFinished()
 			sent := slices.DeleteFunc(r.site.uploads(), func(name string) bool { return !strings.HasSuffix(name, ".webm") })
 			if len(sent) > 1 {
 				t.Errorf("the video was sent %d times", len(sent))

@@ -47,6 +47,10 @@ type SentFile struct {
 	// Accepted reports that the archive confirmed it received the file. A file
 	// without it may still have arrived, because the confirmation can get lost.
 	Accepted bool `json:"accepted,omitempty"`
+	// Unanswered reports that the archive was given every byte of the file, and that its
+	// answer is not known. It is stored right before the last bytes are sent, so that
+	// not even a crash at that moment lets the file be sent a second time.
+	Unanswered bool `json:"unanswered,omitempty"`
 	// Listed reports that the item was seen to hold the file.
 	Listed bool `json:"listed,omitempty"`
 }
@@ -66,14 +70,30 @@ func (j UploadJournal) Announce(file SentFile) UploadJournal {
 	return j
 }
 
+// HandOver returns the journal with the newest entry marked as sent whole, with an
+// answer that is not known.
+func (j UploadJournal) HandOver() UploadJournal {
+	return j.changeNewest(func(file *SentFile) { file.Unanswered = true })
+}
+
+// TurnDown returns the journal after the archive has answered the newest file with an
+// error: it does not have it.
+func (j UploadJournal) TurnDown() UploadJournal {
+	return j.changeNewest(func(file *SentFile) { file.Unanswered = false })
+}
+
 // Accept returns the journal with the newest entry marked as received by the
 // archive.
 func (j UploadJournal) Accept() UploadJournal {
+	return j.changeNewest(func(file *SentFile) { file.Unanswered, file.Accepted = false, true })
+}
+
+func (j UploadJournal) changeNewest(change func(*SentFile)) UploadJournal {
 	if len(j.Files) == 0 {
 		return j
 	}
 	j.Files = slices.Clone(j.Files)
-	j.Files[len(j.Files)-1].Accepted = true
+	change(&j.Files[len(j.Files)-1])
 	return j
 }
 
@@ -81,7 +101,13 @@ func (j UploadJournal) Accept() UploadJournal {
 // archive confirmed each of them. While an upload runs, the newest entry has no
 // confirmation yet, or More is set.
 func (j UploadJournal) Delivered() bool {
-	return !j.More && len(j.Files) > 0 && j.Files[len(j.Files)-1].Accepted
+	return j.SentWhole() && j.Files[len(j.Files)-1].Accepted
+}
+
+// SentWhole is Delivered, or that only the answer to the last file is unknown. In both
+// cases there is nothing to send before the item was looked at.
+func (j UploadJournal) SentWhole() bool {
+	return !j.More && len(j.Files) > 0 && j.Files[len(j.Files)-1].MayHaveArrived()
 }
 
 // Observe returns the journal after a look at the item's files at the time now,
@@ -128,6 +154,10 @@ func (j UploadJournal) Mentions(name string) bool {
 func (j UploadJournal) Holds(name string, size int64, md5 string) bool {
 	return slices.ContainsFunc(j.Files, func(f SentFile) bool { return f.holds(name, size, md5) })
 }
+
+// MayHaveArrived reports a file that the archive has or may have, so nobody sends it
+// again without the word of its owner.
+func (f SentFile) MayHaveArrived() bool { return f.Accepted || f.Unanswered }
 
 func (f SentFile) holds(name string, size int64, md5 string) bool {
 	return f.Name == name && f.Size == size && strings.EqualFold(f.MD5, md5)

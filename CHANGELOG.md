@@ -21,6 +21,9 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   Spam verdicts that are already stored as blocked jobs hold the queue from the first start.
 - A file that archive.org has accepted is never sent again by itself. When it is still not listed after a day (a segment
   of a recording: after 12 hours), the job stops until you retry it.
+- The same holds for a file that archive.org got whole while its answer was lost, because the server was killed or the
+  connection broke at that moment: nothing sends it again by itself, neither in the same run nor after a restart. A file
+  that was cut off in the middle is still sent again without help.
 - When archive.org asks for fewer requests while a job only looks something up, the job waits for it without using
   up an attempt. A recording goes on.
 - An upload waits for archive.org's answer to its headers before it sends the file, so that a refusal that comes

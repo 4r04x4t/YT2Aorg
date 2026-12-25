@@ -89,6 +89,36 @@ type RetryAccountingArchive interface {
 	UploadWithRetryCharge(ctx context.Context, item domain.Item, charge func(context.Context, int64) error) error
 }
 
+// AnnouncingArchive uploads for a caller that has to know after a crash what the
+// archive may have.
+type AnnouncingArchive interface {
+	// UploadAnnounced uploads the files of item in order. Unless create is set, the
+	// item exists already and its metadata is not sent.
+	UploadAnnounced(ctx context.Context, item domain.Item, create bool, steps UploadSteps) error
+	// AppendAnnounced is Archive.Append with steps.
+	AppendAnnounced(ctx context.Context, item domain.Item, steps UploadSteps) error
+}
+
+// UploadSteps are called while the files of an upload are sent, one after the other
+// and never at the same time. When one fails, nothing more is sent. All but Charge are
+// required.
+type UploadSteps struct {
+	// Announce names a file before the first request that sends it.
+	Announce func(ctx context.Context, file domain.SentFile) error
+	// HandOver comes right before the connection gets the last bytes of that file.
+	// From then on the archive may have it, although nobody has heard so.
+	HandOver func(ctx context.Context) error
+	// TurnDown comes when the archive has answered such a file with an error, so it
+	// does not have it. The file may be sent again after that.
+	TurnDown func(ctx context.Context) error
+	// Accept comes as soon as the archive has confirmed the file, before anything is
+	// done for the next one.
+	Accept func(ctx context.Context) error
+	// Charge, when set, pays for bytes beyond the sizes that the caller has paid for,
+	// see RetryAccountingArchive.
+	Charge func(ctx context.Context, bytes int64) error
+}
+
 // DiskSpace reports free space for a directory.
 type DiskSpace interface {
 	Free(dir string) (bytes uint64, err error)

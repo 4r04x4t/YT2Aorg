@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // localFile is an open file of the item, ready to be streamed.
@@ -51,41 +52,45 @@ func (c *Client) UploadWithRetryCharge(
 	if charge == nil {
 		return errors.New("upload: missing retry charge function")
 	}
-	return c.upload(ctx, item, uploadHooks{charge: charge})
+	return c.upload(ctx, item, uploadHooks{UploadSteps: ports.UploadSteps{Charge: charge}})
 }
 
-// UploadAnnounced is Upload for a caller that keeps a journal. It calls
-// announce with the name and content of every file right before the first
-// request that sends it, and accepted as soon as the archive has confirmed that
-// file, before anything is done for the next one. When either fails, no further
-// file is sent. Unless create is set, the item exists already and its metadata is
-// not sent. charge works as in UploadWithRetryCharge; nil means no data cap.
-func (c *Client) UploadAnnounced(
-	ctx context.Context, item domain.Item, create bool,
-	announce func(context.Context, domain.SentFile) error, accepted func(context.Context) error,
-	charge func(context.Context, int64) error,
-) error {
-	if announce == nil || accepted == nil {
-		return errors.New("upload: missing announce or accepted function")
+// UploadAnnounced implements ports.AnnouncingArchive.
+func (c *Client) UploadAnnounced(ctx context.Context, item domain.Item, create bool, steps ports.UploadSteps) error {
+	if err := checkSteps(steps); err != nil {
+		return err
 	}
-	return c.upload(ctx, item, uploadHooks{existing: !create, announce: announce, accepted: accepted, charge: charge})
+	return c.upload(ctx, item, uploadHooks{existing: !create, UploadSteps: steps})
+}
+
+// AppendAnnounced implements ports.AnnouncingArchive.
+func (c *Client) AppendAnnounced(ctx context.Context, item domain.Item, steps ports.UploadSteps) error {
+	if err := checkSteps(steps); err != nil {
+		return err
+	}
+	return c.add(ctx, item, uploadHooks{existing: true, UploadSteps: steps})
+}
+
+func checkSteps(steps ports.UploadSteps) error {
+	if steps.Announce == nil || steps.HandOver == nil || steps.TurnDown == nil || steps.Accept == nil {
+		return errors.New("upload: a step that must be noted has no function")
+	}
+	return nil
 }
 
 // uploadHooks adapt an upload to its caller; the zero value creates an item and
 // tells nobody.
 type uploadHooks struct {
 	existing bool
-	announce func(context.Context, domain.SentFile) error
-	accepted func(context.Context) error
-	charge   func(context.Context, int64) error
+	ports.UploadSteps
 }
 
 // confirmed tells the caller that the archive has the file that was sent last.
 func (h uploadHooks) confirmed(ctx context.Context, name string) error {
-	if h.accepted == nil {
+	if h.Accept == nil {
 		return nil
 	}
-	if err := h.accepted(ctx); err != nil {
+	if err := h.Accept(ctx); err != nil {
 		return fmt.Errorf("note accepted upload of %s: %w", name, err)
 	}
 	return nil
@@ -93,18 +98,20 @@ func (h uploadHooks) confirmed(ctx context.Context, name string) error {
 
 // ready prepares the next file and tells the caller about it.
 func (h uploadHooks) ready(ctx context.Context, lf *localFile) error {
-	if err := chargeGrowth(ctx, *lf, h.charge); err != nil {
+	if err := chargeGrowth(ctx, *lf, h.Charge); err != nil {
 		return err
 	}
-	if h.announce == nil {
+	if h.Announce == nil {
 		return nil
 	}
-	sum, err := fileMD5(ctx, lf.f, lf.size)
-	if err != nil {
-		return fmt.Errorf("upload %s: %w", lf.Name, err)
+	if lf.md5 == "" {
+		sum, err := fileMD5(ctx, lf.f, lf.size)
+		if err != nil {
+			return fmt.Errorf("upload %s: %w", lf.Name, err)
+		}
+		lf.md5 = sum
 	}
-	lf.md5 = sum
-	if err := h.announce(ctx, domain.SentFile{Name: lf.Name, Size: lf.size, MD5: sum}); err != nil {
+	if err := h.Announce(ctx, domain.SentFile{Name: lf.Name, Size: lf.size, MD5: lf.md5}); err != nil {
 		return fmt.Errorf("announce upload of %s: %w", lf.Name, err)
 	}
 	return nil
@@ -166,7 +173,7 @@ func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks
 
 // putNoted is putFile that tells the caller as soon as the archive has the file.
 func (c *Client) putNoted(ctx context.Context, identifier string, lf localFile, extra http.Header, hooks uploadHooks) error {
-	if err := c.putFile(ctx, identifier, lf, extra, hooks.charge); err != nil {
+	if err := c.putFile(ctx, identifier, lf, extra, hooks.UploadSteps); err != nil {
 		return err
 	}
 	return hooks.confirmed(ctx, lf.Name)
@@ -200,6 +207,10 @@ func chargeGrowth(ctx context.Context, lf localFile, charge func(context.Context
 // A busy archive is waited out as in Upload; when the patience is used up,
 // the error is domain.ErrArchiveBusy.
 func (c *Client) Append(ctx context.Context, item domain.Item) error {
+	return c.add(ctx, item, uploadHooks{existing: true})
+}
+
+func (c *Client) add(ctx context.Context, item domain.Item, hooks uploadHooks) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -225,11 +236,14 @@ func (c *Client) Append(ctx context.Context, item domain.Item) error {
 		}
 	}
 	for index, file := range missing {
+		if err := hooks.ready(ctx, &file); err != nil {
+			return err
+		}
 		header := http.Header{}
 		if index < len(missing)-1 {
 			header.Set("x-archive-queue-derive", "0")
 		}
-		if err := c.putFile(ctx, item.Identifier, file, header, nil); err != nil {
+		if err := c.putNoted(ctx, item.Identifier, file, header, hooks); err != nil {
 			return err
 		}
 	}
@@ -371,12 +385,14 @@ func (r countingReader) Read(p []byte) (int, error) {
 
 // fileSend is the upload of one file across its attempts.
 type fileSend struct {
-	c      *Client
-	file   localFile
-	url    string
-	sum    string
-	extra  http.Header
-	charge func(context.Context, int64) error
+	c     *Client
+	file  localFile
+	url   string
+	sum   string
+	extra http.Header
+	steps ports.UploadSteps
+	// handed watches the latest attempt; nil when nobody wants to know.
+	handed *handOver
 	// tries counts the requests built so far.
 	tries int
 	// read counts the bytes that the latest attempt read from the file.
@@ -395,14 +411,14 @@ type fileSend struct {
 // The count is taken after the wait for the next attempt, when the refused
 // attempt has long stopped reading.
 func (s *fileSend) chargeRetry(ctx context.Context, afterBusy bool) error {
-	if s.charge == nil {
+	if s.steps.Charge == nil {
 		return nil
 	}
 	n := s.file.size
 	if afterBusy {
 		n = s.read.Load()
 	}
-	if err := s.charge(ctx, n); err != nil {
+	if err := s.steps.Charge(ctx, n); err != nil {
 		return fmt.Errorf("charge upload retry %s: %w", s.file.Name, err)
 	}
 	return nil
@@ -412,6 +428,7 @@ func (s *fileSend) chargeRetry(ctx context.Context, afterBusy bool) error {
 func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
 	s.tries++
 	s.read = new(atomic.Int64)
+	s.watch(ctx)
 	// A fresh reader per attempt: ReadAt is safe even if a previous
 	// attempt's transport goroutine is still finishing.
 	var body io.Reader = http.NoBody
@@ -421,6 +438,14 @@ func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
 		// and then the refused upload would be sent again.
 		file := countingReader{reader: io.NewSectionReader(s.file.f, 0, s.file.size), count: s.read}
 		ctx, body = s.c.watchBody(ctx, reportUpload(ctx, s.file, s.c.limitBody(ctx, file)))
+		if s.handed != nil {
+			body = handOverReader{Reader: body, handOver: s.handed}
+		}
+	} else if s.handed != nil {
+		// The headers are all there is.
+		if err := s.handed.read(0); err != nil {
+			return nil, err
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.url, body)
 	if err != nil {
@@ -441,7 +466,7 @@ func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
 
 // putFile uploads one file. extra holds the per-request IA headers. It waits
 // out a busy archive as the RetryPolicy says.
-func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, charge func(context.Context, int64) error) error {
+func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, extra http.Header, steps ports.UploadSteps) error {
 	sum := lf.md5
 	if sum == "" {
 		var err error
@@ -450,11 +475,11 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		}
 	}
 	send := &fileSend{
-		c: c, file: lf, sum: sum, extra: extra, charge: charge, read: new(atomic.Int64),
+		c: c, file: lf, sum: sum, extra: extra, steps: steps, read: new(atomic.Int64),
 		url: c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/"),
 	}
 	resp, err := c.doAttempts(ctx, exchange{
-		build: send.request, beforeRetry: send.chargeRetry,
+		build: send.request, beforeRetry: send.chargeRetry, settle: send.settle,
 		overloaded: func(ctx context.Context) bool { return c.overloaded(ctx, identifier) },
 	})
 	if err != nil {

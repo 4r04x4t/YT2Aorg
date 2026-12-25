@@ -64,7 +64,7 @@ func TestProofIsForOneVideo(t *testing.T) {
 		Now:  time.Now,
 		Save: func(context.Context, domain.UploadJournal) error { saved++; return nil },
 	}}
-	for urls, want := range map[string]int{videoURL + " " + videoURL + "&other": 0, videoURL + "&third": 8} {
+	for urls, want := range map[string]int{videoURL + " " + videoURL + "&other": 0, videoURL + "&third": 12} {
 		r.site.configure(func(s *archiveSite) { s.items = map[string]*siteItem{} })
 		report, err := archiver.ArchiveMany(t.Context(), strings.Fields(urls), options)
 		if err != nil || report.Count(StatusDone) == 0 {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 func announcedItem(t *testing.T) domain.Item {
@@ -23,20 +24,20 @@ func TestUploadAnnouncedNamesEveryFileBeforeItIsSent(t *testing.T) {
 		c, _ := newTestClient(t, fake)
 		var announced []domain.SentFile
 		accepted := 0
-		err := c.UploadAnnounced(t.Context(), item, create, func(_ context.Context, file domain.SentFile) error {
+		err := c.UploadAnnounced(t.Context(), item, create, ports.UploadSteps{Announce: func(_ context.Context, file domain.SentFile) error {
 			if sent := len(fake.recordedPuts()); sent != len(announced) {
 				t.Errorf("%s was announced after %d uploads, want %d", file.Name, sent, len(announced))
 			}
 			announced = append(announced, file)
 			return nil
-		}, func(context.Context) error {
+		}, HandOver: noted, TurnDown: noted, Accept: func(context.Context) error {
 			// Each file is confirmed before anything is done for the next one.
 			if sent := len(fake.recordedPuts()); sent != len(announced) {
 				t.Errorf("accepted after %d uploads, %d announced", sent, len(announced))
 			}
 			accepted++
 			return nil
-		}, nil)
+		}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,12 +67,12 @@ func TestUploadAnnouncedStopsWhenTheAnnouncementFails(t *testing.T) {
 		fake := newFakeIA(t)
 		c, _ := newTestClient(t, fake)
 		calls := 0
-		err := c.UploadAnnounced(t.Context(), announcedItem(t), true, func(context.Context, domain.SentFile) error {
+		err := c.UploadAnnounced(t.Context(), announcedItem(t), true, ports.UploadSteps{Announce: func(context.Context, domain.SentFile) error {
 			if calls++; calls > allowed {
 				return lost
 			}
 			return nil
-		}, noted, nil)
+		}, HandOver: noted, TurnDown: noted, Accept: noted})
 		if !errors.Is(err, lost) || errors.Is(err, domain.ErrNothingUploaded) != nothingSent {
 			t.Errorf("after %d files: %v", allowed, err)
 		}
@@ -80,7 +81,7 @@ func TestUploadAnnouncedStopsWhenTheAnnouncementFails(t *testing.T) {
 		}
 	}
 	c, _ := newTestClient(t, newFakeIA(t))
-	if err := c.UploadAnnounced(t.Context(), announcedItem(t), true, nil, nil, nil); err == nil {
+	if err := c.UploadAnnounced(t.Context(), announcedItem(t), true, ports.UploadSteps{}); err == nil {
 		t.Error("an upload without announcements was accepted")
 	}
 }
@@ -103,9 +104,11 @@ func TestUploadAnnouncedChargesRetries(t *testing.T) {
 	c, _ := newTestClient(t, fake)
 	var charged int64
 	announced := 0
-	err := c.UploadAnnounced(t.Context(), announcedItem(t), true,
-		func(context.Context, domain.SentFile) error { announced++; return nil }, noted,
-		func(_ context.Context, n int64) error { charged += n; return nil })
+	err := c.UploadAnnounced(t.Context(), announcedItem(t), true, ports.UploadSteps{
+		Announce: func(context.Context, domain.SentFile) error { announced++; return nil },
+		HandOver: noted, TurnDown: noted, Accept: noted,
+		Charge: func(_ context.Context, n int64) error { charged += n; return nil },
+	})
 	if err != nil || announced != 3 || charged != 12 {
 		t.Fatalf("announced=%d charged=%d err=%v", announced, charged, err)
 	}

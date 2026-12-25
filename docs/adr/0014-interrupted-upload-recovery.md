@@ -37,11 +37,40 @@ tubeup's ([ADR-0004](0004-internet-archive-format.md)).
 - The journal also says what the upload holds next to the video and what is missing
   ([ADR-0016](0016-comments-and-chat-replays.md)). The attempt that finds the item complete fetched
   nothing itself, but the user still has to learn that comments are missing.
-- When the next entry is stored, archive.org has confirmed the file before; the entry says so. An entry
-  also says whether the item was seen to hold the file.
+- As soon as archive.org has confirmed a file, its entry says so. An entry also says whether the item was seen to
+  hold the file.
+- Right before the last bytes of a file are given to the connection, its entry gets the note `unanswered`: from now on
+  archive.org may have the whole file, whatever happens to this program. See *A file whose answer is not known*.
 - `info.json` is sent first and media last. `info.json` contains the second in which the attempt read
   the metadata, so no other uploader has the same one. The description, the thumbnail and sometimes
   the video are identical for everybody.
+
+### A file whose answer is not known
+
+archive.org can take a file whose answer never arrives, because the program is killed or the connection breaks at that
+moment. The next run could send the same file twice. Three designs were compared:
+
+| When the note is stored | Killed around the end of the file |
+|---|---|
+| After the answer (before) | A file that archive.org has is sent again |
+| After the last byte, before the answer is read | The same, in a shorter moment: the system still delivers what a killed program has handed over |
+| Before the last bytes, which are sent only when the note is on the disk | Never sent twice. If the program dies between the note and the last bytes, the job waits for a file that did not arrive |
+
+The third one is used, because a needless question to the owner can be answered and a second upload cannot be taken
+back. The moment is as long as one write to the disk, once for each file. A small file is sent in one piece, so for it
+the note comes before the first byte.
+
+- A file with this note counts like an accepted one: the next run waits for the listing without using up an attempt, and
+  after 24 hours (a recording: 12 hours) the job is blocked as `upload_unlisted`. Only the owner's retry sends it again.
+- The same rule holds while the program goes on running. When the connection breaks after the whole file, or a gateway
+  in front of archive.org says that it got no answer (502 and 504), the client does not repeat the request.
+- Every other answer than success says that archive.org does not have the file. The note is removed, and the request may be
+  repeated as before. That includes 500: it is the archive's own answer.
+- A program that is killed before that, in the middle of a file, leaves no note. The next run sends the file without
+  waiting, because archive.org stores nothing without the last byte.
+- A recording keeps the note in its state file, for segments and for side files.
+- A side file that the item already lists with the same content is not sent once more when an unfinished item is
+  completed.
 
 ### Whose item is it?
 
@@ -99,7 +128,7 @@ still not proven is blocked too. A live recording does the same after 12 hours.
 - With `streams: separate`, one of two media files may be there under a name that the new download
   does not have. Adding both new files would leave three, so the job is blocked with a reason of its own
   (`other_streams`). It names the file, which the user can remove before a retry.
-- A video whose upload was cut off without an answer may still arrive. A new download with the same
+- A video whose upload was cut off in the middle may, against expectation, still arrive. A new download with the same
   file name replaces it. One with another name (`.mp4` instead of `.webm`) waits until 2 hours after
   the cut, because a second video could not be taken back.
 

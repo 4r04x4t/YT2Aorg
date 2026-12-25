@@ -522,6 +522,17 @@ type exchange struct {
 	// right now. A refusal is then waited out (RetryPolicy.BusyPatience).
 	// Lookups have none: they must never hang for hours.
 	overloaded func(context.Context) bool
+	// settle, set for uploads only, is told about every attempt without success. Its
+	// error ends the request.
+	settle func(context.Context, failure) error
+}
+
+// settled is settle for every kind of request.
+func (x exchange) settled(ctx context.Context, failed failure) error {
+	if x.settle == nil {
+		return nil
+	}
+	return x.settle(ctx, failed)
 }
 
 // askBeforeRetry asks x.beforeRetry, if there is one, before every attempt
@@ -614,7 +625,10 @@ func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, er
 			failed = c.failedAnswer(resp)
 			state.refused = state.refused && turnedDown(failed.status)
 		default:
-			return resp, nil
+			return c.finalAnswer(ctx, x, resp)
+		}
+		if err := x.settled(ctx, failed); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Redacted(), err)
 		}
 		wait, err := c.waitAfter(ctx, req, x, &state, failed)
 		if err != nil {
@@ -624,6 +638,19 @@ func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, er
 			return nil, err
 		}
 	}
+}
+
+// finalAnswer hands an answer on that no other attempt follows.
+func (c *Client) finalAnswer(ctx context.Context, x exchange, resp *http.Response) (*http.Response, error) {
+	if resp.StatusCode/100 == 2 {
+		return resp, nil
+	}
+	failed := failure{status: resp.StatusCode, err: fmt.Errorf("HTTP %d", resp.StatusCode)}
+	if err := x.settled(ctx, failed); err != nil {
+		_ = resp.Body.Close()
+		return nil, err
+	}
+	return resp, nil
 }
 
 // attempt sends the request of x once. The request is nil when it could not

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // liveListingTime is how long archive.org may take to list a file it accepted.
@@ -159,15 +160,55 @@ func (r *liveRun) sendEach(item domain.Item, put func(domain.Item) error) error 
 		}
 		part := item
 		part.Files = []domain.File{file}
-		if err := put(part); err != nil {
+		err := put(part)
+		unanswered := errors.Is(err, domain.ErrUploadUnanswered)
+		if err != nil && !unanswered {
 			return err
 		}
 		if i == len(item.Files)-1 {
 			delete(r.state.Unsent, batch)
 		}
+		if unanswered {
+			// Like an accepted file it is only looked for from now on.
+			r.warn(err)
+			continue
+		}
 		r.noteAccepted(file.Name)
 	}
 	return nil
+}
+
+// put sends an item with one file. What a later run must know when this one is killed
+// is noted on the way.
+func (r *liveRun) put(ctx context.Context, item domain.Item, create bool) error {
+	store, announcing := r.Archive.(ports.AnnouncingArchive)
+	switch {
+	case announcing && create:
+		return store.UploadAnnounced(ctx, item, true, r.steps(item.Files[0].Name))
+	case announcing:
+		return store.AppendAnnounced(ctx, item, r.steps(item.Files[0].Name))
+	case create:
+		return r.Archive.Upload(ctx, item)
+	}
+	return r.Archive.Append(ctx, item)
+}
+
+func (r *liveRun) steps(name string) ports.UploadSteps {
+	return ports.UploadSteps{
+		Announce: func(context.Context, domain.SentFile) error { return nil }, // the ledger knows it
+		HandOver: func(context.Context) error {
+			if r.state.Unanswered == nil {
+				r.state.Unanswered = map[string]time.Time{}
+			}
+			r.state.Unanswered[name] = r.now().UTC()
+			return r.saveState()
+		},
+		TurnDown: func(context.Context) error {
+			delete(r.state.Unanswered, name)
+			return r.saveState()
+		},
+		Accept: func(context.Context) error { return nil }, // see noteAccepted
+	}
 }
 
 func (r *liveRun) noteAccepted(name string) {
@@ -175,24 +216,33 @@ func (r *liveRun) noteAccepted(name string) {
 		r.state.Accepted = map[string]time.Time{}
 	}
 	r.state.Accepted[name] = r.now().UTC()
+	delete(r.state.Unanswered, name)
 	r.owned, r.state.Owned = true, true
 	if err := r.saveState(); err != nil {
 		r.warn(err)
 	}
 }
 
-// accepted reports that archive.org took the file, and the user has not asked
-// since to send it again. It may need hours to list it, and sending it again
+// sentAt is when archive.org accepted the file, or got all of it without an answer.
+func (r *liveRun) sentAt(name string) time.Time {
+	if at, found := r.state.Accepted[name]; found {
+		return at
+	}
+	return r.state.Unanswered[name]
+}
+
+// accepted reports that archive.org took the file, or may have, and the user has not
+// asked since to send it again. It may need hours to list it, and sending it again
 // could make a second copy.
 func (r *liveRun) accepted(name string) bool {
-	at, found := r.state.Accepted[name]
-	return found && at.After(r.Job.Options.Resend)
+	at := r.sentAt(name)
+	return !at.IsZero() && at.After(r.Job.Options.Resend)
 }
 
 // overdue reports a file that archive.org accepted so long ago that it had
 // enough time to list it.
 func (r *liveRun) overdue(name string) bool {
-	return r.accepted(name) && r.now().Sub(r.state.Accepted[name]) >= liveListingTime
+	return r.accepted(name) && r.now().Sub(r.sentAt(name)) >= liveListingTime
 }
 
 // unlisted marks err with domain.ErrUploadUnlisted when one of files is
@@ -272,6 +322,7 @@ func (r *liveRun) uploaded(ctx context.Context, segment domain.LiveSegment) erro
 	}
 	r.owned, r.result.MadeProgress = true, true
 	delete(r.state.Accepted, segment.Name)
+	delete(r.state.Unanswered, segment.Name)
 	r.discard(segment.Path)
 	return nil
 }
@@ -283,14 +334,14 @@ func (r *liveRun) sendSegment(ctx context.Context, item domain.Item) error {
 	}
 	r.emit(EventUploading, r.result)
 	if !create {
-		return r.Archive.Append(ctx, item)
+		return r.put(ctx, item, false)
 	}
 	creating := r.state.Creating
 	r.state.Creating = true
 	if err := r.saveState(); err != nil {
 		return err
 	}
-	err = r.Archive.Upload(ctx, item)
+	err = r.put(ctx, item, true)
 	if errors.Is(err, domain.ErrNothingUploaded) && !creating {
 		// Nothing was stored, so an item that appears later is not this job's.
 		r.state.Creating = false

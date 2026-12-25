@@ -109,6 +109,10 @@ var (
 	// still does not list although it had long enough. It may arrive yet, so
 	// only the owner may have it sent again.
 	ErrUploadUnlisted = errors.New("the internet archive accepted a file and does not list it")
+	// ErrUploadUnanswered reports a file of which the Internet Archive got every byte
+	// while its answer was lost. It may have the file, so it is not sent again before
+	// the item was looked at.
+	ErrUploadUnanswered = errors.New("the internet archive got a whole file, and its answer was lost")
 	// ErrArchiveAccess reports that the Internet Archive refused the account or
 	// the target collection. It is permanent: retrying, and downloading again,
 	// cannot help until the user changes something.

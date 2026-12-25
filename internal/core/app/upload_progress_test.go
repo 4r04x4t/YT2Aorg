@@ -30,19 +30,20 @@ func (a *stoppedArchive) Item(context.Context, string) (domain.ExistingItem, boo
 	return domain.ExistingItem{}, false, nil
 }
 
-func (a *stoppedArchive) UploadAnnounced(ctx context.Context, item domain.Item, create bool,
-	announce func(context.Context, domain.SentFile) error, accepted func(context.Context) error,
-	_ func(context.Context, int64) error,
-) error {
+func (a *stoppedArchive) AppendAnnounced(context.Context, domain.Item, ports.UploadSteps) error {
+	return errors.New("only a recording appends")
+}
+
+func (a *stoppedArchive) UploadAnnounced(ctx context.Context, item domain.Item, create bool, steps ports.UploadSteps) error {
 	if !create {
 		return errors.New("a new item needs its metadata")
 	}
 	for i, file := range item.Files {
-		if err := announce(ctx, domain.SentFile{Name: file.Name, Size: file.Size}); err != nil {
+		if err := steps.Announce(ctx, domain.SentFile{Name: file.Name, Size: file.Size}); err != nil {
 			return err
 		}
 		if i+1 != a.at {
-			if err := accepted(ctx); err != nil {
+			if err := steps.Accept(ctx); err != nil {
 				return err
 			}
 			continue

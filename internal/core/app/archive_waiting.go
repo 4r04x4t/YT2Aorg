@@ -54,7 +54,7 @@ func (p *UploadProof) unlisted(identifier string, listed []domain.ArchivedFile) 
 	}
 	var lost error
 	for _, sent := range slices.Backward(p.Journal.Files) {
-		if !sent.Accepted || slices.ContainsFunc(listed, func(f domain.ArchivedFile) bool { return f.Name == sent.Name }) {
+		if !sent.MayHaveArrived() || slices.ContainsFunc(listed, func(f domain.ArchivedFile) bool { return f.Name == sent.Name }) {
 			continue
 		}
 		if pending := p.pending(sent.At, sent.Name+" is not listed yet"); pending != nil {
@@ -62,6 +62,9 @@ func (p *UploadProof) unlisted(identifier string, listed []domain.ArchivedFile) 
 		}
 		if !sent.Listed && !sent.At.IsZero() {
 			lost = fmt.Errorf("%w: %s", domain.ErrUploadUnlisted, sent.Name)
+			if sent.Unanswered {
+				lost = fmt.Errorf("%w (it was sent whole, and the answer to it was lost)", lost)
+			}
 		}
 	}
 	return lost
@@ -102,7 +105,7 @@ func (p *UploadProof) lastSent() time.Time {
 // unanswered explains that the archive could not be asked about the item. After
 // a complete upload that is only another reason to wait.
 func (p *UploadProof) unanswered(err error) error {
-	if !p.Journal.Delivered() {
+	if !p.Journal.SentWhole() {
 		return err
 	}
 	if pending := p.pending(p.lastSent(), err.Error()); pending != nil {

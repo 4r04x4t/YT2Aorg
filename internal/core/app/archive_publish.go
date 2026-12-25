@@ -17,13 +17,7 @@ type journalingArchive interface {
 	FindOwn(ctx context.Context, info domain.Info) (domain.ExistingItem, bool, error)
 	// Item returns the item with this identifier, whatever it holds.
 	Item(ctx context.Context, identifier string) (domain.ExistingItem, bool, error)
-	// UploadAnnounced uploads the files of item in order. It calls announce
-	// before it sends a file and accepted as soon as the archive has confirmed
-	// it, and stops when either fails. create sends the metadata for a new item;
-	// charge may be nil.
-	UploadAnnounced(ctx context.Context, item domain.Item, create bool,
-		announce func(context.Context, domain.SentFile) error, accepted func(context.Context) error,
-		charge func(context.Context, int64) error) error
+	ports.AnnouncingArchive
 }
 
 // sending is the plan of one upload.
@@ -33,10 +27,8 @@ type sending struct {
 	verify []domain.File
 	// create is false when the item exists and is this job's own.
 	create bool
-	// announce, when set, is told about every file before it is sent, and sent
-	// is called after each one that the archive has confirmed.
-	announce func(context.Context, domain.SentFile) error
-	sent     func(context.Context) error
+	// steps, when their functions are set, are told about every file.
+	steps ports.UploadSteps
 	// blind, when set, is called before files are sent that nobody announces.
 	blind func(context.Context) error
 }
@@ -89,6 +81,9 @@ func (a *Archiver) publish(
 		a.items.finished(res.Identifier, video, err)
 		noteSent(opts, err)
 		res.uploadFailed(err)
+		if errors.Is(err, domain.ErrUploadUnanswered) && a.awaited(ctx, res, opts) {
+			return *res
+		}
 		return res.fail(fmt.Errorf("upload: %w", err))
 	}
 	a.emit(opts, EventVerifying, res)
@@ -97,16 +92,23 @@ func (a *Archiver) publish(
 	a.items.finished(res.Identifier, video, err)
 	noteSent(opts, err)
 	if err != nil {
-		if opts.Proof.sentTo(res.Identifier) {
-			// The archive has accepted every file. What the next attempt would do
-			// is done here, because this may have been the last attempt.
-			if _, done := a.resume(ctx, res, res.Identifier, opts); done {
-				return *res
-			}
+		if a.awaited(ctx, res, opts) {
+			return *res
 		}
 		return res.fail(fmt.Errorf("verify upload: %w", err))
 	}
 	return a.finished(opts, res)
+}
+
+// awaited does after an upload what the next attempt of the job would do, because this
+// may have been the last one: the archive has or may have every file that was sent, so
+// the job waits for the listing. It reports whether res holds the outcome.
+func (a *Archiver) awaited(ctx context.Context, res *Result, opts Options) bool {
+	if !opts.Proof.sentTo(res.Identifier) {
+		return false
+	}
+	_, done := a.resume(ctx, res, res.Identifier, opts)
+	return done
 }
 
 // resume asks the archive about the item that the evidence of the job is about.
@@ -176,7 +178,7 @@ func (a *Archiver) planUpload(
 		return sending{}, true
 	}
 	plan = sending{files: files, verify: files, create: current.own == nil}
-	plan.announce, plan.sent = opts.Proof.follow(res, current, files)
+	plan.steps = opts.Proof.follow(res, current, files)
 	return plan, false
 }
 
@@ -229,8 +231,9 @@ func (a *Archiver) upload(ctx context.Context, item domain.Item, plan sending) e
 			return a.charge(ctx, n, false, nil)
 		}
 	}
-	if store, ok := a.Store.(journalingArchive); ok && plan.announce != nil {
-		return store.UploadAnnounced(ctx, item, plan.create, plan.announce, plan.sent, charge)
+	if store, ok := a.Store.(journalingArchive); ok && plan.steps.Announce != nil {
+		plan.steps.Charge = charge
+		return store.UploadAnnounced(ctx, item, plan.create, plan.steps)
 	}
 	if plan.blind != nil {
 		if err := plan.blind(ctx); err != nil {

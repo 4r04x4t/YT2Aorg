@@ -198,8 +198,9 @@ func TestRetryOfLinkWithChangingAddress(t *testing.T) {
 		// video is unknown now, and the report must say so.
 		wantResult(t, "again", attempt(t, e, a), StatusBlocked, domain.ErrIdentifierTaken)
 	})
-	t.Run("answers lost, then not listed", func(t *testing.T) {
-		e, m := newEnv(), &miniArchive{lose: 8, hidden: true}
+	t.Run("answer lost, then not listed", func(t *testing.T) {
+		// One is enough: a file whose answer is lost is not repeated in the same run.
+		e, m := newEnv(), &miniArchive{lose: 1, hidden: true}
 		a := e.tubeupArchiver(t, m)
 		wantResult(t, "lost", attempt(t, e, a), StatusFailed, nil)
 		wantResult(t, "not listed", attempt(t, e, a), StatusFailed, iarchive.ErrNotVerified)

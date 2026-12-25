@@ -201,6 +201,7 @@ func jobErrorKinds() []jobErrorName {
 		{domain.ErrArchiveSpam, ArchiveSpamKind}, // it wraps ErrArchiveRefused
 		{domain.ErrArchiveRefused, ArchiveRefusedKind},
 		{domain.ErrUploadUnlisted, UploadUnlistedKind},
+		{domain.ErrUploadUnanswered, uploadPendingKind},
 		{domain.ErrArchiveKeys, archiveKeysKind},
 		{domain.ErrArchiveAccess, "archive_access"},
 		{domain.ErrIdentifierTaken, "identifier_taken"},

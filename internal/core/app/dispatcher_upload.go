@@ -64,11 +64,11 @@ func movedOn(before *domain.UploadJournal, now domain.UploadJournal) bool {
 }
 
 // uploadDelivered reports whether archive.org has accepted everything the job
-// sent. Such a job only has to look at its item, so it gets one more run after
+// sent, or at least got it. Such a job only has to look at its item, so it gets one more run after
 // its last attempt was cut off. It cannot repeat that forever: a run that has to
 // send something again starts a new upload.
 func uploadDelivered(job domain.Job) bool {
-	return job.Options.Upload != nil && job.Options.Upload.Delivered()
+	return job.Options.Upload != nil && job.Options.Upload.SentWhole()
 }
 
 // awaitArchive puts a job back into the queue until archive.org may have

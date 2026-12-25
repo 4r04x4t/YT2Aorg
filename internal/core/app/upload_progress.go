@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // UploadState says what an item holds after an upload that did not end normally.
@@ -68,7 +69,7 @@ func (p *UploadProgress) State() UploadState {
 // watch lets res follow an upload that no journal follows, so that a user who
 // interrupts it learns what the item holds.
 func (plan *sending) watch(res *Result) {
-	if plan.announce != nil {
+	if plan.steps.Announce != nil {
 		return
 	}
 	names := make([]string, len(plan.files))
@@ -76,14 +77,18 @@ func (plan *sending) watch(res *Result) {
 		names[i] = file.Name
 	}
 	confirmed := 0
-	plan.announce = func(context.Context, domain.SentFile) error {
-		res.Upload = NewUploadProgress(names, confirmed)
-		return nil
-	}
-	plan.sent = func(context.Context) error {
-		confirmed++
-		res.Upload = NewUploadProgress(names, confirmed)
-		return nil
+	nothing := func(context.Context) error { return nil }
+	plan.steps = ports.UploadSteps{
+		Announce: func(context.Context, domain.SentFile) error {
+			res.Upload = NewUploadProgress(names, confirmed)
+			return nil
+		},
+		HandOver: nothing, TurnDown: nothing,
+		Accept: func(context.Context) error {
+			confirmed++
+			res.Upload = NewUploadProgress(names, confirmed)
+			return nil
+		},
 	}
 }
 

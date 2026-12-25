@@ -2,14 +2,19 @@ package app
 
 import (
 	"context"
+	"crypto/md5" // #nosec G501 -- archive.org lists MD5 checksums
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/ports"
 )
 
 // UploadProof is the evidence that connects one queued job with the item it
@@ -35,6 +40,8 @@ type UploadProof struct {
 type ownItem struct {
 	// listed are all files of the item, uploaded those that somebody sent.
 	listed, uploaded []string
+	// originals describe the uploaded files.
+	originals []domain.ArchivedFile
 	// media is true when the item holds the video, complete when it lacks
 	// nothing at all.
 	media, complete bool
@@ -175,7 +182,7 @@ func (p *UploadProof) compare(files []domain.ArchivedFile) (proven bool, unmeasu
 // the names. Without one, a lone separate stream does not count as the video:
 // lacks compares it with the new download.
 func (p *UploadProof) describe(existing domain.ExistingItem, mode domain.StreamMode) *ownItem {
-	own := &ownItem{listed: existing.Files}
+	own := &ownItem{listed: existing.Files, originals: existing.Originals}
 	media, streams := 0, 0
 	for _, file := range existing.Originals {
 		own.uploaded = append(own.uploaded, file.Name)
@@ -209,15 +216,16 @@ func isStreamFile(name string) bool {
 	return domain.IsMediaFile(name) && strings.Contains(strings.TrimSuffix(name, path.Ext(name)), ".f")
 }
 
-// follow returns what an upload of files has to call before each file and after
-// each one that the archive confirmed. Both fail when the job no longer belongs to this worker. The
-// journal grows only for an item that is the job's own or the user's.
-func (p *UploadProof) follow(res *Result, item existingState, files []domain.File) (
-	announce func(context.Context, domain.SentFile) error, sent func(context.Context) error,
-) {
+// follow returns what an upload of files has to note. Every step fails when the job no
+// longer belongs to this worker. The journal grows only for an item that is the job's
+// own or the user's.
+func (p *UploadProof) follow(res *Result, item existingState, files []domain.File) ports.UploadSteps {
 	if item.found && item.own == nil {
 		save := p.sendWithoutProof
-		return func(ctx context.Context, _ domain.SentFile) error { return save(ctx) }, save
+		return ports.UploadSteps{
+			Announce: func(ctx context.Context, _ domain.SentFile) error { return save(ctx) },
+			HandOver: save, TurnDown: save, Accept: save,
+		}
 	}
 	next := p.Journal
 	if next.Identifier != res.Identifier {
@@ -235,21 +243,34 @@ func (p *UploadProof) follow(res *Result, item existingState, files []domain.Fil
 			next.Names = append(next.Names, file.Name)
 		}
 	}
-	announced := 0
-	announce = func(ctx context.Context, file domain.SentFile) error {
-		announced++
-		file.At = p.Now()
-		next = next.Announce(file)
-		next.More = announced < len(files)
+	return p.steps(next, len(files))
+}
+
+// steps note an upload of so many files in the journal next. A stop must not lose what
+// is known about a file, because the next run would then send it again.
+func (p *UploadProof) steps(next domain.UploadJournal, files int) ports.UploadSteps {
+	save := func(ctx context.Context) error {
 		p.Journal = next
 		return p.Save(context.WithoutCancel(ctx), next)
 	}
-	return announce, func(ctx context.Context) error {
-		next = next.Accept()
-		p.Journal = next
-		// A stop must not lose what the archive has just confirmed: without it the
-		// next run would send the file again.
-		return p.Save(context.WithoutCancel(ctx), next)
+	note := func(change func(domain.UploadJournal) domain.UploadJournal) func(context.Context) error {
+		return func(ctx context.Context) error {
+			next = change(next)
+			return save(ctx)
+		}
+	}
+	announced := 0
+	return ports.UploadSteps{
+		Announce: func(ctx context.Context, file domain.SentFile) error {
+			announced++
+			file.At = p.Now()
+			next = next.Announce(file)
+			next.More = announced < files
+			return save(ctx)
+		},
+		HandOver: note(domain.UploadJournal.HandOver),
+		TurnDown: note(domain.UploadJournal.TurnDown),
+		Accept:   note(domain.UploadJournal.Accept),
 	}
 }
 
@@ -264,7 +285,8 @@ func (p *UploadProof) sendWithoutProof(ctx context.Context) error {
 // Once the item holds the video, only side files with new names are added: the
 // other ones belong to that video, and the video of the new download may
 // differ from it. Until then the new download replaces the side files, which
-// are this job's own, so that they describe the video that follows. A second
+// are this job's own, so that they describe the video that follows; one with the
+// same content is not sent again. A second
 // thumbnail in another format is never added.
 //
 // Files cannot be removed again. When the item holds one of several media files
@@ -281,6 +303,11 @@ func (o *ownItem) lacks(files []domain.File) ([]domain.File, error) {
 	var left []domain.File
 	for _, file := range files {
 		present := slices.Contains(o.listed, file.Name)
+		if same, err := o.holds(file); err != nil {
+			return nil, fmt.Errorf("compare %s with the item: %w", file.Name, err)
+		} else if same {
+			continue
+		}
 		switch {
 		case domain.IsMediaFile(file.Name) && (whole || present):
 		case whole && present:
@@ -290,6 +317,33 @@ func (o *ownItem) lacks(files []domain.File) ([]domain.File, error) {
 		}
 	}
 	return left, nil
+}
+
+// holds reports whether the item has a file with this name and content already. The
+// archive has accepted it, so it is not sent once more.
+func (o *ownItem) holds(file domain.File) (bool, error) {
+	for _, listed := range o.originals {
+		if listed.Name != file.Name || listed.Size != file.Size || listed.MD5 == "" {
+			continue
+		}
+		sum, err := contentSum(file.Path)
+		return strings.EqualFold(sum, listed.MD5), err
+	}
+	return false, nil
+}
+
+// contentSum returns the MD5 checksum of a file, which is what archive.org lists.
+func contentSum(path string) (string, error) {
+	file, err := os.Open(path) // #nosec G304 -- a file of our own download
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	sum := md5.New() // #nosec G401 -- a checksum, not security
+	if _, err := io.Copy(sum, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // holdsStreams compares the media of an unfinished item with those of a new
