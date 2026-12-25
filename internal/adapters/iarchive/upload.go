@@ -368,7 +368,10 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		c: c, file: lf, sum: sum, extra: extra, charge: charge, read: new(atomic.Int64),
 		url: c.s3URL + "/" + quote(identifier, "") + "/" + quote(lf.Name, "/"),
 	}
-	resp, err := c.doAttempts(ctx, exchange{build: send.request, beforeRetry: send.chargeRetry, patient: true})
+	resp, err := c.doAttempts(ctx, exchange{
+		build: send.request, beforeRetry: send.chargeRetry,
+		overloaded: func(ctx context.Context) bool { return c.overloaded(ctx, identifier) },
+	})
 	if err != nil {
 		return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
 	}

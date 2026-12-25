@@ -66,6 +66,13 @@ var (
 	// upload was prepared to wait. Nothing is wrong with the video or the
 	// account: the same upload works once the archive has room again.
 	ErrArchiveBusy = errors.New("the internet archive is too busy to accept uploads")
+	// ErrArchiveRefused reports an upload that the Internet Archive kept turning
+	// down although it has room for others. Sending the video again, and
+	// downloading it again for that, has not helped, so a person has to look.
+	ErrArchiveRefused = errors.New("the internet archive refuses this upload")
+	// ErrArchiveSpam is the ErrArchiveRefused of the archive's spam check. Only
+	// the archive's staff can lift it; every further try may make it worse.
+	ErrArchiveSpam = fmt.Errorf("%w: it takes the upload for spam", ErrArchiveRefused)
 	// ErrArchiveAccess reports that the Internet Archive refused the account or
 	// the target collection. It is permanent: retrying, and downloading again,
 	// cannot help until the user changes something.

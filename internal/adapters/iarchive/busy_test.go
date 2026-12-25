@@ -81,7 +81,7 @@ func sentPuts(fake *fakeIA, item domain.Item, name string) int {
 // the charge of retries: it waits out a busy archive as the policy says. The
 // tests of the retry rules send through it.
 func (c *Client) do(ctx context.Context, build func(context.Context) (*http.Request, error)) (*http.Response, error) {
-	return c.doAttempts(ctx, exchange{build: build, patient: true})
+	return c.doAttempts(ctx, exchange{build: build, overloaded: func(context.Context) bool { return true }})
 }
 
 func TestDefaultRetryPolicyIsPatient(t *testing.T) {
@@ -353,13 +353,52 @@ func TestOnlyOtherFailuresUseUpAttempts(t *testing.T) {
 				t.Fatalf("sent %d requests, waited %v and stored %d files; want %d requests, %d waits and %d files",
 					sent, got, len(fake.recordedPuts()), len(tt.wantWaits)+1, len(tt.wantWaits), stored)
 			}
-			for i, longest := range tt.wantWaits {
-				if got[i] < longest/2 || got[i] > longest {
-					t.Errorf("wait %d = %v, want within [%v, %v]: %v", i+1, got[i], longest/2, longest, got)
-				}
-			}
+			checkWaits(t, got, tt.wantWaits)
 		})
 	}
+}
+
+// checkWaits checks every wait against its longest value; the jitter takes up to
+// half of it.
+func checkWaits(t *testing.T, got, longest []time.Duration) {
+	t.Helper()
+	for i, most := range longest {
+		if got[i] < most/2 || got[i] > most {
+			t.Errorf("wait %d = %v, want within [%v, %v]: %v", i+1, got[i], most/2, most, got)
+		}
+	}
+}
+
+// scatteredAnswers makes fake refuse a file as busy, with a bad gateway at every
+// n-th try, until it stores the file at the try accepts.
+func scatteredAnswers(fake *fakeIA, every, accepts int) {
+	fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+		switch {
+		case attempt >= accepts:
+			return false
+		case attempt%every == 0:
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			slowDown(w)
+		}
+		return true
+	}
+}
+
+// busyWaitsAmong returns the sum of the busy waits of an upload that met
+// scatteredAnswers, and checks that every bad gateway counted as a first failure.
+func busyWaitsAmong(t *testing.T, waits []time.Duration, every int, base time.Duration) time.Duration {
+	t.Helper()
+	var sum time.Duration
+	for i, wait := range waits {
+		if (i+1)%every != 0 {
+			sum += wait
+		} else if wait < base/2 || wait > base {
+			t.Errorf("waited %v after the bad gateway at try %d, want within [%v, %v] as after a first failure",
+				wait, i+1, base/2, base)
+		}
+	}
+	return sum
 }
 
 // TestScatteredFailuresDoNotUseUpAttempts covers a day on which an overloaded
@@ -379,29 +418,11 @@ func TestScatteredFailuresDoNotUseUpAttempts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
 			fake := newFakeIA(t)
-			fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
-				switch {
-				case attempt >= tt.accepts:
-					return false
-				case attempt%tt.every == 0:
-					w.WriteHeader(http.StatusBadGateway)
-				default:
-					slowDown(w)
-				}
-				return true
-			}
+			scatteredAnswers(fake, tt.every, tt.accepts)
 			c, rec := newTestClient(t, fake, WithRetry(tt.policy))
 			err := c.Upload(t.Context(), item)
 			waits := rec.all()
-			var busyWaits time.Duration
-			for i, wait := range waits {
-				if (i+1)%tt.every != 0 {
-					busyWaits += wait
-				} else if wait < tt.policy.BaseDelay/2 || wait > tt.policy.BaseDelay {
-					t.Errorf("waited %v after the bad gateway at try %d, want within [%v, %v] as after a first failure",
-						wait, i+1, tt.policy.BaseDelay/2, tt.policy.BaseDelay)
-				}
-			}
+			busyWaits := busyWaitsAmong(t, waits, tt.every, tt.policy.BaseDelay)
 			sent := sentPuts(fake, item, "a.webm")
 			if tt.accepts != forever {
 				if err != nil || sent != tt.accepts || len(waits) != tt.accepts-1 || busyWaits > tt.policy.BusyPatience {
@@ -497,7 +518,7 @@ func TestBusyNoticeTellsEveryWaitWithoutKeys(t *testing.T) {
 	for i, got := range notices {
 		assertNoSecret(t, fmt.Sprintf("%+v", got))
 		want := BusyNotice{
-			Method: http.MethodPut, URL: got.URL, Status: http.StatusServiceUnavailable, Code: "SlowDown " + redacted,
+			Method: http.MethodPut, URL: got.URL, Status: http.StatusServiceUnavailable, Code: "SlowDown " + redacted, Reason: "x",
 			Wait: waits[i], Waited: waited, Patience: time.Hour, Try: i + 1,
 		}
 		if got != want {

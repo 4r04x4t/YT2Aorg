@@ -27,6 +27,12 @@ type scriptStep struct {
 }
 
 func (s *scriptedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet { // the load check: the refusals are an overload
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: http.Header{},
+			Body: io.NopCloser(strings.NewReader(`{"over_limit":1}`)), Request: req,
+		}, nil
+	}
 	step := s.steps[min(s.calls, len(s.steps)-1)]
 	s.calls++
 	var err error

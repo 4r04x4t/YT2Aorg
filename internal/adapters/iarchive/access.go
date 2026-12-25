@@ -100,9 +100,12 @@ func (c *Client) authorize(req *http.Request) {
 }
 
 // refusal marks a failed IA-S3 request as permanent when S3 itself refused
-// the keys or the access. A 401 or 403 without an S3 error code may come from
+// the keys or the access, or when the archive's spam check did. A 401 or 403 without an S3 error code may come from
 // something in between, so it stays an ordinary HTTP error.
 func refusal(e *httpError) error {
+	if e.Spam {
+		return fmt.Errorf("%w: %w", domain.ErrArchiveSpam, e)
+	}
 	if e.Code == "" || (e.Status != http.StatusForbidden && e.Status != http.StatusUnauthorized) {
 		return e
 	}

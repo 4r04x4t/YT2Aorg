@@ -132,6 +132,8 @@ type BusyNotice struct {
 	// error code, such as "SlowDown", when the answer has one.
 	Status int
 	Code   string
+	// Reason is what the answer says beyond that, without account names.
+	Reason string
 	// Wait is the wait that starts now, Waited the sum of the waits of this
 	// request before it, and Patience the most that the request waits in all.
 	Wait     time.Duration
@@ -363,6 +365,11 @@ type httpError struct {
 	Status  int
 	Code    string
 	Message string
+	// Reason is what the answer says beyond the general message, without
+	// account names. IA-S3 puts there why it turned an upload down.
+	Reason string
+	// Spam says that the archive's spam check refused the request.
+	Spam bool
 }
 
 func (e *httpError) Error() string {
@@ -373,6 +380,9 @@ func (e *httpError) Error() string {
 	if e.Message != "" {
 		s += ": " + e.Message
 	}
+	if e.Reason != "" {
+		s += " (" + e.Reason + ")"
+	}
 	return s
 }
 
@@ -382,11 +392,18 @@ func (c *Client) readHTTPError(resp *http.Response) *httpError {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	e := &httpError{Status: resp.StatusCode}
 	var s3 struct {
-		Code    string `xml:"Code"`
-		Message string `xml:"Message"`
+		Code      string `xml:"Code"`
+		Message   string `xml:"Message"`
+		Resource  string `xml:"Resource"`
+		RequestID string `xml:"RequestId"`
 	}
+	e.Spam = looksLikeSpam(body)
 	if xml.Unmarshal(body, &s3) == nil {
-		e.Code, e.Message = s3.Code, s3.Message
+		e.Code, e.Message, e.Reason = s3.Code, s3.Message, c.reason(s3.Resource)
+		if id := c.reason(s3.RequestID); e.Spam && id != "" {
+			// The archive's staff finds the refusal by this number.
+			e.Reason = strings.TrimSpace(e.Reason + " Request " + id)
+		}
 	}
 	e.Code, e.Message = c.redact(strings.TrimSpace(e.Code)), c.redact(strings.TrimSpace(e.Message))
 	return e
@@ -459,8 +476,9 @@ func turnedDown(status int) bool {
 	return status == http.StatusServiceUnavailable || status < 500
 }
 
-// busy reports whether status means that the archive has no room for the
-// request right now: IA-S3's "503 SlowDown", or 429.
+// busy reports whether status is one that the archive uses when it has no room
+// for a request right now: IA-S3's "503 SlowDown", or 429. A 503 alone does not
+// prove it, see overload.go.
 func busy(status int) bool {
 	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
 }
@@ -477,9 +495,10 @@ type exchange struct {
 	timeout time.Duration
 	// limit, when > 0, keeps at most this many bytes of the answer, in memory.
 	limit int64
-	// patient waits out a busy archive (RetryPolicy.BusyPatience). Only
-	// uploads are patient: a lookup must never hang for hours.
-	patient bool
+	// overloaded, set for uploads only, asks whether the archive has no room
+	// right now. A refusal is then waited out (RetryPolicy.BusyPatience).
+	// Lookups have none: they must never hang for hours.
+	overloaded func(context.Context) bool
 }
 
 // askBeforeRetry asks x.beforeRetry, if there is one, before every attempt
@@ -499,6 +518,10 @@ type failure struct {
 	// its S3 error code, if any.
 	status int
 	code   string
+	// reason is why the server turned the request down, if it said so, and
+	// spam that its spam check did.
+	reason string
+	spam   bool
 	// retryAfter is the wait that the server asked for, or 0.
 	retryAfter time.Duration
 }
@@ -567,7 +590,7 @@ func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, er
 		default:
 			return resp, nil
 		}
-		wait, err := c.waitAfter(req, x, &state, failed)
+		wait, err := c.waitAfter(ctx, req, x, &state, failed)
 		if err != nil {
 			return nil, err
 		}
@@ -601,18 +624,28 @@ func (c *Client) attempt(ctx context.Context, x exchange) (*http.Request, *http.
 func (c *Client) failedAnswer(resp *http.Response) failure {
 	wait := c.retryAfter(resp.Header.Get("Retry-After"))
 	e := c.readHTTPError(resp)
-	return failure{err: e, status: e.Status, code: e.Code, retryAfter: wait}
+	return failure{err: e, status: e.Status, code: e.Code, reason: e.Reason, spam: e.Spam, retryAfter: wait}
 }
 
 // waitAfter decides what follows a failed attempt: the wait before the next
-// one, or the error that ends the request.
-func (c *Client) waitAfter(req *http.Request, x exchange, state *attempts, failed failure) (time.Duration, error) {
+// one, or the error that ends the request. A spam verdict on an upload is final.
+// Any other refusal is waited out when the archive is overloaded; when it has
+// room, the refusal is about this upload and counts like any other failure.
+func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, state *attempts, failed failure) (time.Duration, error) {
 	state.afterBusy = busy(failed.status)
-	if state.afterBusy && x.patient && c.retry.BusyPatience > 0 {
+	upload := x.overloaded != nil
+	if upload && failed.spam {
+		return 0, state.mark(fmt.Errorf("%s %s: %w: %w", req.Method, req.URL.Redacted(), domain.ErrArchiveSpam, failed.err))
+	}
+	patient := upload && state.afterBusy && c.retry.BusyPatience > 0
+	if patient && (failed.status == http.StatusTooManyRequests || x.overloaded(ctx)) {
 		return c.waitForRoom(req, state, failed)
 	}
 	state.failures++
 	if state.failures >= c.retry.MaxAttempts {
+		if patient {
+			failed.err = fmt.Errorf("%w: %w", domain.ErrArchiveRefused, failed.err)
+		}
 		return 0, state.mark(fmt.Errorf("%s %s: giving up after %d attempts: %w",
 			req.Method, req.URL.Redacted(), state.tries, failed.err))
 	}
@@ -637,7 +670,7 @@ func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure)
 	wait := c.retry.busyWait(state.busyWaits, failed.retryAfter, left)
 	if c.busyNotice != nil {
 		c.busyNotice(BusyNotice{
-			Method: req.Method, URL: c.redact(req.URL.Redacted()), Status: failed.status, Code: failed.code,
+			Method: req.Method, URL: c.redact(req.URL.Redacted()), Status: failed.status, Code: failed.code, Reason: failed.reason,
 			Wait: wait, Waited: state.waited, Patience: c.retry.BusyPatience, Try: state.tries,
 		})
 	}
