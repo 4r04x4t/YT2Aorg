@@ -292,8 +292,9 @@ func TestZeroBusyPatienceCountsBusyAnswers(t *testing.T) {
 
 // TestOnlyOtherFailuresUseUpAttempts checks, on the way that uploads take,
 // that busy answers are not counted against MaxAttempts while internal server
-// errors still are. Each kind of wait grows on its own: the busy waits with
-// the busy answers, the others with the other failures.
+// errors in a row still are. Each kind of wait grows on its own: the busy
+// waits with the busy answers, the others with the other failures since the
+// latest busy answer.
 func TestOnlyOtherFailuresUseUpAttempts(t *testing.T) {
 	const s = time.Second
 	broken, tooMany := status(http.StatusInternalServerError), status(http.StatusTooManyRequests)
@@ -319,12 +320,14 @@ func TestOnlyOtherFailuresUseUpAttempts(t *testing.T) {
 		},
 		{"internal errors before the busy answers", answers{broken, broken, slowDown, slowDown, nil}, waits{s, 2 * s, s, 2 * s}, ""},
 		{
-			"busy between the internal errors", answers{broken, slowDown, tooMany, broken, slowDown, broken, nil},
-			waits{s, s, 2 * s, 2 * s, 4 * s}, "giving up after 6 attempts",
+			"a busy answer starts the count of internal errors again",
+			answers{broken, broken, slowDown, broken, broken, tooMany, broken, broken, nil},
+			waits{s, 2 * s, s, s, 2 * s, 2 * s, s, 2 * s}, "",
 		},
 		{
-			"two internal errors leave one try", answers{broken, slowDown, broken, slowDown, slowDown, nil},
-			waits{s, s, 2 * s, 2 * s, 4 * s}, "",
+			"internal errors in a row end the upload between busy answers",
+			answers{slowDown, broken, broken, slowDown, broken},
+			waits{s, s, 2 * s, 2 * s, s, 2 * s}, "giving up after 7 attempts",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -354,6 +357,65 @@ func TestOnlyOtherFailuresUseUpAttempts(t *testing.T) {
 				if got[i] < longest/2 || got[i] > longest {
 					t.Errorf("wait %d = %v, want within [%v, %v]: %v", i+1, got[i], longest/2, longest, got)
 				}
+			}
+		})
+	}
+}
+
+// TestScatteredFailuresDoNotUseUpAttempts covers a day on which an overloaded
+// archive mixes bad gateways into its busy answers. In all there are more of
+// them than MaxAttempts, but never that many in a row, so the upload goes on
+// for as long as its patience lasts.
+func TestScatteredFailuresDoNotUseUpAttempts(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		policy  RetryPolicy
+		every   int // every n-th answer is a bad gateway, the others are busy
+		accepts int // the try that the archive stores; forever means none
+	}{
+		{"the archive takes the file in the end", DefaultRetryPolicy(), 10, 141},
+		{"the archive stays busy", patient(time.Minute), 3, forever},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			item := testItem(t, map[string]string{"a.webm": "video"}, "a.webm")
+			fake := newFakeIA(t)
+			fake.putHook = func(w http.ResponseWriter, _ *http.Request, attempt int) bool {
+				switch {
+				case attempt >= tt.accepts:
+					return false
+				case attempt%tt.every == 0:
+					w.WriteHeader(http.StatusBadGateway)
+				default:
+					slowDown(w)
+				}
+				return true
+			}
+			c, rec := newTestClient(t, fake, WithRetry(tt.policy))
+			err := c.Upload(t.Context(), item)
+			waits := rec.all()
+			var busyWaits time.Duration
+			for i, wait := range waits {
+				if (i+1)%tt.every != 0 {
+					busyWaits += wait
+				} else if wait < tt.policy.BaseDelay/2 || wait > tt.policy.BaseDelay {
+					t.Errorf("waited %v after the bad gateway at try %d, want within [%v, %v] as after a first failure",
+						wait, i+1, tt.policy.BaseDelay/2, tt.policy.BaseDelay)
+				}
+			}
+			sent := sentPuts(fake, item, "a.webm")
+			if tt.accepts != forever {
+				if err != nil || sent != tt.accepts || len(waits) != tt.accepts-1 || busyWaits > tt.policy.BusyPatience {
+					t.Fatalf("err = %v after %d requests, %d waits and %v of busy waits; want the file stored at request %d",
+						err, sent, len(waits), busyWaits, tt.accepts)
+				}
+				return
+			}
+			if !errors.Is(err, domain.ErrArchiveBusy) || errors.Is(err, domain.ErrNothingUploaded) {
+				t.Fatalf("err = %v, want only domain.ErrArchiveBusy: nobody knows what a bad gateway did", err)
+			}
+			if sent != len(waits)+1 || busyWaits != tt.policy.BusyPatience {
+				t.Errorf("sent %d requests with %d waits and %v of busy waits, want all of the patience %v",
+					sent, len(waits), busyWaits, tt.policy.BusyPatience)
 			}
 		})
 	}

@@ -45,7 +45,9 @@ var errTooManyRedirects = errors.New("stopped after 10 redirects")
 // (HTTP 503 or 429): see BusyPatience. Lookups never have it, so that they
 // cannot hang for hours.
 type RetryPolicy struct {
-	// MaxAttempts is the total number of tries, at least 1.
+	// MaxAttempts is the total number of tries, at least 1. For an upload
+	// with BusyPatience it is the number of tries in a row that fail in
+	// another way than with a busy answer.
 	MaxAttempts int
 	BaseDelay   time.Duration
 	MaxDelay    time.Duration
@@ -53,8 +55,11 @@ type RetryPolicy struct {
 	// answers that it is busy. It is the sum of the waits between those
 	// tries, not time on the clock, so that it does not depend on how long
 	// the tries take or on a clock that jumps. While patience is left, a
-	// busy answer is not one of MaxAttempts. Zero keeps the old behaviour: a
-	// busy answer is one of MaxAttempts.
+	// busy answer is not one of MaxAttempts, and the count of the other
+	// failures starts again after it: an overloaded archive mixes a few bad
+	// gateways and broken connections into a day of busy answers, and they
+	// must not add up to the end of the upload. Zero keeps the old
+	// behaviour: a busy answer is one of MaxAttempts.
 	BusyPatience time.Duration
 	// BusyMaxDelay caps one wait while the archive is busy: the n-th busy
 	// answer is followed by a random wait in [d/2, d] with
@@ -501,7 +506,8 @@ type failure struct {
 // attempts is what doAttempts remembers between the attempts of one request.
 type attempts struct {
 	// tries counts all attempts, failures those that count toward
-	// MaxAttempts, and busyWaits the busy answers that were waited out.
+	// MaxAttempts since the latest busy answer that was waited out, and
+	// busyWaits those busy answers.
 	tries, failures, busyWaits int
 	// waited is the sum of the waits for a busy archive.
 	waited time.Duration
@@ -616,12 +622,17 @@ func (c *Client) waitAfter(req *http.Request, x exchange, state *attempts, faile
 // waitForRoom handles a busy answer to a patient request. It returns the
 // wait before the next attempt and tells the caller's notice about it. When
 // the patience is used up, the error is domain.ErrArchiveBusy.
+//
+// A busy answer shows that the archive is there and only has no room, so the
+// failures before it are over and their count starts again. The request still
+// ends: every busy answer uses up some of the patience.
 func (c *Client) waitForRoom(req *http.Request, state *attempts, failed failure) (time.Duration, error) {
 	left := c.retry.BusyPatience - state.waited
 	if left <= 0 {
 		return 0, state.mark(fmt.Errorf("%s %s: %w: waited %s in %d tries: %w",
 			req.Method, req.URL.Redacted(), domain.ErrArchiveBusy, state.waited, state.tries, failed.err))
 	}
+	state.failures = 0
 	state.busyWaits++
 	wait := c.retry.busyWait(state.busyWaits, failed.retryAfter, left)
 	if c.busyNotice != nil {
