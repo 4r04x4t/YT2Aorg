@@ -3,6 +3,7 @@ package ytdlp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -102,6 +103,42 @@ func TestRecordKeepsASegmentTheCallerRefused(t *testing.T) {
 		t.Errorf("result = %+v", result)
 	}
 	setup.checkTaken(600)
+}
+
+// The live archiver moves a segment out of the directory before its upload. When
+// the archive is too busy for it and the program stops, closed segments wait
+// behind it, and the next call starts with the number after the caller's one.
+func TestRecordGoesOnAfterABusyArchive(t *testing.T) {
+	t.Parallel()
+	setup := newLiveSetup(t, []fakeRun{quiet(20)}, []fakeRun{quiet(20)})
+	held := filepath.Join(t.TempDir(), "held.mkv")
+	busy := fmt.Errorf("upload: %w", domain.ErrArchiveBusy)
+	var first []fakePacket
+	setup.take = func(_ context.Context, segment domain.LiveSegment) error {
+		first = readFakeMedia(segment.Path)
+		if err := os.Rename(segment.Path, held); err != nil {
+			return err
+		}
+		return busy
+	}
+	if _, err := setup.record(t.Context()); !errors.Is(err, domain.ErrArchiveBusy) {
+		t.Fatalf("err = %v", err)
+	}
+	if files := setup.files(); len(files) == 0 {
+		t.Fatal("no closed segment waits behind the busy upload")
+	}
+	setup.take, setup.request.ResumeSequence = nil, 2
+	setup.taken = []takenSegment{{
+		LiveSegment: domain.LiveSegment{Sequence: 1, StartedAt: liveBegan}, packets: first,
+	}}
+	setup.site.Probes = []fakeProbe{liveProbe("post_live")}
+	if result := setup.mustRecord(); !result.Ended || !result.CoverageKnown {
+		t.Errorf("result = %+v", result)
+	}
+	setup.checkTaken(40)
+	if files := setup.files(); len(files) != 0 {
+		t.Errorf("files left: %q", files)
+	}
 }
 
 // The stream is over and recorded, only the last upload failed. The next run
