@@ -392,6 +392,7 @@ func isFinal(err error) bool {
 	for _, kind := range []error{
 		domain.ErrBotCheck, domain.ErrAgeRestricted, domain.ErrLoginRequired, domain.ErrMembersOnly,
 		domain.ErrUnavailable, domain.ErrNotLive, domain.ErrUnsupportedURL, domain.ErrAccessUnverified,
+		domain.ErrRouteNotAllowed, domain.ErrRoutesForbidden,
 	} {
 		if errors.Is(err, kind) {
 			return true

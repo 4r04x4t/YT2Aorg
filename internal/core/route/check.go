@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
+	"github.com/4r04x4t/YT2Aorg/internal/core/links"
 )
 
 const (
@@ -19,7 +20,7 @@ const (
 	// maxSpeedBytes and maxSpeedTime bound the measurement of the speed.
 	maxSpeedBytes = 5_000_000
 	maxSpeedTime  = 20 * time.Second
-	checkTimeout  = 30 * time.Second
+	checkTimeout  = 15 * time.Second
 )
 
 // ErrUnknownRoute reports a name that is not in the order of the routes.
@@ -123,7 +124,14 @@ func (g *Gate) Test(ctx context.Context, name string, check Check) (domain.Route
 	return result, ctx.Err()
 }
 
+// askSite asks a video site once, unless the route rests there.
 func (g *Gate) askSite(ctx context.Context, l *line, check Check) string {
+	site := links.Site(check.Site)
+	if rests, err := g.restsOf(ctx, site); err != nil {
+		return err.Error()
+	} else if rest := rests[l.Name]; rest.Until.After(g.opts.Now()) {
+		return (&domain.RoutesRestError{Site: site, Until: rest.Until}).Error()
+	}
 	ticket := domain.NewRouteTicket()
 	ticket.Keep(l.Name)
 	if err := check.Probe(ctx, check.Site, ticket); err != nil {

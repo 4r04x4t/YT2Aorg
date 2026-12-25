@@ -242,6 +242,7 @@ func (s *Server) requestFailure(err error) errorView {
 		{domain.ErrInvalidInfo, "channel_unknown", "url"},
 		{app.ErrTwitchUnknown, "channel_name_unknown", "url"},
 		{domain.ErrCookiesFile, "channel_cookies_file", ""},
+		{domain.ErrRouteDown, "channel_route_down", ""},
 		{domain.ErrUnavailable, "channel_unknown", "url"},
 		{domain.ErrSectionMissing, "channel_unknown", "url"},
 		{domain.ErrUnsupportedURL, "channel_link", "url"},

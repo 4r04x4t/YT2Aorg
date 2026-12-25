@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/url"
@@ -70,6 +71,10 @@ func (c Config) validateRoutes() error {
 			return err
 		}
 	}
+	return cmp.Or(c.validateRouteOrder(), validateService("address", c.Routes.Check.Address), validateService("speed", c.Routes.Check.Speed))
+}
+
+func (c Config) validateRouteOrder() error {
 	for at, name := range c.Routes.Order {
 		_, named := c.Routes.Named[name]
 		switch {
@@ -84,10 +89,17 @@ func (c Config) validateRoutes() error {
 	if c.UsesRoutes() && c.Proxy != "" && !slices.Contains(c.Routes.Order, RouteProxy) {
 		return fmt.Errorf("%w: proxy and routes.order are both set: add proxy to routes.order, or remove the setting proxy", ErrInvalid)
 	}
-	for name, address := range map[string]string{"address": c.Routes.Check.Address, "speed": c.Routes.Check.Speed} {
-		if parsed, err := url.Parse(address); address != "" && (err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil) {
-			return fmt.Errorf("%w: routes.check.%s must be an https address without a login", ErrInvalid, name)
-		}
+	return nil
+}
+
+// validateService checks the address of a service that the test of a route asks.
+func validateService(name, address string) error {
+	if address == "" {
+		return nil
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return fmt.Errorf("%w: routes.check.%s must be an https address without a login", ErrInvalid, name)
 	}
 	return nil
 }

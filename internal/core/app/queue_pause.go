@@ -16,6 +16,8 @@ import (
 type LinkGate struct {
 	// Store keeps the pauses when it is able to.
 	Store ports.JobStore
+	// Routes, when set, tells after a bot check when the first route may be used again.
+	Routes SiteRoutes
 	// MaxWait is the longest pause that is waited for.
 	MaxWait time.Duration
 	// OnWait, when set, is told until when the gate waits.
@@ -104,7 +106,7 @@ func (g LinkGate) note(ctx context.Context, report *Report, closed *ClosedLinks)
 			continue
 		}
 		d := g.dispatcher()
-		until = d.botCheckRetryAt(result.URL, 1)
+		until, _ = afterBotCheck(ctx, g.Routes, nil, result.URL, d.botCheckRetryAt(result.URL, 1))
 		closed.leave(siteKey(result.URL), until)
 		if ok {
 			if err := store.PauseSite(ctx, siteKey(result.URL), until); err != nil {

@@ -155,6 +155,8 @@
   "web.notice.archive_keys.action": "Új kulcsok megadása",
   "web.notice.cookies_file.title": "A sütifájl nem használható",
   "web.notice.cookies_file.step": "Tegye vissza a fájlt, vagy javítsa ki a config.yaml cookies beállítását, és indítsa újra a kiszolgálót. Ezután a várólista magától folytatódik.",
+  "web.notice.route_down.title": "Egyetlen útvonal sem működik a videós oldalakhoz",
+  "web.notice.route_down.step": "A letöltések várnak, és semmi sem megy más úton. A Beállítások Útvonalak oldala megmutatja a hibát. Utána a várólista magától folytatódik.",
   "web.notice.deno.title": "Hiányzik a Deno",
   "web.notice.deno.step": "A YouTube-videók letöltése meghiúsulhat. A telepítő parancs a beállítási oldalon látható.",
   "web.notice.disk_low.title": "Kevés a szabad lemezterület",
@@ -294,6 +296,7 @@
   "web.refused.unsupported_url": "E mögött a hivatkozás mögött nincs archiválható videó.",
   "web.refused.section_missing": "Ennek a csatornának nincs ilyen része.",
   "web.refused.cookies_file": "A kiszolgáló sütifájlja nem használható, ezért egyetlen videót sem tud megnyitni.",
+  "web.refused.route_down": "Most egyetlen útvonal sem működik a videós oldalakhoz, ezért a hivatkozás nem nyitható meg. Próbálja újra később.",
   "web.refused.not_ready": "A kiszolgáló még nem tud hivatkozást ellenőrizni, mert hiányzik a yt-dlp.",
   "web.refused.failed": "A webhely nem adott vissza videót. Ellenőrizze a hivatkozást, és próbálja újra.",
   "web.refused.entries_limit_archived": "Ez a hivatkozás {total} videóra vezet. Ebből {archived} már fent van az archive.org oldalon, de a többi {left} is több, mint amennyit egy hivatkozás hozzáadhat ({videos}). Ha mindet archiválni szeretné, figyeltesse a csatornát vagy lejátszási listát a Csatornák oldalon, és válassza a régebbi videók archiválását is.",
@@ -465,6 +468,12 @@
   "web.problem.upload_unlisted.step": "A feladat magától nem küldi újra, mert abból második példány lehet. Nyissa meg az elemet. Ha a fájl még hiányzik, az újraküldéshez nyomja meg az „Újrapróbálás” gombot.",
   "web.problem.cookies_file.reason": "A kiszolgáló sütifájlja hiányzik vagy nem használható, ezért egyetlen videó sem nyitható meg.",
   "web.problem.cookies_file.step": "Tegye vissza a fájlt, vagy javítsa ki a config.yaml cookies beállítását, és indítsa újra a kiszolgálót.",
+  "web.problem.route_down.reason": "Egyetlen útvonal sem működik a videós oldalakhoz, és semmi sem megy más úton.",
+  "web.problem.route_down.step": "A Beállítások Útvonalak oldala megmutatja a hibát. A várólista magától folytatódik, amint egy útvonal működik.",
+  "web.problem.route_not_allowed.reason": "A kiválasztott útvonalak egyike sem használható ehhez a videóhoz.",
+  "web.problem.route_not_allowed.step": "Vegyen fel másik útvonalat a config.yaml routes.order listájába, és indítsa újra a kiszolgálót. Idegenek proxyján nem mehet belépés, és néhány oldal olyan protokollt használ, amelyet egyetlen proxy sem tud továbbítani.",
+  "web.problem.routes_forbidden.reason": "A Google Colabon nem használható proxy és VPN.",
+  "web.problem.routes_forbidden.step": "Vegye ki a proxy és a routes beállítást, vagy futtassa a programot a saját kiszolgálóján.",
   "web.problem.private_link.reason": "Ez közvetlen médiafájl-hivatkozás, és az aláírása nyilvánossá válna.",
   "web.problem.private_link.step": "Vesse el ezt a feladatot, és adja hozzá a videót mutató oldal címét.",
   "web.problem.unsupported_url.reason": "E mögött a hivatkozás mögött nincs archiválható videó.",
@@ -701,5 +710,6 @@
   "web.error.internal": "Hiba történt a kiszolgálón. Próbálja újra. A részletek a kiszolgáló naplójában találhatók.",
   "web.error.offline": "A kiszolgáló nem válaszolt, ezért nem biztos, hogy ez megtörtént. Nézze meg újra, ha helyreállt a kapcsolat.",
   "web.error.channel_name_unknown": "A Twitch nem ismer ilyen nevű csatornát. Ellenőrizze az írásmódot; lehet, hogy a csatorna új nevet kapott.",
-  "web.error.channel_cookies_file": "A kiszolgáló sütifájlja nem használható, ezért a csatornát nem lehetett megkeresni. Javítsa a cookies beállítást a config.yaml fájlban, vagy tegye vissza a fájlt."
+  "web.error.channel_cookies_file": "A kiszolgáló sütifájlja nem használható, ezért a csatornát nem lehetett megkeresni. Javítsa a cookies beállítást a config.yaml fájlban, vagy tegye vissza a fájlt.",
+  "web.error.channel_route_down": "Egyetlen útvonal sem működik a videós oldalakhoz, ezért a csatornát nem lehetett megkeresni. A Beállítások Útvonalak oldala megmutatja a hibát."
 }

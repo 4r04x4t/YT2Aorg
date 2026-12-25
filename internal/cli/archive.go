@@ -339,6 +339,9 @@ func hintKey(err error) string {
 		{app.ErrItemPending, "cli.hint.item_pending"},
 		{domain.ErrCookiesFile, "cli.hint.cookies_file"},
 		{domain.ErrPrivateLink, "cli.hint.private_link"},
+		{domain.ErrRouteDown, "cli.hint.route_down"},
+		{domain.ErrRouteNotAllowed, "cli.hint.route_not_allowed"},
+		{domain.ErrRoutesForbidden, "cli.hint.routes_forbidden"},
 	} {
 		if errors.Is(err, hint.cause) {
 			return hint.key

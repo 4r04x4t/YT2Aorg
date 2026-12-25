@@ -3,6 +3,7 @@ package urlcheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -32,6 +33,8 @@ type Checker struct {
 	dial         DialFunc
 	transport    http.RoundTripper
 	timeout      time.Duration
+	// routed means that the route resolves the names and not this computer.
+	routed bool
 }
 
 // Option configures a Checker.
@@ -57,6 +60,18 @@ func WithTransport(transport http.RoundTripper) Option {
 	return func(checker *Checker) { checker.transport = transport }
 }
 
+// WithRoutes asks through the routes to the video sites. routes returns the transport for
+// that, which sends through direct what may go without a route. A name is then looked up
+// by this computer only when the request goes without one, so that no DNS server here
+// learns of the link. An address in a private network is refused in any case.
+func WithRoutes(routes func(direct http.RoundTripper) http.RoundTripper) Option {
+	return func(checker *Checker) {
+		if routes != nil {
+			checker.transport, checker.routed = routes(checker.ownTransport()), true
+		}
+	}
+}
+
 // New creates a public-network-only URL policy checker.
 func New(options ...Option) *Checker {
 	checker := &Checker{
@@ -71,12 +86,17 @@ func New(options ...Option) *Checker {
 		checker.dial = dialer.DialContext
 	}
 	if checker.transport == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil
-		transport.DialContext = checker.dialContext
-		checker.transport = transport
+		checker.transport = checker.ownTransport()
 	}
 	return checker
+}
+
+// ownTransport connects only to addresses that this computer has checked.
+func (c *Checker) ownTransport() http.RoundTripper {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = c.dialContext
+	return transport
 }
 
 // Validate permits recognized video links without preflight. Generic links must
@@ -111,6 +131,9 @@ func (c *Checker) Validate(ctx context.Context, raw string, admin bool) error {
 		},
 	}
 	response, err := client.Do(request)
+	if errors.Is(err, domain.ErrRouteDown) || errors.Is(err, domain.ErrRouteNotAllowed) || errors.Is(err, domain.ErrBotCheck) {
+		return fmt.Errorf("check the link: %w", err) // that says nothing about the link
+	}
 	if err != nil {
 		return unsafe("public URL probe failed", err)
 	}
@@ -128,7 +151,11 @@ func (c *Checker) checkHost(ctx context.Context, raw string) error {
 	if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
 		return unsafe("unsupported URL scheme", nil)
 	}
-	_, err = c.resolve(ctx, request.URL.Hostname())
+	host := request.URL.Hostname()
+	if _, notAnAddress := netip.ParseAddr(host); c.routed && notAnAddress != nil && host != "" && !strings.HasSuffix(host, ".local") {
+		return nil // the route refuses the other names of private networks
+	}
+	_, err = c.resolve(ctx, host)
 	return err
 }
 

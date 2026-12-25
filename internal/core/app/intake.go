@@ -96,7 +96,9 @@ type Intake struct {
 	// CanLookUp is false while the program that looks up links is missing; nil
 	// means that it is there.
 	CanLookUp func() bool
-	Now       func() time.Time
+	// Routes, when set, tells after a bot check whether another route is left.
+	Routes SiteRoutes
+	Now    func() time.Time
 
 	once  sync.Once
 	slots chan struct{}

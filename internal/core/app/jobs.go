@@ -24,6 +24,8 @@ type JobSubmitter struct {
 	// OnWarning, when set, is told why Archived could not look at all videos. Their
 	// jobs do so later.
 	OnWarning func(error)
+	// Routes, when set, tells after a bot check whether another route is left.
+	Routes SiteRoutes
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
 	// Access, when set, looks up links with the login sessions of the user.
@@ -50,7 +52,7 @@ func (s JobSubmitter) Submit(
 	options Options,
 	userID, chatID int64,
 ) ([]domain.Job, error) {
-	s.Resolver = keepPauses(s.Access.Resolver(s.Resolver, access.Visitor{Owner: domain.OwnerOf(userID)}), s.Store, s.Now)
+	s.Resolver = keepPauses(s.Access.Resolver(s.Resolver, access.Visitor{Owner: domain.OwnerOf(userID)}), s.Store, s.Routes, s.Now)
 	if options.Collection == "" && namesSeveral(urls) {
 		return nil, ErrCollectionRequired
 	}
@@ -219,7 +221,7 @@ func (s JobSubmitter) resolve(
 		switch {
 		case ctx.Err() != nil:
 			return nil, nil, ctx.Err()
-		case errors.Is(err, domain.ErrCookiesFile):
+		case errors.Is(err, domain.ErrCookiesFile), errors.Is(err, domain.ErrRouteDown):
 			return nil, nil, fmt.Errorf("resolve %s: %w", url, err) // so it would be with every link
 		case errors.Is(err, domain.ErrSectionMissing):
 			missing = append(missing, UnqueuedLink{URL: url, Err: err})
@@ -279,8 +281,8 @@ func (s JobSubmitter) lookUp(ctx context.Context, url string, options Options) (
 	fetch := options.Fetch
 	if canonical, single := links.SingleVideo(url); single {
 		video, err := s.probe(ctx, canonical, fetch)
-		if errors.Is(err, domain.ErrBotCheck) {
-			// The job waits for the site by itself, and looks at the page then.
+		if errors.Is(err, domain.ErrBotCheck) || errors.Is(err, domain.ErrRouteDown) {
+			// The job waits for the site or a route by itself, and looks at the page then.
 			return []submission{{key: canonical, url: canonical}}, nil
 		}
 		if err != nil {

@@ -51,6 +51,9 @@ func serverProblemOf(err error) (serverProblem, bool) {
 	case errors.Is(err, domain.ErrDiskFull):
 		return serverProblem{kind: diskFullKind, pause: diskFullPause, solved: EventDownloading,
 			repair: "free disk space; or set work_dir to a larger disk, or lower reserve in config.yaml, and restart the server"}, true
+	case errors.Is(err, domain.ErrRouteDown):
+		return serverProblem{kind: routeDownKind, pause: routeDownPause, solved: EventDownloading,
+			repair: "see `yt2aorg routes`: repair a route, switch one on, or add another one to routes.order in config.yaml and restart the server"}, true
 	}
 	return serverProblem{}, false
 }
@@ -59,7 +62,7 @@ func serverProblemOf(err error) (serverProblem, bool) {
 // time to name: it goes on when the problem is solved, and so does the whole queue.
 func OnHold(job domain.Job) bool {
 	switch job.ErrorKind {
-	case archiveKeysKind, cookiesFileKind, diskFullKind:
+	case archiveKeysKind, cookiesFileKind, diskFullKind, routeDownKind:
 		return job.State == domain.JobQueued
 	}
 	return false
@@ -185,7 +188,7 @@ func (d *Dispatcher) queueHold() *QueueHold {
 // admit returns the jobs this dispatcher may take now, those that come first at the
 // front; there are none when filters is empty. Streams run also during a hold: what is
 // not recorded now is lost, and a recording can be uploaded later. So do videos that
-// are on the disk already when the disk is full.
+// are on the disk already when the disk is full or no route works.
 func (d *Dispatcher) admit() (filters []ports.LeaseFilter, try int) {
 	if len(d.Kinds) > 0 && !slices.Contains(d.Kinds, domain.JobVideo) {
 		return []ports.LeaseFilter{{Kinds: d.Kinds}}, 0
@@ -193,7 +196,7 @@ func (d *Dispatcher) admit() (filters []ports.LeaseFilter, try int) {
 	if try, ok := d.queueHold().enter(d.now()); ok {
 		return []ports.LeaseFilter{{Kinds: d.Kinds}}, try
 	}
-	if d.Downloaded != nil && d.queueHold().waitsFor(diskFullKind) {
+	if d.Downloaded != nil && (d.queueHold().waitsFor(diskFullKind) || d.queueHold().waitsFor(routeDownKind)) {
 		if ready := d.Downloaded(); len(ready) > 0 {
 			filters = append(filters, ports.LeaseFilter{Kinds: d.Kinds, Only: ready})
 		}

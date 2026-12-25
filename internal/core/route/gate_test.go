@@ -365,19 +365,10 @@ func TestTestOfARoute(t *testing.T) {
 	through, without := &answers{body: "8.8.4.4\n"}, &answers{body: "8.8.8.8"}
 	f.runs["home"].plain, f.runs["office"].plain = through, &answers{body: "<html>log in to the network</html>"}
 	f.runs["home"].asked = 0
-	var asked string
 	check := Check{Address: "http://ip.example.org/", Speed: "http://speed.example.org/", Direct: without}
 	result, err := f.Test(t.Context(), "home", check)
 	if err != nil || !result.OK || result.Address != "8.8.4.4" || result.Direct != "8.8.8.8" || result.BytesPerSecond <= 0 || result.Site != "" {
 		t.Errorf("result %+v, error %v", result, err)
-	}
-	check.Site, check.Probe = "https://youtu.be/x", func(_ context.Context, link string, ticket *domain.RouteTicket) error {
-		name, _ := ticket.Route()
-		asked = name + " " + link
-		return domain.ErrBotCheck
-	}
-	if result, _ = f.Test(t.Context(), "home", check); asked != "home https://youtu.be/x" || result.SiteError == "" {
-		t.Errorf("asked %q, result %+v", asked, result)
 	}
 	if result, _ = f.Test(t.Context(), "office", check); result.OK || result.Problem != domain.RouteCarriesNothing || result.Address != "" {
 		t.Errorf("an answer that is no address: %+v", result)
@@ -388,6 +379,26 @@ func TestTestOfARoute(t *testing.T) {
 	}
 	if _, err := f.Test(t.Context(), "other", check); !errors.Is(err, ErrUnknownRoute) {
 		t.Errorf("unknown: %v", err)
+	}
+}
+
+func TestTestOfARouteAsksASiteOnlyWhenTold(t *testing.T) {
+	f := newFixture(t, "home")
+	f.runs["home"].plain = &answers{body: "8.8.4.4"}
+	var asked string
+	check := Check{Address: "http://ip.example.org/", Direct: &answers{}}
+	check.Site, check.Probe = "https://youtu.be/x", func(_ context.Context, link string, ticket *domain.RouteTicket) error {
+		name, _ := ticket.Route()
+		asked = name + " " + link
+		return domain.ErrBotCheck
+	}
+	if result, _ := f.Test(t.Context(), "home", check); asked != "home https://youtu.be/x" || result.SiteError == "" {
+		t.Errorf("asked %q, result %+v", asked, result)
+	}
+	asked = ""
+	f.met(f.line("home"), "youtube.com")
+	if result, _ := f.Test(t.Context(), "home", check); asked != "" || !result.OK || result.SiteError == "" {
+		t.Errorf("a route that rests asked %q, result %+v", asked, result)
 	}
 }
 

@@ -356,7 +356,7 @@ func (i *Intake) probe(ctx context.Context, actor Actor, url string, listed []po
 // resolverFor looks links up with the login sessions of the actor where the site
 // asks for one. A site that is left alone after a bot check gets no request.
 func (i *Intake) resolverFor(actor Actor) ports.Resolver {
-	return keepPauses(i.Access.Resolver(i.Resolver, actor.visitor()), i.Store, i.now)
+	return keepPauses(i.Access.Resolver(i.Resolver, actor.visitor()), i.Store, i.Routes, i.now)
 }
 
 // accessNote tells in advance what the job for a video will do when the video is

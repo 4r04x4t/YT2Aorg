@@ -72,6 +72,9 @@ type Archiver struct {
 	// that needs no contact, because it is archived already, has no pause. It
 	// returns an error when ctx is cancelled while waiting.
 	Pause func(ctx context.Context) error
+	// Routes, when set, knows whether a site may be asked through another route after a
+	// bot check.
+	Routes SiteRoutes
 	// Workers is how many videos are processed at the same time. 0 or 1
 	// means strictly sequential (D5): each video is downloaded, uploaded,
 	// verified and deleted before the next starts. Every worker follows the

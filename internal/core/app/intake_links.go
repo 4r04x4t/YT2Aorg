@@ -55,6 +55,7 @@ const (
 	RefusedChannelUnknown RefusalCode = "channel_unknown"
 	RefusedNotLive        RefusalCode = "not_live"
 	RefusedCookiesFile    RefusalCode = "cookies_file"
+	RefusedRouteDown      RefusalCode = "route_down"
 	RefusedUnsupportedURL RefusalCode = "unsupported_url"
 	RefusedSectionMissing RefusalCode = "section_missing"
 	RefusedNotReady       RefusalCode = "not_ready"
@@ -85,6 +86,7 @@ func refusals() []struct {
 	}{
 		{ErrNotReady, RefusedNotReady},
 		{domain.ErrBotCheck, RefusedBotCheck},
+		{domain.ErrRouteDown, RefusedRouteDown},
 		{ErrTooManyEntries, RefusedEntriesLimit},
 		{ErrListingTimeout, RefusedListingTimeout},
 		{ErrListingBusy, RefusedListingBusy},

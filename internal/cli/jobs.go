@@ -362,7 +362,8 @@ func (u *ui) jobHint(job domain.Job) string {
 		return u.t("cli.hint.archive_access_job", "id", sanitize(job.ID), "collection", sanitize(job.Options.Collection))
 	case "archive_keys", "identifier_taken", "item_uncertain", "remote_file_differs",
 		"item_pending", "cookies_file", "private_link", "access_unverified", "needs_space", "partial_item", "site_unreachable",
-		"session_rests", "session_unreadable", "access_unclear", "login_exposed":
+		"session_rests", "session_unreadable", "access_unclear", "login_exposed",
+		"route_down", "route_not_allowed", "routes_forbidden":
 		return u.t("cli.hint." + job.ErrorKind)
 	case "disk_full":
 		return u.t("cli.hint.needs_space")

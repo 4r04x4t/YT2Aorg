@@ -268,7 +268,7 @@ func TestJobOnHoldNamesTheRepair(t *testing.T) {
 	t.Parallel()
 
 	bot, _, _ := newTestBot(t)
-	for kind, repair := range map[string]string{"archive_keys": "yt2aorg setup", "cookies_file": "config.yaml", "disk_full": "work_dir"} {
+	for kind, repair := range map[string]string{"archive_keys": "yt2aorg setup", "cookies_file": "config.yaml", "route_down": "/routes", "disk_full": "work_dir"} {
 		for _, notBefore := range []time.Time{{}, bot.now().Add(time.Hour)} {
 			job := domain.Job{ID: "j", URL: videoURL, State: domain.JobQueued, ErrorKind: kind, NotBefore: notBefore}
 			for lang, words := range map[string][]string{

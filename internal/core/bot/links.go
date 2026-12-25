@@ -191,6 +191,7 @@ func refusalKey(refused app.RefusedLink) string {
 		app.RefusedNotLive:         "bot.preview_not_live",
 		app.RefusedSectionMissing:  "bot.section_missing",
 		app.RefusedCookiesFile:     "bot.reason_cookies_file",
+		app.RefusedRouteDown:       "bot.reason_route_down",
 		app.RefusedUnsupportedURL:  "bot.reason_unsupported_url",
 		app.RefusedNotReady:        "bot.not_ready",
 	}

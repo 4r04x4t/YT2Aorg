@@ -146,7 +146,7 @@
   "cli.channels.updated": "A(z) {id} csatorna frissítve.",
   "bot.start": "Küldjön egy videó, lejátszási lista vagy élő adás hivatkozását, és archiválom az archive.org oldalon. A parancsokhoz használja a /help parancsot.",
   "bot.help": "Küldjön egy vagy több videóhivatkozást, vagy egy .txt fájlt soronként egy hivatkozással. Először előnézetet mutatok; a megerősítéshez koppintson az Archiválás gombra.\n\n/queue - várakozó és futó feladatok\n/history - befejezett feladatok\n/job <azonosító> - egy feladat részletei\n/retry <azonosító> - sikertelen, elakadt vagy megszakított feladat újraindítása\n/cancel <azonosító> - feladat leállítása\n/channels - csatornák figyelése és új videóik archiválása\n/lang en vagy /lang hu - nyelvváltás\n/start - bemutatkozás\n/help - ez a lista",
-  "bot.help_admin": "Rendszergazdáknak:\n/stats - a teljes kiszolgáló feladatainak összesítése\n/check - készen állnak-e az eszközök, a kulcsok és a tárhely\n/users - kik használhatják ezt a botot",
+  "bot.help_admin": "Rendszergazdáknak:\n/stats - a teljes kiszolgáló feladatainak összesítése\n/check - készen állnak-e az eszközök, a kulcsok és a tárhely\n/routes - útvonalak a videós oldalakhoz, például proxyk\n/users - kik használhatják ezt a botot",
   "bot.unknown_command": "Ismeretlen parancs. Használja a /help parancsot.",
   "bot.preview": "Archiválási előnézet\n{title}\nWebhely: {site}\nIdőtartam: {duration}\nMéret: {size}\nVideók: {video_count}\nGyűjtemény: {collection}\nFájlok: {streams}",
   "bot.preview_failed": "A webhely nem adott vissza videót. Ellenőrizze a hivatkozást, és próbálja újra.",

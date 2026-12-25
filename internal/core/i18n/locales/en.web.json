@@ -155,6 +155,8 @@
   "web.notice.archive_keys.action": "Enter new keys",
   "web.notice.cookies_file.title": "The cookies file cannot be used",
   "web.notice.cookies_file.step": "Put the file back, or correct cookies in config.yaml and restart the server. The queue then goes on by itself.",
+  "web.notice.route_down.title": "No route to the video sites works",
+  "web.notice.route_down.step": "Downloads wait, and nothing goes another way. Settings, Routes shows what is wrong. The queue then goes on by itself.",
   "web.notice.deno.title": "Deno is missing",
   "web.notice.deno.step": "YouTube videos may fail. The setup page shows the command that installs it.",
   "web.notice.disk_low.title": "Little disk space is left",
@@ -294,6 +296,7 @@
   "web.refused.unsupported_url": "There is no video that can be archived behind this link.",
   "web.refused.section_missing": "This channel has no such section.",
   "web.refused.cookies_file": "The server's cookies file cannot be used, so it cannot open any video.",
+  "web.refused.route_down": "No route to the video sites works at the moment, so the link cannot be opened. Try again later.",
   "web.refused.not_ready": "The server cannot look up links yet because yt-dlp is missing.",
   "web.refused.failed": "The site returned no video. Check the link and try again.",
   "web.refused.entries_limit_archived": "This link leads to {total} videos. {archived} of them are already on archive.org, but the other {left} are more than one link may add ({videos}). To archive all of them, watch the channel or playlist on the Channels page and choose to archive the older videos, too.",
@@ -465,6 +468,12 @@
   "web.problem.upload_unlisted.step": "The job does not send it again by itself, because that could make a second copy. Open the item. If the file is still missing, press \"Try again\" to send it.",
   "web.problem.cookies_file.reason": "The server's cookies file is missing or cannot be used, so no video can be opened.",
   "web.problem.cookies_file.step": "Put the file back, or correct cookies in config.yaml and restart the server.",
+  "web.problem.route_down.reason": "No route to the video sites works, and nothing goes another way.",
+  "web.problem.route_down.step": "Settings, Routes shows what is wrong. The queue goes on by itself when a route works.",
+  "web.problem.route_not_allowed.reason": "None of the chosen routes may be used for this video.",
+  "web.problem.route_not_allowed.step": "Add another route to routes.order in config.yaml and restart the server. Strangers' proxies carry no logins, and some sites use protocols that no proxy can carry.",
+  "web.problem.routes_forbidden.reason": "Proxies and VPN routes are not allowed on Google Colab.",
+  "web.problem.routes_forbidden.step": "Remove proxy and routes from the settings, or run the program on a server of your own.",
   "web.problem.private_link.reason": "This is a direct link to a media file, and its signature would become public.",
   "web.problem.private_link.step": "Give up on this job and add the address of the page that shows the video.",
   "web.problem.unsupported_url.reason": "There is no video that can be archived behind this link.",
@@ -701,5 +710,6 @@
   "web.error.internal": "Something went wrong on the server. Try again. The log of the server has the details.",
   "web.error.offline": "The server did not answer, so it is not certain whether this was done. Look again when the connection is back.",
   "web.error.channel_name_unknown": "Twitch knows no channel with this name. Check the spelling; the streamer may have renamed it.",
-  "web.error.channel_cookies_file": "The server's cookies file cannot be used, so the channel could not be looked up. Correct cookies in config.yaml or put the file back."
+  "web.error.channel_cookies_file": "The server's cookies file cannot be used, so the channel could not be looked up. Correct cookies in config.yaml or put the file back.",
+  "web.error.channel_route_down": "No route to the video sites works, so the channel could not be looked up. Settings, Routes shows what is wrong."
 }
