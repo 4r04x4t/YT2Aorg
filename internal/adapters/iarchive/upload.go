@@ -56,18 +56,19 @@ func (c *Client) UploadWithRetryCharge(
 
 // UploadAnnounced is Upload for a caller that keeps a journal. It calls
 // announce with the name and content of every file right before the first
-// request that sends it. When announce fails, neither that file nor a later one
-// is sent. The next call, and a nil result, mean that the archive confirmed the
-// file before. Unless create is set, the item exists already and its metadata is not
-// sent. charge works as in UploadWithRetryCharge; nil means no data cap.
+// request that sends it, and accepted as soon as the archive has confirmed that
+// file, before anything is done for the next one. When either fails, no further
+// file is sent. Unless create is set, the item exists already and its metadata is
+// not sent. charge works as in UploadWithRetryCharge; nil means no data cap.
 func (c *Client) UploadAnnounced(
 	ctx context.Context, item domain.Item, create bool,
-	announce func(context.Context, domain.SentFile) error, charge func(context.Context, int64) error,
+	announce func(context.Context, domain.SentFile) error, accepted func(context.Context) error,
+	charge func(context.Context, int64) error,
 ) error {
-	if announce == nil {
-		return errors.New("upload: missing announce function")
+	if announce == nil || accepted == nil {
+		return errors.New("upload: missing announce or accepted function")
 	}
-	return c.upload(ctx, item, uploadHooks{existing: !create, announce: announce, charge: charge})
+	return c.upload(ctx, item, uploadHooks{existing: !create, announce: announce, accepted: accepted, charge: charge})
 }
 
 // uploadHooks adapt an upload to its caller; the zero value creates an item and
@@ -75,7 +76,19 @@ func (c *Client) UploadAnnounced(
 type uploadHooks struct {
 	existing bool
 	announce func(context.Context, domain.SentFile) error
+	accepted func(context.Context) error
 	charge   func(context.Context, int64) error
+}
+
+// confirmed tells the caller that the archive has the file that was sent last.
+func (h uploadHooks) confirmed(ctx context.Context, name string) error {
+	if h.accepted == nil {
+		return nil
+	}
+	if err := h.accepted(ctx); err != nil {
+		return fmt.Errorf("note accepted upload of %s: %w", name, err)
+	}
+	return nil
 }
 
 // ready prepares the next file and tells the caller about it.
@@ -140,7 +153,7 @@ func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks
 		if i < len(files)-1 {
 			h.Set("x-archive-queue-derive", "0")
 		}
-		if err := c.putFile(ctx, item.Identifier, lf, h, hooks.charge); err != nil {
+		if err := c.putNoted(ctx, item.Identifier, lf, h, hooks); err != nil {
 			var refused *refusedError
 			if i == 0 && errors.As(err, &refused) {
 				return fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
@@ -149,6 +162,14 @@ func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks
 		}
 	}
 	return nil
+}
+
+// putNoted is putFile that tells the caller as soon as the archive has the file.
+func (c *Client) putNoted(ctx context.Context, identifier string, lf localFile, extra http.Header, hooks uploadHooks) error {
+	if err := c.putFile(ctx, identifier, lf, extra, hooks.charge); err != nil {
+		return err
+	}
+	return hooks.confirmed(ctx, lf.Name)
 }
 
 // chargeGrowth charges what a file has grown beyond the size already charged.
@@ -456,7 +477,8 @@ func (c *Client) putFile(ctx context.Context, identifier string, lf localFile, e
 		// Nobody knows what earlier attempts did.
 		err = &refusedError{err}
 	}
-	return fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err)
+	// A spam verdict can come with any status.
+	return c.remember(ctx, identifier, fmt.Errorf("upload %s/%s: %w", identifier, lf.Name, err))
 }
 
 // metadataHeaders encodes item metadata as IA-S3 headers. A key with one

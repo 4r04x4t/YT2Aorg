@@ -210,7 +210,7 @@ func isStreamFile(name string) bool {
 }
 
 // follow returns what an upload of files has to call before each file and after
-// the last one. Both fail when the job no longer belongs to this worker. The
+// each one that the archive confirmed. Both fail when the job no longer belongs to this worker. The
 // journal grows only for an item that is the job's own or the user's.
 func (p *UploadProof) follow(res *Result, item existingState, files []domain.File) (
 	announce func(context.Context, domain.SentFile) error, sent func(context.Context) error,
@@ -235,16 +235,14 @@ func (p *UploadProof) follow(res *Result, item existingState, files []domain.Fil
 			next.Names = append(next.Names, file.Name)
 		}
 	}
-	started := false
+	announced := 0
 	announce = func(ctx context.Context, file domain.SentFile) error {
-		if started {
-			next = next.Accept()
-		}
-		started = true
+		announced++
 		file.At = p.Now()
 		next = next.Announce(file)
+		next.More = announced < len(files)
 		p.Journal = next
-		return p.Save(context.WithoutCancel(ctx), next) // it confirms the file before
+		return p.Save(context.WithoutCancel(ctx), next)
 	}
 	return announce, func(ctx context.Context) error {
 		next = next.Accept()

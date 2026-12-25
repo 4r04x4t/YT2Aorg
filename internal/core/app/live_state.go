@@ -53,9 +53,12 @@ type liveState struct {
 	// into an incomplete item the user asked to fill.
 	Owned bool `json:"owned,omitempty"`
 	// Accepted holds the files that archive.org accepted but does not list
-	// yet, by the name of the first one of each upload.
+	// yet, by their names.
 	Accepted map[string]time.Time `json:"accepted,omitempty"`
-	Coverage liveCoverage         `json:"coverage"`
+	// Unsent names, by its first file, an upload of several files that has not
+	// sent them all. Without it, an accepted first file stands for the whole upload.
+	Unsent   map[string]bool `json:"unsent,omitempty"`
+	Coverage liveCoverage    `json:"coverage"`
 	// Kept describes the item of a recording that stays on the server; nil for one
 	// that is published. See live_private.go.
 	Kept *domain.KeptItem `json:"kept,omitempty"`

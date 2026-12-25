@@ -53,9 +53,9 @@ func (r *liveRun) publishSideFiles(ctx context.Context) error {
 		}
 		item.Files = append(item.Files, domain.File{Name: file.Name, Path: path, Size: info.Size()})
 	}
-	present, err := r.send(ctx, "publish the files of the recording", item, func() error {
+	present, err := r.send(ctx, "publish the files of the recording", item, func(part domain.Item) error {
 		r.emit(EventUploading, r.result)
-		return r.Archive.Append(ctx, item)
+		return r.Archive.Append(ctx, part)
 	})
 	if err != nil || present {
 		return err

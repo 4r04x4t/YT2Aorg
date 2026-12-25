@@ -18,17 +18,22 @@ type TransferStore interface {
 	Import(ctx context.Context, job domain.Job) error
 	ports.SitePauseStore
 	PauseSite(ctx context.Context, site string, until time.Time) error
+	// Refusals lists the uploads that are remembered as refused.
+	Refusals(ctx context.Context) ([]domain.RememberedRefusal, error)
+	// ImportRefusal remembers one of another queue, unless this one knows as
+	// late a refusal of the same item.
+	ImportRefusal(ctx context.Context, refusal domain.RememberedRefusal) error
 }
 
 // TakeOver brings into own what only another queue knows: the uploads that were
-// cut off there, each with the record that proves whose item it is, and the sites
-// that want to be left alone. Everything else can be found out again from the
+// cut off there, each with the record that proves whose item it is, the uploads
+// that archive.org refused, and the sites that want to be left alone. Everything else can be found out again from the
 // links and from archive.org. It returns the number of these uploads.
 //
 // Both queues may hold the same job when they come from the same copy. The one
 // that was changed last counts.
 func TakeOver(ctx context.Context, own, other TransferStore) (uploads int, err error) {
-	if err := takePauses(ctx, own, other); err != nil {
+	if err := takeWarnings(ctx, own, other); err != nil {
 		return 0, err
 	}
 	mine, err := unfinishedJobs(ctx, own)
@@ -69,6 +74,15 @@ func TakeOver(ctx context.Context, own, other TransferStore) (uploads int, err e
 	return uploads, nil
 }
 
+// takeWarnings brings over what must not be done: the sites to leave alone and
+// the uploads not to send.
+func takeWarnings(ctx context.Context, own, other TransferStore) error {
+	if err := takePauses(ctx, own, other); err != nil {
+		return err
+	}
+	return takeRefusals(ctx, own, other)
+}
+
 func takePauses(ctx context.Context, own, other TransferStore) error {
 	pauses, err := other.SitePauses(ctx)
 	if err != nil {
@@ -76,6 +90,19 @@ func takePauses(ctx context.Context, own, other TransferStore) error {
 	}
 	for _, pause := range pauses {
 		if err := own.PauseSite(ctx, pause.Site, pause.Until); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func takeRefusals(ctx context.Context, own, other TransferStore) error {
+	refusals, err := other.Refusals(ctx)
+	if err != nil {
+		return err
+	}
+	for _, refusal := range refusals {
+		if err := own.ImportRefusal(ctx, refusal); err != nil {
 			return err
 		}
 	}

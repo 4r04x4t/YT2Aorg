@@ -26,6 +26,8 @@ type UploadJournal struct {
 	// Files are the files that were about to be sent, oldest first, those of
 	// earlier attempts included.
 	Files []SentFile `json:"files,omitempty"`
+	// More is set while the upload has files to send after the newest one.
+	More bool `json:"more,omitempty"`
 	// Extras is what the upload holds next to the video, and Missing says in
 	// words what was wanted and is not there. The attempt that finds the item
 	// complete may not have fetched anything itself.
@@ -77,9 +79,9 @@ func (j UploadJournal) Accept() UploadJournal {
 
 // Delivered reports whether the last upload sent all of its files, and the
 // archive confirmed each of them. While an upload runs, the newest entry has no
-// confirmation yet.
+// confirmation yet, or More is set.
 func (j UploadJournal) Delivered() bool {
-	return len(j.Files) > 0 && j.Files[len(j.Files)-1].Accepted
+	return !j.More && len(j.Files) > 0 && j.Files[len(j.Files)-1].Accepted
 }
 
 // Observe returns the journal after a look at the item's files at the time now,
@@ -147,6 +149,14 @@ type SentItem struct {
 	// Job is the job that sent them, "" for a command.
 	Job string    `json:"job"`
 	At  time.Time `json:"at"`
+}
+
+// RememberedRefusal is a Refusal as a queue keeps it.
+type RememberedRefusal struct {
+	Refusal
+	// Holds tells that it still stops the queue.
+	Holds bool
+	At    time.Time
 }
 
 // Refusal is what is remembered about an upload that the Internet Archive

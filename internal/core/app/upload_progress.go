@@ -75,13 +75,14 @@ func (plan *sending) watch(res *Result) {
 	for i, file := range plan.files {
 		names[i] = file.Name
 	}
-	plan.announce = func(_ context.Context, file domain.SentFile) error {
-		// The archive has confirmed every file before this one.
-		res.Upload = NewUploadProgress(names, slices.Index(names, file.Name))
+	confirmed := 0
+	plan.announce = func(context.Context, domain.SentFile) error {
+		res.Upload = NewUploadProgress(names, confirmed)
 		return nil
 	}
 	plan.sent = func(context.Context) error {
-		res.Upload = NewUploadProgress(names, len(names))
+		confirmed++
+		res.Upload = NewUploadProgress(names, confirmed)
 		return nil
 	}
 }

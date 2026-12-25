@@ -35,8 +35,8 @@ func (r *liveRun) publishAllowed(ctx context.Context) error {
 		}
 		known := r.onlyLooks(segment.Name)
 		item := r.segmentItem(segment)
-		present, err := r.send(ctx, fmt.Sprintf("publish live segment %d", segment.Sequence), item, func() error {
-			return r.sendSegment(ctx, item)
+		present, err := r.send(ctx, fmt.Sprintf("publish live segment %d", segment.Sequence), item, func(part domain.Item) error {
+			return r.sendSegment(ctx, part)
 		})
 		switch {
 		case err != nil || !present:
@@ -115,13 +115,15 @@ func (r *liveRun) arrived(ctx context.Context, segment domain.LiveSegment) bool 
 	})
 }
 
-// send puts the files of item into the archive. It asks before, so files that
-// arrived in an earlier try are not sent again, and files with other content
-// are never overwritten. present is true when the archive lists them already.
-// After a refused upload nothing is sent any more.
-func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put func() error) (present bool, err error) {
+// send puts the files of item into the archive, one with each call of put. It
+// asks before, so files that arrived in an earlier try are not sent again, and
+// files with other content are never overwritten. A file that archive.org has
+// accepted is noted at once, so a later failure does not send it again. present
+// is true when the archive lists them already. After a refused upload nothing is
+// sent any more.
+func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put func(domain.Item) error) (present bool, err error) {
 	name := item.Files[0].Name
-	if r.accepted(name) {
+	if r.accepted(name) && !r.state.Unsent[name] {
 		return false, nil
 	}
 	err = r.retry(ctx, step, func() (err error) {
@@ -130,27 +132,53 @@ func (r *liveRun) send(ctx context.Context, step string, item domain.Item, put f
 			if r.refused != nil {
 				return r.refused
 			}
-			if err = put(); errors.Is(err, domain.ErrArchiveRefused) {
+			if err = r.sendEach(item, put); errors.Is(err, domain.ErrArchiveRefused) {
 				r.refused = err
 			}
 		}
 		if errors.Is(err, domain.ErrRemoteFileDiffers) {
 			return foreignContent(err)
 		}
-		if err != nil || present {
-			return err
-		}
-		if r.state.Accepted == nil {
-			r.state.Accepted = map[string]time.Time{}
-		}
-		r.state.Accepted[name] = r.now().UTC()
-		r.owned, r.state.Owned = true, true
-		if err := r.saveState(); err != nil {
-			r.warn(err)
-		}
-		return nil
+		return err
 	})
 	return present, err
+}
+
+// sendEach puts the files of item that archive.org has not accepted yet.
+func (r *liveRun) sendEach(item domain.Item, put func(domain.Item) error) error {
+	batch := item.Files[0].Name
+	if len(item.Files) > 1 {
+		if r.state.Unsent == nil {
+			r.state.Unsent = map[string]bool{}
+		}
+		r.state.Unsent[batch] = true
+	}
+	for i, file := range item.Files {
+		if r.accepted(file.Name) {
+			continue
+		}
+		part := item
+		part.Files = []domain.File{file}
+		if err := put(part); err != nil {
+			return err
+		}
+		if i == len(item.Files)-1 {
+			delete(r.state.Unsent, batch)
+		}
+		r.noteAccepted(file.Name)
+	}
+	return nil
+}
+
+func (r *liveRun) noteAccepted(name string) {
+	if r.state.Accepted == nil {
+		r.state.Accepted = map[string]time.Time{}
+	}
+	r.state.Accepted[name] = r.now().UTC()
+	r.owned, r.state.Owned = true, true
+	if err := r.saveState(); err != nil {
+		r.warn(err)
+	}
 }
 
 // accepted reports that archive.org took the file, and the user has not asked

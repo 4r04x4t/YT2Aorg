@@ -18,11 +18,12 @@ type journalingArchive interface {
 	// Item returns the item with this identifier, whatever it holds.
 	Item(ctx context.Context, identifier string) (domain.ExistingItem, bool, error)
 	// UploadAnnounced uploads the files of item in order. It calls announce
-	// before it sends a file and stops when that fails. A further call, and a
-	// nil result, mean that the archive confirmed the file before. create sends
-	// the metadata for a new item; charge may be nil.
+	// before it sends a file and accepted as soon as the archive has confirmed
+	// it, and stops when either fails. create sends the metadata for a new item;
+	// charge may be nil.
 	UploadAnnounced(ctx context.Context, item domain.Item, create bool,
-		announce func(context.Context, domain.SentFile) error, charge func(context.Context, int64) error) error
+		announce func(context.Context, domain.SentFile) error, accepted func(context.Context) error,
+		charge func(context.Context, int64) error) error
 }
 
 // sending is the plan of one upload.
@@ -33,7 +34,7 @@ type sending struct {
 	// create is false when the item exists and is this job's own.
 	create bool
 	// announce, when set, is told about every file before it is sent, and sent
-	// is called after the last one.
+	// is called after each one that the archive has confirmed.
 	announce func(context.Context, domain.SentFile) error
 	sent     func(context.Context) error
 	// blind, when set, is called before files are sent that nobody announces.
@@ -229,10 +230,7 @@ func (a *Archiver) upload(ctx context.Context, item domain.Item, plan sending) e
 		}
 	}
 	if store, ok := a.Store.(journalingArchive); ok && plan.announce != nil {
-		if err := store.UploadAnnounced(ctx, item, plan.create, plan.announce, charge); err != nil {
-			return err
-		}
-		return plan.sent(ctx)
+		return store.UploadAnnounced(ctx, item, plan.create, plan.announce, plan.sent, charge)
 	}
 	if plan.blind != nil {
 		if err := plan.blind(ctx); err != nil {

@@ -41,6 +41,43 @@ func (s *Store) RememberRefusal(ctx context.Context, refusal domain.Refusal) err
 	return nil
 }
 
+// Refusals lists what is remembered about refused uploads.
+func (s *Store) Refusals(ctx context.Context) (refusals []domain.RememberedRefusal, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT identifier, spam, holds, message, refused_at
+		FROM refused_uploads ORDER BY identifier`)
+	if err != nil {
+		return nil, fmt.Errorf("list refused uploads: %w", err)
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var refusal domain.RememberedRefusal
+		var at string
+		if err := rows.Scan(&refusal.Identifier, &refusal.Spam, &refusal.Holds, &refusal.Message, &at); err != nil {
+			return nil, fmt.Errorf("read refused upload: %w", err)
+		}
+		if refusal.At, err = parseTime(at); err != nil {
+			return nil, fmt.Errorf("read refused upload %s: %w", refusal.Identifier, err)
+		}
+		refusals = append(refusals, refusal)
+	}
+	return refusals, rows.Err()
+}
+
+// ImportRefusal stores a refusal of another queue. What is known here stays,
+// unless the other one is later, so a hold that was lifted here stays lifted.
+func (s *Store) ImportRefusal(ctx context.Context, refusal domain.RememberedRefusal) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO refused_uploads (identifier, spam, holds, message, refused_at)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT(identifier) DO UPDATE SET spam = excluded.spam,
+			holds = excluded.holds, message = excluded.message, refused_at = excluded.refused_at
+		WHERE excluded.refused_at > refused_uploads.refused_at`,
+		refusal.Identifier, boolValue(refusal.Spam), boolValue(refusal.Holds), refusal.Message,
+		timeValue(refusal.At))
+	if err != nil {
+		return fmt.Errorf("import refused upload: %w", err)
+	}
+	return nil
+}
+
 // actOnRefusal runs statement for a name that is no job: the item identifier of
 // a refusal. It reports domain.ErrJobNotFound when nothing is stored under it.
 func (s *Store) actOnRefusal(ctx context.Context, statement, identifier string) error {

@@ -31,7 +31,8 @@ func (a *stoppedArchive) Item(context.Context, string) (domain.ExistingItem, boo
 }
 
 func (a *stoppedArchive) UploadAnnounced(ctx context.Context, item domain.Item, create bool,
-	announce func(context.Context, domain.SentFile) error, _ func(context.Context, int64) error,
+	announce func(context.Context, domain.SentFile) error, accepted func(context.Context) error,
+	_ func(context.Context, int64) error,
 ) error {
 	if !create {
 		return errors.New("a new item needs its metadata")
@@ -41,6 +42,9 @@ func (a *stoppedArchive) UploadAnnounced(ctx context.Context, item domain.Item, 
 			return err
 		}
 		if i+1 != a.at {
+			if err := accepted(ctx); err != nil {
+				return err
+			}
 			continue
 		}
 		if a.refused {

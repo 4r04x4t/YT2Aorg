@@ -25,6 +25,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   up an attempt. A recording goes on.
 - An upload waits for archive.org's answer to its headers before it sends the file, so that a refusal that comes
   early is not lost and the refused file is not sent again.
+- A job that an older version gave up on after archive.org had answered an upload with "503 SlowDown" or a spam
+  verdict counts as refused and waits for its owner. Nothing sends it again by itself.
 - A retry of an upload that archive.org refused under an older version does not call the item archived while it holds
   the video without its `info.json`. The job says that it cannot prove the item its own, and how to claim it.
 - **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
