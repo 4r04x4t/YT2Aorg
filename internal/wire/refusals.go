@@ -21,6 +21,15 @@ func (m refusalMemory) Refusal(ctx context.Context, identifier string) (refusal 
 	return refusal, found, err
 }
 
+// UploadHold implements ports.UploadHolds.
+func (m refusalMemory) UploadHold(ctx context.Context) (hold domain.UploadHold, err error) {
+	err = m.with(ctx, func(store *sqlstore.Store) error {
+		hold, err = store.UploadHold(ctx)
+		return err
+	})
+	return hold, err
+}
+
 func (m refusalMemory) RememberRefusal(ctx context.Context, refusal domain.Refusal) error {
 	return m.with(ctx, func(store *sqlstore.Store) error { return store.RememberRefusal(ctx, refusal) })
 }

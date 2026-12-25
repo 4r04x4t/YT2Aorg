@@ -426,6 +426,9 @@ func (s *fileSend) chargeRetry(ctx context.Context, afterBusy bool) error {
 
 // request builds the PUT of one attempt.
 func (s *fileSend) request(ctx context.Context) (*http.Request, error) {
+	if err := s.c.held(ctx); err != nil {
+		return nil, err
+	}
 	s.tries++
 	s.read = new(atomic.Int64)
 	s.watch(ctx)

@@ -90,6 +90,9 @@ func (s *fileSend) noteHandOver(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := s.c.held(ctx); err != nil {
+		return err
+	}
 	if err := s.steps.HandOver(ctx); err != nil {
 		return fmt.Errorf("note that %s is sent: %w", s.file.Name, err)
 	}

@@ -230,14 +230,16 @@ func WithBusyNotice(notice func(BusyNotice)) Option {
 }
 
 // RefusalMemory remembers, beyond one run, the items whose upload the archive
-// refused.
+// refused, and whether one of them holds back every upload.
 type RefusalMemory interface {
+	ports.UploadHolds
 	Refusal(ctx context.Context, identifier string) (domain.Refusal, bool, error)
 	RememberRefusal(ctx context.Context, refusal domain.Refusal) error
 }
 
 // WithRefusalMemory makes Upload and Append remember a refused upload, and send
-// nothing to an item that the memory holds. They then fail as the upload did.
+// nothing to an item that the memory holds. They then fail as the upload did. During
+// a hold they send nothing at all, and fail with domain.ErrUploadsHeld.
 func WithRefusalMemory(memory RefusalMemory) Option {
 	return func(c *Client) { c.refusals = memory }
 }

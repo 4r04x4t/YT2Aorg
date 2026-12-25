@@ -9,8 +9,8 @@ import (
 )
 
 // refusedBefore returns the error of an upload that must not be sent, because
-// the archive has refused one to this item. When the memory cannot be read,
-// nothing is sent either.
+// the archive has refused one to this item, or because of a hold. When the memory
+// cannot be read, nothing is sent either.
 func (c *Client) refusedBefore(ctx context.Context, identifier string) error {
 	if c.refusals == nil {
 		return nil
@@ -20,7 +20,7 @@ func (c *Client) refusedBefore(ctx context.Context, identifier string) error {
 		return fmt.Errorf("upload %s: look for an earlier refusal: %w", identifier, err)
 	}
 	if !found {
-		return nil
+		return c.held(ctx)
 	}
 	cause := domain.ErrArchiveRefused
 	if refusal.Spam {
@@ -28,6 +28,20 @@ func (c *Client) refusedBefore(ctx context.Context, identifier string) error {
 	}
 	return fmt.Errorf("upload %s: %w: it was refused before, so it is not sent again: %s",
 		identifier, cause, refusal.Message)
+}
+
+// held returns domain.ErrUploadsHeld while nothing may be sent at all. An upload can
+// wait for hours and take as long, so it asks before every try and before the last
+// bytes of a file: without them the archive stores nothing.
+func (c *Client) held(ctx context.Context) error {
+	if c.refusals == nil {
+		return nil
+	}
+	hold, err := c.refusals.UploadHold(ctx)
+	if err != nil {
+		return fmt.Errorf("look whether uploads are held: %w", err)
+	}
+	return hold.Err()
 }
 
 // remember notes that err refused an upload to the item, and returns err. A
