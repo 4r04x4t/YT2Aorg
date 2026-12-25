@@ -6,16 +6,16 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
-	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/tunneldns"
+	"github.com/4r04x4t/YT2Aorg/internal/adapters/tunnelroute"
 	"github.com/4r04x4t/YT2Aorg/internal/adapters/userstack"
+	"github.com/4r04x4t/YT2Aorg/internal/core/domain"
 )
 
 // lookEvery is how often a starting tunnel looks for the answer of its server.
@@ -30,15 +30,15 @@ type tunnel struct {
 	// coming back, or 0.
 	unanswered atomic.Int64
 	born       time.Time
-
-	mu     sync.Mutex
-	conns  map[*connection]bool // nil when the tunnel is closed
-	closed sync.Once
+	patience   time.Duration
+	profile    *profile
 }
 
+var _ tunnelroute.Link = (*tunnel)(nil)
+
 // open starts a tunnel. It has no contact with a server yet.
-func open(p *profile, servers []netip.AddrPort, probe time.Duration) (*tunnel, error) {
-	t := &tunnel{conns: map[*connection]bool{}, born: time.Now()}
+func open(p *profile, servers []netip.AddrPort, probe, patience time.Duration) (*tunnel, error) {
+	t := &tunnel{born: time.Now(), patience: patience, profile: p}
 	var err error
 	if t.stack, err = userstack.New(p.addresses, p.mtu, userstack.Options{OnSend: t.sent, Probe: probe}); err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func open(p *profile, servers []netip.AddrPort, probe time.Duration) (*tunnel, e
 	t.device = device.NewDevice(t.stack, &listener{Bind: conn.NewDefaultBind(), heard: t.heard}, silent)
 	t.dns = &tunneldns.Resolver{Servers: p.dns, Dial: t.dialServer}
 	if t.device.IpcSet(p.settings(servers)) != nil || t.device.Up() != nil {
-		t.close()
+		t.Close()
 		return nil, errors.New("WireGuard did not take the settings")
 	}
 	return t, nil
@@ -97,21 +97,22 @@ func (t *tunnel) sent() { t.unanswered.CompareAndSwap(0, int64(time.Since(t.born
 
 func (t *tunnel) heard() { t.unanswered.Store(0) }
 
-// watch returns when nothing came back for longer than patience although something was
-// sent, or when the tunnel is closed. WireGuard answers everything within ten seconds,
-// if only with an empty packet, and tries new handshakes after fifteen. A connection that
-// only waits sends the probes of TCP, so this side never stays without a question.
-func (t *tunnel) watch(ctx context.Context, patience time.Duration) (lost bool) {
-	tick := time.NewTicker(min(time.Second, patience/4))
+// Watch implements tunnelroute.Link. The tunnel is lost when nothing came back for longer
+// than patience although something was sent. WireGuard answers everything within ten
+// seconds, if only with an empty packet, and tries new handshakes after fifteen. A
+// connection that only waits sends the probes of TCP, so this side never stays without a
+// question.
+func (t *tunnel) Watch(ctx context.Context) domain.RouteProblem {
+	tick := time.NewTicker(min(time.Second, t.patience/4))
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return false
+			return ""
 		case <-tick.C:
 		}
-		if since := t.unanswered.Load(); since != 0 && time.Since(t.born)-time.Duration(since) > patience {
-			return true
+		if since := t.unanswered.Load(); since != 0 && time.Since(t.born)-time.Duration(since) > t.patience {
+			return domain.RouteNoHandshake
 		}
 	}
 }
@@ -124,49 +125,28 @@ func (t *tunnel) dialServer(ctx context.Context, network string, address netip.A
 	return t.stack.DialTCP(ctx, address)
 }
 
-// dial connects to an address through the tunnel. The connection ends with it.
-func (t *tunnel) dial(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
+// Dial implements tunnelroute.Link.
+func (t *tunnel) Dial(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
 	opened, err := t.stack.DialTCP(ctx, address)
 	if err != nil {
-		return nil, err
+		return nil, err // not opened, which would be a nil in an interface
 	}
-	c := &connection{TCPConn: opened, tunnel: t}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.conns == nil {
-		_ = opened.Close()
-		return nil, net.ErrClosed
-	}
-	t.conns[c] = true
-	return c, nil
+	return opened, nil
 }
 
-// close ends all connections: nothing else would tell them that the tunnel is gone.
-func (t *tunnel) close() {
-	t.closed.Do(func() {
-		t.mu.Lock()
-		conns := t.conns
-		t.conns = nil
-		t.mu.Unlock()
-		for c := range conns {
-			_ = c.TCPConn.Close()
-		}
-		t.device.Close() // closes the stack, too
-	})
+// Lookup implements tunnelroute.Link.
+func (t *tunnel) Lookup(ctx context.Context, host string, six bool) ([]netip.Addr, error) {
+	return t.dns.Lookup(ctx, host, six)
 }
 
-type connection struct {
-	*gonet.TCPConn
-	tunnel *tunnel
-}
+// Has implements tunnelroute.Link.
+func (t *tunnel) Has(six bool) bool { return t.profile.has(six) }
 
-// Close implements net.Conn.
-func (c *connection) Close() error {
-	c.tunnel.mu.Lock()
-	delete(c.tunnel.conns, c)
-	c.tunnel.mu.Unlock()
-	return c.TCPConn.Close()
-}
+// Reaches implements tunnelroute.Link.
+func (t *tunnel) Reaches(address netip.Addr) bool { return t.profile.reaches(address) }
+
+// Close implements tunnelroute.Link.
+func (t *tunnel) Close() { t.device.Close() } // closes the stack, too
 
 // listener is the socket of WireGuard. It notes when a server is heard, exactly in the
 // order in which packets come and go; the counters of the library do not tell that.

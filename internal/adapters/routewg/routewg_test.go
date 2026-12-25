@@ -381,7 +381,7 @@ func TestTheVPNServerIsLookedUp(t *testing.T) {
 		t.Errorf("without an address: %v", err)
 	}
 	now = now.Add(time.Hour)
-	servers, err := tunnel.servers(t.Context()) // after one failure
+	servers, err := tunnel.servers(t.Context(), 1) // after one failure
 	if err != nil || len(servers) != 1 || servers[0].String() != "127.0.0.1:"+port {
 		t.Errorf("servers: %v, %v", servers, err)
 	}
@@ -455,7 +455,7 @@ func routines() int {
 		if strings.Contains(one, "wgtest.") {
 			continue
 		}
-		if strings.Contains(one, "wireguard/") || strings.Contains(one, "gvisor.dev/") || strings.Contains(one, "routewg.(*") {
+		if strings.Contains(one, "wireguard/") || strings.Contains(one, "gvisor.dev/") || strings.Contains(one, "routewg.(*") || strings.Contains(one, "tunnelroute.(*") {
 			count++
 		}
 	}

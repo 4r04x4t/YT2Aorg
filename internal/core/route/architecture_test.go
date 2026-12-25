@@ -15,20 +15,21 @@ import (
 // others get a client from somebody. Whoever adds a package here has to be sure that its
 // requests never go to a video site, or that they ask the gate.
 var connects = map[string]string{
-	"internal/adapters/iarchive":   "archive.org, never through a route",
-	"internal/adapters/telegram":   "Telegram, never through a route",
-	"internal/adapters/tools":      "updates of the tools, never through a route",
-	"internal/adapters/web":        "it only answers",
-	"internal/adapters/avatar":     "its transport is given by internal/wire",
-	"internal/adapters/twitchchat": "its transport is given by internal/wire",
-	"internal/adapters/rss":        "its transport is given by internal/wire",
-	"internal/adapters/urlcheck":   "WithRoutes takes the place of its own transport",
-	"internal/adapters/ytdlp":      "Runner.route gives the live feed its transport",
-	"internal/adapters/routeproxy": "it is a route",
-	"internal/adapters/routeshare": "its client connects through its route",
-	"internal/adapters/routewg":    "it is a route; it looks up and reaches only its VPN server without itself",
-	"internal/core/route":          "the gate itself",
-	"internal/wire":                "it connects the parts",
+	"internal/adapters/iarchive":    "archive.org, never through a route",
+	"internal/adapters/telegram":    "Telegram, never through a route",
+	"internal/adapters/tools":       "updates of the tools, never through a route",
+	"internal/adapters/web":         "it only answers",
+	"internal/adapters/avatar":      "its transport is given by internal/wire",
+	"internal/adapters/twitchchat":  "its transport is given by internal/wire",
+	"internal/adapters/rss":         "its transport is given by internal/wire",
+	"internal/adapters/urlcheck":    "WithRoutes takes the place of its own transport",
+	"internal/adapters/ytdlp":       "Runner.route gives the live feed its transport",
+	"internal/adapters/routeproxy":  "it is a route",
+	"internal/adapters/routeshare":  "its client connects through its route",
+	"internal/adapters/routewg":     "it is a route; it looks up and reaches only its VPN server without itself",
+	"internal/adapters/tunnelroute": "it is what the VPN routes have in common",
+	"internal/core/route":           "the gate itself",
+	"internal/wire":                 "it connects the parts",
 }
 
 // connecting are the names in net and net/http that open connections.
