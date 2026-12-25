@@ -97,7 +97,8 @@ this note decides, and not what the site says by then.
 
 **Schema.** Versions 5 to 12 are those of the branch `feat/m3-access`, byte for byte, so that databases of either side
 can be upgraded. Version 13 brings the new form. Before an upgrade the database is copied to `<name>.v<N>.bak`. The
-copy is written under another name, checked and renamed, so that an interrupted start leaves no half copy. The branch
+copy is written under another name, checked and renamed, so that an interrupted start leaves no half copy. It always
+holds the jobs of now: a different copy of an earlier try gets its time as a part of its name. The branch
 stored whole exports; the logins of other websites are removed when a session is first used.
 
 ## For the owner to confirm

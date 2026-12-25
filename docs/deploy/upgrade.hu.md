@@ -46,6 +46,11 @@ letöltés elölről kezdődik. Semmi sem kerül fel kétszer.
   előtt eltárolt elutasításra is igaz. Az élő adások felvétele folytatódik, és a felvételek a lemezen várakoznak. A
   `yt2aorg jobs list` megnevezi a feltöltést; a [teendők](server.md#archiveorg-takes-an-upload-for-spam) angolul
   olvashatók.
+- **Azok a feltöltések, amelyeket a régi verzió „503 SlowDown” válasz után feladott, `blocked` állapotba kerülnek**
+  `archive_refused` okkal. Csak az Ön `yt2aorg jobs retry` parancsa küldi el őket újra. A régi verzió nem mindig őrizte
+  meg a teljes választ, ezért lehet köztük olyan, amelyet az archive.org spamnek minősített. Az új verzió ezt nem
+  tudhatja, és folytatja a többi videót. Ha az archive.org azt közölte, hogy spamnek tartja a feltöltéseit, várja meg a
+  válaszát, mielőtt új videókat ad hozzá.
 - A hozzászólások és az adások csevegése továbbra is csak akkor kerül az elembe, ha
   [bekapcsolja](../user/comments-and-chat.md) (angolul).
 
@@ -223,6 +228,7 @@ után [tegye szolgáltatássá](#innen-a-szolgáltatásig).
   |---|---|
   | `access_unverified` | `yt2aorg jobs retry <feladatazonosító>`. Az új verzió több olyan videót ismer fel, amelyet mindenki megnézhet |
   | `age_restricted` | [Mentsen el egy bejelentkezést](../user/login-sessions.md) (angolul), majd: `yt2aorg jobs retry <feladatazonosító>` |
+  | `archive_refused` | Az archive.org még a frissítés előtt utasította el ezt a feltöltést. Először kérdezze meg az info@archive.org címen; utána a `yt2aorg jobs retry <feladatazonosító>` még egyszer elküldi |
   | `item_ownership_unverified` | Félbeszakadt feltöltés, vagy valaki más eleme. Nyissa meg az elemet. Ha az Öné: `yt2aorg jobs retry --item-is-mine <feladatazonosító>`. Ha nem: `yt2aorg jobs cancel <feladatazonosító>` |
 
 - **A korábbi verzióval figyelt Twitch-csatornák** `site-…` néven szerepelnek a listában. Távolítsa el, majd
@@ -250,11 +256,14 @@ kihagyja őket.
    mv "$OLD.old" "$OLD"
    ```
 
-   Ne hagyjon ott még egy `jobs.sqlite.v4.bak` fájlt: a következő frissítés csak akkor készít új másolatot, ha nincs ott egy
-   sem.
+   A következő frissítés új másolatot készít. Ha akkor még van ott egy `jobs.sqlite.v4.bak` más feladatokkal, az is
+   megmarad: a nevébe a készítésének ideje kerül.
 3. Ha azóta módosította a `config.yaml` fájlt, vegye elő a régit a mentésből. A régi verzió elutasítja a fájlt, ha számára
    ismeretlen nevek vannak benne, például `web`, `twitch` vagy `threads.live`.
 4. Indítsa el a kiszolgálót úgy, mint korábban.
+
+**A régi program nem jegyzi meg, mit utasított el az archive.org.** Az érintett feladatok ismét `failed` állapotúak. Ott ne
+indítsa újra őket, és ne küldje el újra a linkjüket, különben a program még egyszer feltölti őket.
 
 Ha a régi program ezt írja ki: `job database version 15 is newer than this binary supports`, kimaradt a második lépés.
 

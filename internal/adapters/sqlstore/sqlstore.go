@@ -94,15 +94,30 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("connect to job database: %w", err)
 	}
-	if err := retrySQLiteBusy(ctx, func() error { return store.saveOldFormat(ctx, path) }); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if err := retrySQLiteBusy(ctx, func() error { return store.migrate(ctx) }); err != nil {
+	if err := store.upgrade(ctx, path); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return store, nil
+}
+
+// upgrade gives the database the current format and keeps a copy of an old one.
+func (s *Store) upgrade(ctx context.Context, path string) error {
+	var saved string
+	err := retrySQLiteBusy(ctx, func() (err error) {
+		saved, err = s.saveOldFormat(ctx, path)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := retrySQLiteBusy(ctx, func() error { return s.migrate(ctx) }); err != nil {
+		return err
+	}
+	if saved != "" {
+		removeDrafts(saved, 0)
+	}
+	return nil
 }
 
 func retrySQLiteBusy(ctx context.Context, operation func() error) error {

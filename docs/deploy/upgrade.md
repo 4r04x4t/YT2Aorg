@@ -43,6 +43,10 @@ begins anew. Nothing is archived twice.
 - **An upload that archive.org refused as spam stops all uploads** until you decide about it, also one that is stored
   from before. Live streams are still recorded and wait on the disk. `yt2aorg jobs list` names the upload; see [what to
   do](server.md#archiveorg-takes-an-upload-for-spam).
+- **Uploads that the older version gave up after "503 SlowDown" become blocked** with the reason `archive_refused`. Nothing
+  sends them again but your `yt2aorg jobs retry`. The older version did not always keep the whole answer, so one of them
+  may have been a spam verdict. The new one cannot know that, and goes on with your other videos. If archive.org has
+  told you that it takes your uploads for spam, wait for its answer before you add videos.
 - Comments and the chat of streams stay off until you [turn them on](../user/comments-and-chat.md).
 
 Your `config.yaml` works as it is. The [changelog](../../CHANGELOG.md) has the whole list.
@@ -215,6 +219,7 @@ A temporary unit is gone after a restart of the computer. For a server that is t
   |---|---|
   | `access_unverified` | `yt2aorg jobs retry <job ID>`. The new version knows more kinds of videos that are open to everybody |
   | `age_restricted` | [Save a login](../user/login-sessions.md), then `yt2aorg jobs retry <job ID>` |
+  | `archive_refused` | archive.org refused this upload before the upgrade. Ask info@archive.org about it first; then `yt2aorg jobs retry <job ID>` sends it once more |
   | `item_ownership_unverified` | An upload that was cut off, or an item of somebody else. Open the item. If it is yours: `yt2aorg jobs retry --item-is-mine <job ID>`. If not: `yt2aorg jobs cancel <job ID>` |
 
 - **Watched Twitch channels** of an earlier version are in the list as `site-…`. Remove them and
@@ -240,10 +245,14 @@ logins that were added since are missing. Videos that were archived since are fo
    mv "$OLD.old" "$OLD"
    ```
 
-   Do not leave a second `jobs.sqlite.v4.bak` there: the next upgrade makes a new copy only when there is none.
+   The next upgrade makes a new copy. If there is still a `jobs.sqlite.v4.bak` with other jobs then, it stays, with the time
+   at which it was made in its name.
 3. If you have changed `config.yaml` since, take the old one from the backup. The old version refuses a file with keys
    that it does not know, such as `web`, `twitch` or `threads.live`.
 4. Start the server as before.
+
+**The old program does not remember what archive.org has refused.** The jobs in question are `failed` again. Do not retry
+them and do not send their links again there, or it uploads them once more.
 
 If the old program says `job database version 15 is newer than this binary supports`, the second step is missing.
 

@@ -33,7 +33,8 @@ type QueueFiller struct {
 
 // Filled tells what became of a list.
 type Filled struct {
-	// Report is about videos that need no job and links that lead nowhere.
+	// Report is about videos that need no job, links that lead nowhere, and videos that
+	// stay blocked because archive.org refused them.
 	Report Report
 	// Queued is the number of videos that now wait.
 	Queued int
@@ -70,12 +71,42 @@ func (f QueueFiller) Fill(ctx context.Context, urls []string, opts Options) (Fil
 	if err != nil {
 		return Filled{}, err
 	}
+	filled := Filled{Report: picked.Report, Closed: closed}
 	for i, video := range picked.Videos {
 		if err := f.enqueue(ctx, urls[i], video, begun, JobOptions(opts)); err != nil {
 			return Filled{}, fmt.Errorf("enqueue %s: %w", urls[i], err)
 		}
+		if job := begun[urls[i]]; refusedByArchive(job) {
+			filled.Report.Results = append(filled.Report.Results, refusedEarlier(job))
+			continue
+		}
+		filled.Queued++
 	}
-	return Filled{Report: picked.Report, Queued: len(urls), Closed: closed}, nil
+	return filled, nil
+}
+
+// refusedEarlier is the result of a video that stays blocked, because only its user may
+// send it again.
+func refusedEarlier(job domain.Job) Result {
+	result := ResultFor(job.URL, &earlierRefusal{kind: job.ErrorKind, message: job.ErrorMessage})
+	result.Identifier = job.Identifier
+	return result
+}
+
+// earlierRefusal is the stored reason of a job that refusedByArchive reports.
+type earlierRefusal struct{ kind, message string }
+
+func (e *earlierRefusal) Error() string { return e.message }
+
+func (e *earlierRefusal) Unwrap() error {
+	switch e.kind {
+	case ArchiveSpamKind:
+		return domain.ErrArchiveSpam
+	case UploadUnlistedKind:
+		return domain.ErrUploadUnlisted
+	default:
+		return domain.ErrArchiveRefused
+	}
 }
 
 // enqueue adds one video as JobSubmitter does. The time at which its stream began is

@@ -14,7 +14,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 
 - **Breaking:** the job database has a new format, version 15. The first start of the new program changes it, also when
   that is only `yt2aorg jobs list`, and saves a checked copy next to it, for example `jobs.sqlite.v4.bak`. An older program
-  cannot open the new format. Never use both on the same data, and upgrade only while no upload runs.
+  cannot open the new format. Never use both on the same data, and upgrade only while no upload runs. The copy always
+  holds the jobs of the moment of the upgrade: one of an earlier try is kept beside it, with its time in the name.
 - An upload that archive.org has refused is not sent again by anything but `yt2aorg jobs retry` or a retry button: not by
   adding the link again, a watched channel or `yt2aorg archive`. While its spam check has refused one, nothing at all is
   sent to archive.org, by the server or by a command, and no video job starts; `yt2aorg jobs retry` or `jobs cancel`
@@ -45,6 +46,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   early is not lost and the refused file is not sent again.
 - A job that an older version gave up on after archive.org had answered an upload with "503 SlowDown" or a spam
   verdict counts as refused and waits for its owner. Nothing sends it again by itself.
+- `yt2aorg jobs run` with links names those whose upload archive.org has refused, with the reason and what to do, and ends
+  with exit code 3. Before, it counted them as videos to archive and then said that nothing waits.
 - A retry of an upload that archive.org refused under an older version does not call the item archived while it holds
   the video without its `info.json`. The job says that it cannot prove the item its own, and how to claim it.
 - **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
