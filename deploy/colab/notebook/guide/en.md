@@ -28,10 +28,15 @@ folder with the name `YT2Aorg`, and choose `my file in Google Drive` in step 1.
 
 ## Good to know
 
-- Use the program and the notebook from the same folder. A file with another checksum is never started.
+- Use the program and the notebook from the same folder. Step 1 does not start a file with another checksum.
 - Keep the list in your Google Drive (step 3). A session may end at any time, and the next one then finishes the
   upload that was cut off. It also knows then what archive.org has refused.
-- When archive.org refuses an upload, nothing is sent again, however often you run step 4. Step 6 is for that.
+- Without step 3, wait a day after a session that ended early before you use the same links again. archive.org may not
+  show the last upload at once, and the notebook would send it a second time.
+- When archive.org refuses an upload, step 4 does not send it again in the same session. A later session knows about the
+  refusal only with step 3. Step 6 is where you decide about it.
+- An upload that was cut off goes on in the collection where it began, also when you choose another one. The notebook warns
+  you: what began in `test_collection` is deleted there, so keep the original.
 - After a question for robots the notebook leaves the site alone and says how long. Do not look for a way around it.
 - archive.org deletes what is in `test_collection` after about 30 days.
 - Google forbids file hosting, web servers, remote proxies and several accounts to get around limits on Colab. This

@@ -75,7 +75,7 @@ func put(w *world, from, to string, size int64) {
 		err = os.MkdirAll(filepath.Dir(to), 0o700)
 	}
 	if err == nil {
-		err = os.WriteFile(to, content, 0o600)
+		err = os.WriteFile(to, content, 0o600) // #nosec G703 -- a place on a machine of this journey
 	}
 	if err != nil {
 		w.t.Fatal(err)
@@ -328,15 +328,6 @@ func TestColabOtherRefusals(t *testing.T) {
 		put(w, w.colabProgram(), filepath.Join(c.machine, colabProgram), 0)
 		const item, allowed = "youtube-colabElse01", "archive.org has allowed it"
 		w.archive.setSpam(item, true)
-		// Only the reason in the queue is changed: the real one takes hours to come.
-		becomes := func(kind string) step {
-			return step{Cell: "becomes", Code: `import sqlite3
-base = sqlite3.connect(HOME / "jobs.sqlite")
-with base:
-    print(base.execute("UPDATE jobs SET error_kind = '` + kind + `' WHERE state = 'blocked'").rowcount)
-    base.execute("UPDATE refused_uploads SET spam = 0, holds = 0")
-base.close()`}
-		}
 		shown := c.run(ready(form(false, links[0]), becomes("upload_unlisted"), form(true, links[0]), becomes("archive_refused"),
 			form(false, append(links, watchURL("colabElse03"))...), form(false, links[0]), decision(allowed), decision(allowed, "Engedélyezve"))...)
 		w.expect("the refusal", shown[2], "spamszűrője elutasította ezt a feltöltést", "Egyelőre semmi több nem töltődik fel")

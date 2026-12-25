@@ -258,24 +258,48 @@ def install_file(in_drive, wanted):
     status.show([[install.finished]])
 
 
+def installed_checksum():
+    """Returns the checksum of the program in its place, or "" when there is none."""
+    return hashlib.sha256(PROGRAM.read_bytes()).hexdigest() if PROGRAM.exists() else ""
+
+
+def first_words():
+    """Starts the program for the first time and returns its version."""
+    try:
+        said = [subprocess.run([PROGRAM, *words], capture_output=True, text=True)
+                for words in (["version"], ["jobs", "run", "--help"])]
+    except OSError:
+        raise Stop([[install.broken]]) from None
+    if said[0].returncode != 0:
+        raise Stop([[install.broken]])
+    if "archive.org has refused" not in said[1].stdout:
+        raise Stop([[install.too_old]])
+    return said[0].stdout.strip()
+
+
 def install(wanted):
-    """Gets the program and notes which one that is, so that a second run has nothing to do."""
+    """Gets the program, unless it is there, and returns its version. The program is not started
+    before its checksum is that of the file or of the installation."""
     done = HOME / "installed.txt"
     from_file = wanted.lower() in ("my file", "my file in google drive")
     checksum = program_checksum.strip().lower()[:64]
     name = f"file {checksum}" if from_file else wanted
-    if PROGRAM.exists() and done.exists() and done.read_text() == name:
-        return
+    before = done.read_text().split("\n") if done.exists() else []
+    found = installed_checksum()
+    if found and before == [name, found] and (found == checksum or not from_file):
+        return first_words()
+    if found and before and found != before[-1]:
+        print([[install.changed]])
+        PROGRAM.unlink()  # the installer would start it to see its version
     if shutil.disk_usage(CONTENT).free < 2e9:
         raise disk_is_full()
     if from_file:
         install_file("drive" in wanted.lower(), checksum)
     else:
         install_online(wanted)
-    about = subprocess.run([PROGRAM, "jobs", "run", "--help"], capture_output=True, text=True).stdout
-    if "archive.org has refused" not in about:
-        raise Stop([[install.too_old]])
-    done.write_text(name)
+    about = first_words()
+    done.write_text(f"{name}\n{installed_checksum()}")
+    return about
 
 
 def install_online(wanted):
@@ -328,7 +352,5 @@ def install_online(wanted):
 
 
 version = version.strip() or "newest"
-carry_out(lambda: install(version))
-print([[install.ready]].format(version=subprocess.run(
-    [PROGRAM, "version"], capture_output=True, text=True, check=True).stdout.strip()))
+print([[install.ready]].format(version=carry_out(lambda: install(version))))
 installed = True

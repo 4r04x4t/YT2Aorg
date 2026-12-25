@@ -23,6 +23,12 @@ def find_refused(text):
     return item, refused[item]
 
 
+def say_left_out(item):
+    print([[refused.left_out]].format(item=item))
+    if globals().get("drive_folder") is None:
+        print([[advice.refused_drive]])
+
+
 def decide(choice, text):
     """Does with a refused upload what the user wants. Nothing here is sent without a new answer:
     the form keeps its choice, so running the step again must not be one."""
@@ -31,6 +37,9 @@ def decide(choice, text):
         return
     item, job = find_refused(text)
     again = choice == "archive.org has allowed it"
+    if not again and item in left_out:
+        say_left_out(item)
+        return
     if again:
         if globals().get("drive_missing"):
             raise Stop([[need.drive]])
@@ -45,9 +54,11 @@ def decide(choice, text):
         raise Stop([[refused.failed]])
     if again:
         del refused[item]
+        left_out.discard(item)
         work([])
     else:
-        print([[refused.left_out]].format(item=item))
+        left_out.add(item)
+        say_left_out(item)
 
 
 carry_out(lambda: decide(what_to_do, refused_item.strip()))

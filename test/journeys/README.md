@@ -64,6 +64,7 @@ matter.
 | `jobs_run_test.go` | `jobs run` without a server, and the move of its queue to another computer |
 | `colab_test.go`, `testdata/colab` | Google Colab: machines that vanish, Secrets, Google Drive, and a real Jupyter kernel for the notebooks |
 | `colab_build_test.go` | The folder of `make colab`: a program from a file, good or not, and an upload that the spam check refuses |
+| `colab_care_test.go` | What would cost people a video or send it twice: a trial that goes on elsewhere, two sessions, a lost Drive, a changed program |
 | `item_test.go`, `recording_test.go` | What counts as archived: files, metadata, playback, privacy, every picture of a stream |
 | `fakes_test.go`, `checks_test.go` | Tests of the copies and of those checks |
 | all other files | The journeys |

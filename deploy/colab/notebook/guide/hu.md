@@ -29,10 +29,15 @@ Drive-ján egy `YT2Aorg` nevű mappába, és az 1. lépésben válassza a `my fi
 
 ## Jó tudni
 
-- A programot és a jegyzetfüzetet ugyanabból a mappából használja. Más ellenőrző összegű fájl soha nem indul el.
+- A programot és a jegyzetfüzetet ugyanabból a mappából használja. Más ellenőrző összegű fájlt az 1. lépés nem indít el.
 - Őrizze meg a listát a Google Drive-ján (3. lépés). A munkamenet bármikor véget érhet, és a következő így befejezi a
   megszakadt feltöltést. Azt is csak így tudja, hogy mit utasított el az archive.org.
-- Ha az archive.org elutasít egy feltöltést, a program nem küldi el újra, akárhányszor futtatja a 4. lépést. Erre való a 6. lépés.
+- A 3. lépés nélkül várjon egy napot egy idő előtt véget ért munkamenet után, mielőtt ugyanazokat a hivatkozásokat újra
+  használja. Az archive.org nem mindig mutatja rögtön az utolsó feltöltést, és a jegyzetfüzet másodszor is elküldené.
+- Ha az archive.org elutasít egy feltöltést, a 4. lépés ugyanabban a munkamenetben nem küldi el újra. Egy későbbi munkamenet
+  csak a 3. lépéssel tud az elutasításról. A 6. lépésben dönthet róla.
+- A megszakadt feltöltés abban a gyűjteményben folytatódik, ahol elkezdődött, akkor is, ha Ön most mást választ. A
+  jegyzetfüzet figyelmezteti: ami a `test_collection` gyűjteményben kezdődött, az onnan törlődik, ezért őrizze meg az eredetit.
 - Ha egy webhely azt kérdezi, hogy Ön robot-e, a jegyzetfüzet békén hagyja, és megmondja, meddig. Ne próbálja megkerülni.
 - Ami a `test_collection` gyűjteményben van, azt az archive.org körülbelül 30 nap után törli.
 - A Google a Colabon tiltja a fájltárolást mások számára, a webkiszolgálókat, a távoli proxykat, és hogy valaki több fiókkal

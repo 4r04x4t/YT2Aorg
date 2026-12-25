@@ -59,7 +59,8 @@ def load_keys():
     if "work directory" in failed:
         raise disk_is_full()
     if failed or not checks:
-        (HOME / "installed.txt").unlink(missing_ok=True)  # step 1 then installs everything again
+        done = HOME / "installed.txt"  # without a name in it, step 1 installs everything again
+        done.write_text("\n" + done.read_text().split("\n")[-1])
         raise Stop([[keys.not_ready]].format(problems="\n".join(failed.values()) or [[run.failed]].format(code=code)))
     print([[keys.accepted]])
     return found

@@ -261,6 +261,11 @@ Installation:
   only when it matches the checksum.
 - The Colab notebook explains an upload that archive.org has refused, never sends it again by itself, and has a step to leave it
   out or to send it once archive.org allows it.
+- The Colab notebook warns when an upload that was cut off goes on in another collection than the chosen one, for example in
+  `test_collection`, where it is deleted. No step sends anything while another session uses the list in Google Drive. Step 1
+  installs a changed or damaged program again, and step 3 goes on after Google Drive stopped answering.
+- `yt2aorg jobs run --json` names the `collections` of an upload that goes on, and marks a refused upload that was cancelled with
+  `left_out`.
 - `yt2aorg jobs run` names the videos of its list that archive.org has refused, also with `--dry-run`. With `--json` the last line
   has the upload that holds the queue in `held`.
 - A [guide for upgrading a server](docs/deploy/upgrade.md) from an older version, also [in Hungarian](docs/deploy/upgrade.hu.md).

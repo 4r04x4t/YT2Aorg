@@ -136,6 +136,22 @@ Added on 2026-12-25.
   lost the refusals. Older formats are migrated.
 - The notebook refuses a program that does not remember refusals. It looks for words in `jobs run --help`, and a test keeps them there.
 
+### What a session does not know
+
+Added on 2026-12-25 after a review.
+
+- An item keeps the collection in which its upload began. `jobs run --json` therefore names the collections of an upload that goes
+  on, in the plan and in the result: those that archive.org lists, or else those of the job. The notebook compares them with the
+  form and warns, because a trial in `test_collection` is deleted. It does not refuse: the upload would stay cut off then.
+- Without a copy in Google Drive, a new session cannot see an upload that archive.org does not show yet. The program could only
+  guess, so the texts ask people to wait a day. How long the real archive.org takes was not measured; a day is what the queue
+  itself allows before it calls a file unlisted.
+- When step 3 has failed, steps 4, 5 and 6 send nothing. Another session may be uploading the same video.
+- Step 3 reads all notes before it changes one, and notes in a file on the local disk that they are still missing. The
+  queue belongs to the session after the first try, so a second one could not tell otherwise.
+- Step 1 notes the checksum of what it installed and compares it at every run. The steps after it do not compare again: whoever
+  can change the file on this computer can change the notebook too.
+
 ### One source for all languages
 
 `deploy/colab/notebook` generates a notebook per language from the cells and a text file per language. The

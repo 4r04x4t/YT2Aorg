@@ -31,7 +31,8 @@ notebook with *File > Upload notebook*. Step 1 then takes the program from a fil
 | `my file in Google Drive` | *My Drive*, or its folder `YT2Aorg` or `colab-build`. A new session finds it there again. Google asks for permission |
 | `newest`, a release, a branch or a commit | GitHub, as described above. This also works in the notebook of the folder |
 
-The notebook of the folder knows the checksum of its program (`program_checksum`), and no other file is started. A
+The notebook of the folder knows the checksum of its program (`program_checksum`), and step 1 starts no other file. It also
+compares a program that is installed already, and installs it again when it was changed or is damaged. A
 file that is missing, not complete, damaged or something else is named, with what to do. In the notebook from
 GitHub the field is empty: copy the content of `yt2aorg-linux-amd64.sha256` into it. yt-dlp and Deno still come from
 their makers on GitHub, with their checksums.
@@ -69,17 +70,20 @@ The quality needs no setting: the best one that the site offers is kept unchange
 
 ## When the session ends
 
-That is normal and nothing is lost.
+That is normal. What is on archive.org stays there, and with step 3 nothing is sent twice.
 
 1. Look under *Runtime > Manage sessions* whether the old session still runs. It may do so after you
    have closed the page. Then let it finish, or end it there. **Two sessions must not work on the same
    list:** they would upload the same videos twice.
-2. Open the notebook again and run steps 1 and 2, and step 3 if you used it before.
-3. Run step 4 again: with an empty links field after step 3, otherwise with the same links and settings.
+2. **Without step 3, wait a day.** archive.org may not show the last upload at once. Until it does, nobody can tell
+   that the video was sent, and the notebook would send it a second time. With step 3 you can go on at once.
+3. Open the notebook again and run steps 1 and 2, and step 3 if you used it before.
+4. Run step 4 again: with an empty links field after step 3, otherwise with the same links and settings.
 
 | What | Without step 3 | With step 3 (Google Drive) |
 |---|---|---|
 | Videos that are on archive.org | left out | left out |
+| A video that was sent and is not shown yet | sent again | not sent again |
 | Your links and settings | in the form, if you saved the notebook | in the Drive; leave `links` empty |
 | The upload that was cut off | Step 4 shows its page on archive.org. If you began it, paste the address into step 5 | finished by itself |
 | Pause after a bot check | forgotten | kept |
@@ -96,13 +100,19 @@ every video. If Google Drive had not received the last change yet, or was full, 
 counts; if that is not enough as a proof, step 5 helps. When both copies are damaged, step 3 moves them
 to a folder of their own and begins a new list.
 
+An upload that was cut off keeps the collection in which it began, also when you choose another one now. Step 4 warns you
+in the plan and in the result. What began in `test_collection` is deleted there after about 30 days, so keep the original.
+
+If step 3 says that another session still works, steps 4, 5 and 6 send nothing until you have run step 3 again. When Google Drive
+stops answering in the middle of step 3, run it again: it goes on where it stopped.
+
 The stop button of a step is safe too. The next run goes on.
 
 ## When archive.org refuses an upload
 
 Its spam check refuses some uploads. Trying again does not help and can make the check stricter. So:
 
-- The notebook sends nothing to that item again, however often you run a step. After a refusal by the spam check
+- The notebook sends nothing to that item again in this session, however often you run a step. After a refusal by the spam check
   it uploads no other video either. Step 4 says so, names the item and shows what archive.org answered.
 - Write to info@archive.org with the name of the item and that answer, and ask them to allow the upload.
 - Step 6 is where you decide. `leave it out` goes on with the other videos. `archive.org has allowed it` sends the upload
@@ -173,6 +183,9 @@ step 1. An older list is brought up to date by itself.
 
 **Anything else.** The folder view on the left has `yt2aorg/log.txt`. It holds no keys, but it does name
 your videos.
+
+**"archive.org did not say clearly whether it has this video."** It may still work on a new item, for example that of a session
+that ended early. Nothing was sent. Wait some hours, then run step 4 again.
 
 ## For maintainers
 
