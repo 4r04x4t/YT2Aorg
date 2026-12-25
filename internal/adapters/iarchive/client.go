@@ -626,19 +626,29 @@ func (c *Client) doAttempts(ctx context.Context, x exchange) (*http.Response, er
 }
 
 // attempt sends the request of x once. The request is nil when it could not
-// be built. The time limit of the attempt ends when attempt returns.
+// be built. The time limit of the attempt ends when attempt returns. The answer
+// to an upload is read later, so it gets its limit here: see limitAnswer.
 func (c *Client) attempt(ctx context.Context, x exchange) (*http.Request, *http.Response, error) {
 	actx, cancel := ctx, context.CancelFunc(func() {})
-	if x.timeout > 0 {
+	upload := x.overloaded != nil
+	switch {
+	case x.timeout > 0:
 		actx, cancel = context.WithTimeout(ctx, x.timeout)
+	case upload:
+		actx, cancel = context.WithCancel(ctx)
 	}
-	defer cancel()
 	req, err := x.build(actx)
 	if err != nil {
+		cancel()
 		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.http.Do(req)
+	if upload && err == nil {
+		c.limitAnswer(resp, cancel)
+		return req, resp, nil
+	}
+	defer cancel()
 	if err == nil && x.limit > 0 && !retryable(resp.StatusCode) {
 		resp, err = buffer(resp, x.limit)
 	}
