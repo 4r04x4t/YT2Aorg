@@ -862,7 +862,10 @@ save_state() {
 		say "note: this version of $NAME cannot make a backup of the job list, so there is none"
 		return 0
 	fi
-	backup="$backup_root/$(date -u +%Y%m%d-%H%M%S)"
+	stamp=$(date -u +%Y%m%d-%H%M%S)
+	backup="$backup_root/$stamp"
+	serial=1
+	while [ -e "$backup" ]; do backup="$backup_root/$stamp-$serial"; serial=$((serial + 1)); done
 	mkdir -p "${backup_root%/*}"
 	(umask 077 && mkdir -p "$backup_root" && mkdir "$backup") || die "cannot create the folder $backup; $1"
 	if ! save_queue "$backup"; then
@@ -883,7 +886,7 @@ save_state() {
 list_backups() {
 	# The names are dates, which ls prints as they are.
 	# shellcheck disable=SC2010
-	ls -1 "$backup_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r || true
+	ls -1 "$backup_root" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}(-[0-9]+)?$' | sort -r || true
 }
 
 # save_queue DIR writes a copy of the job list there, and compares it with the checksum

@@ -16,13 +16,13 @@ import (
 	"github.com/4r04x4t/YT2Aorg/internal/core/i18n"
 )
 
-// heldJobs is a queue that a refusal by the spam check holds.
-type heldJobs struct {
+// heldBySpam is a queue that a refusal by the spam check holds.
+type heldBySpam struct {
 	*fakeJobService
 	by string
 }
 
-func (s heldJobs) Outlook(context.Context) (domain.QueueOutlook, error) {
+func (s heldBySpam) Outlook(context.Context) (domain.QueueOutlook, error) {
 	return domain.QueueOutlook{SpamHold: s.by}, nil
 }
 
@@ -70,7 +70,7 @@ func TestJobCommandsNameTheSpamHold(t *testing.T) {
 		"en": {"The queue is on hold", "(job-9)", "info@archive.org", "yt2aorg jobs cancel job-9"},
 		"hu": {"A várólista áll", "(job-9)", "info@archive.org", "yt2aorg jobs cancel job-9"},
 	} {
-		service := heldJobs{&fakeJobService{jobs: []domain.Job{job}}, "job-9"}
+		service := heldBySpam{&fakeJobService{jobs: []domain.Job{job}}, "job-9"}
 		for _, args := range [][]string{{"jobs", "list"}, {"jobs", "show", "next"}} {
 			_, out, _ := runWith(t, queueDeps(lang, service), args...)
 			requireLines(t, lang, out, want)

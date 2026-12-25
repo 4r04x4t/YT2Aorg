@@ -69,7 +69,7 @@ func TestRestoreBringsAnOldCopyUpToDate(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = db.ExecContext(ctx, `DROP TABLE refused_uploads;
+		_, err = db.ExecContext(ctx, `DROP TABLE refused_uploads; DROP TABLE IF EXISTS sent_uploads; DROP TABLE IF EXISTS route_rests; DROP TABLE IF EXISTS route_switches;
 			UPDATE jobs SET state = 'failed', error_kind = 'unknown', identifier = 'generic-v1', error_message = 'x appears to be spam';
 			PRAGMA journal_mode = DELETE; PRAGMA user_version = 13`)
 		return errors.Join(err, db.Close())

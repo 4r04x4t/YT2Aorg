@@ -47,7 +47,7 @@ snapshot: ## Build release artifacts locally without publishing
 	$(GORELEASER) check
 	$(GORELEASER) build --snapshot --clean
 
-SERVER_BUNDLE ?= $(HOME)/.local/share/yt2aorg-work/port4/server-bundle
+SERVER_BUNDLE ?= dist/server-bundle
 
 server-bundle: ## Build a folder that installs a server without a release (SERVER_BUNDLE=dir)
 	sh scripts/server-bundle.sh "$(SERVER_BUNDLE)"
