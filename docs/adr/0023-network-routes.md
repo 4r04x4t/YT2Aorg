@@ -27,8 +27,10 @@ Facts that shape the design. *Tried* means tried for this record, see [What was 
 
 | Fact | Source |
 |---|---|
-| ffmpeg uses `http_proxy` only when it begins with `http://`. With another kind it connects **directly**. yt-dlp only warns about SOCKS | `libavformat/http.c`, `tls.c`; yt-dlp 2026.12.12 `downloader/external.py` |
-| yt-dlp resolves names on the machine for `socks5://`, and through the proxy for `socks5h://` | yt-dlp `networking/_helper.py` |
+| ffmpeg uses `http_proxy` only when it begins with `http://`. With another kind, or none, it connects **directly**, including its own DNS lookup | `libavformat/http.c`, `tls.c`; yt-dlp 2026.12.12 `downloader/external.py`; tried with a recording DNS and site: `socks5://` given to ffmpeg by yt-dlp produced a DNS query and a direct connection from the test machine |
+| yt-dlp's own requests resolve through the proxy for both `socks5://` and `socks5h://`: its proxy map rewrites `socks5` to `socks5h` before use | yt-dlp `utils/networking.py` `clean_proxies`; tried, corrected from an earlier version of this record that said `socks5://` leaked here |
+| ffmpeg's `tls_verify` option (peer certificate check) defaults to **off** in every release up to 8.1, and to on only since 9.0. Even an explicit `-tls_verify 1` on the command line does not reach HLS segment connections opened by the demuxer, only the first one | `libavformat/tls.h` in tags n4.4 to n9.0; tried: a site that swapped in a self-signed certificate after the playlist was still fetched to completion, exit 0, by an ffmpeg 7 build with `-tls_verify 1` set |
+| `rtmp`, `rtmpe`, `rtsp`, `mms` and `ws` formats never use a proxy: `rtmpdump` has no proxy option at all, and the others are not reached through `http_proxy` in ffmpeg either | `downloader/rtmp.py`, `downloader/external.py`; tried: a direct connection for all of them regardless of `--proxy` |
 | `route-nopull` still lets the server set the address of the tunnel device | `openvpn(8)` |
 | An address with a short prefix brings a route for half of the Internet with it (`198.18.0.2/1` adds `128.0.0.0/1`) | tried |
 | OpenVPN 2.7 runs a `--dns-updown` script of its own by default, which changes the DNS of the machine | `openvpn(8)`, its changes file |
@@ -114,15 +116,17 @@ Adapters, each in a package of its own: `routefront` (the loopback proxy), `rout
 ### How a request gets its route
 
 All kinds except `direct` end in one loopback HTTP proxy on `127.0.0.1` with a random port. That is the one form that
-yt-dlp, ffmpeg and Go all understand, and it closes both leaks of the table above: ffmpeg always sees `http://`, and
-names always reach the loopback proxy unresolved. A proxy gets the name and resolves it itself; for the tunnels the
-program resolves it through the tunnel. The front refuses names and addresses of this machine and of private networks,
-also after resolving, so that a site cannot send yt-dlp to the server's own services.
+yt-dlp, ffmpeg and Go all understand, and it closes two of the leaks of the table above: ffmpeg always sees `http://`,
+and names always reach the loopback proxy unresolved. A proxy gets the name and resolves it itself; for the tunnels
+the program resolves it through the tunnel. It does not help formats that ffmpeg and rtmpdump cannot send through any
+proxy at all, or a certificate check that ffmpeg itself skips: those are closed in
+[ffmpeg and certificate checks](#ffmpeg-and-certificate-checks) below. The front refuses names and addresses of this
+machine and of private networks, also after resolving, so that a site cannot send yt-dlp to the server's own services.
 
 | Who asks | How it gets the route |
 |---|---|
 | yt-dlp: links, probe, download, comments, chat replay | `runSession` enters the gate and writes the pass address to the private config file, as it does with `proxy` now |
-| ffmpeg started by yt-dlp | yt-dlp puts the same address into `http_proxy`. With a login HLS stays in yt-dlp, as now |
+| ffmpeg started by yt-dlp | yt-dlp puts the same address into `http_proxy`, so it always sees `http://` and the leak above does not apply. With a login HLS stays in yt-dlp, as now. See [ffmpeg and certificate checks](#ffmpeg-and-certificate-checks) for `public` |
 | ffmpeg of the live recorder | works on local input only and gets nothing |
 | live media through yt-dlp | one pass for the life of the process |
 | live feed of Twitch (`live_feed.go`) | `routes.Transport`, one pass per round |
@@ -131,6 +135,23 @@ also after resolving, so that a site cannot send yt-dlp to the server's own serv
 
 The names of the proxy and of the VPN server themselves are resolved by the machine, because nothing else exists before
 the route. That tells its DNS server which VPN is used, and nothing about videos.
+
+#### ffmpeg and certificate checks
+
+The loopback front only passes bytes on; the certificate of the site itself is checked by whatever opens the
+connection. When that is ffmpeg, the check can be missing: `tls_verify` is off by default before ffmpeg 9.0, and
+even forced on it does not cover HLS segments, only the first request ([tried](#what-was-tried)). A route other than
+direct is therefore never strictly safer than going direct unless ffmpeg stays out of the network path for it:
+
+- Every route except `direct` drops formats whose protocol is `rtmp`, `rtmpe`, `rtsp`, `mms` or `ws` from the
+  selector: neither rtmpdump nor ffmpeg can be pointed at a proxy for them, so they would leave the route unnoticed.
+- `public` additionally forces `m3u8:native`, so HLS always stays in yt-dlp's own, always-verified client. A format
+  that yt-dlp itself forces onto ffmpeg regardless of that setting — live HLS of a running broadcast — is not offered
+  on `public`; it fails with `route_not_allowed`, the same as a login. This is the only way to keep requirement 5
+  ("certificate checks can never be switched off") true for a tool that does not check them by default.
+- For `proxy`, `wireguard` and `openvpn` this is a known, documented gap, not a new restriction: the owner's own
+  provider or peer is trusted enough that this was not judged worth removing HLS and live support for. The guide
+  names it next to the two existing weaknesses of plain `proxy`, and recommends ffmpeg 9.0 or newer.
 
 **One video, one route.** Media addresses are often bound to the address that asked for them. `Choose` therefore runs
 once per video, before the first request; the choice travels in `FetchOptions.Route` (`json:"-"`) until the last byte. When
@@ -236,9 +257,20 @@ prefix. A bad server could so take over half of the Internet of the machine. The
   applied). Only addresses are taken. None: the route is broken.
 - `rp_filter`: when the higher value of `all` and the device is 1, the route is broken and the message names the setting. The program
   never writes it.
-- Rights: `docs/deploy` gets a drop-in for the systemd service that adds `CAP_NET_ADMIN`, `/dev/net/tun` and `AF_NETLINK`. The shipped
-  unit stays as strict as it is. At start the program empties its ambient capabilities in all threads and gives the right only to openvpn,
-  so that yt-dlp, ffmpeg and Deno never have it. If that fails, the route is broken.
+- **IPv6 router advertisements.** `route-noexec` and `route-nopull` only stop OpenVPN's own routing; once the program
+  brings the device up itself, the kernel's normal IPv6 autoconfiguration still applies to it, and a server that sends
+  one router advertisement on the tunnel gives the whole machine a default IPv6 route through the VPN ([tried](#what-was-tried)).
+  Before the device comes up, its MTU is set to 1279, one below the size IPv6 needs to run at all: the kernel then
+  never assigns it an IPv6 address and never accepts a router advertisement on it. `accept_ra` and `disable_ipv6` would
+  do the same job, but both live under `/proc/sys`, which `ProtectKernelTunables=true` in the shipped unit makes
+  read-only; the MTU is an ordinary device setting under the `CAP_NET_ADMIN` the route already needs. The cost is a
+  slightly smaller maximum segment size; no VPN of this record needs more than an IPv4 tunnel.
+- Rights: `docs/deploy` gets a drop-in for the systemd service that adds `CapabilityBoundingSet=CAP_NET_ADMIN`,
+  `AmbientCapabilities=CAP_NET_ADMIN`, `RestrictAddressFamilies=AF_NETLINK` (added to the existing families) and,
+  because the unit sets `PrivateDevices=true`, `BindPaths=/dev/net/tun` with `DeviceAllow=/dev/net/tun rw`: adding the
+  device to `ReadWritePaths` alone does not reach through `PrivateDevices`. The shipped unit stays as strict as it is.
+  At start the program empties its ambient capabilities in all threads and gives the right only to openvpn, so that
+  yt-dlp, ffmpeg and Deno never have it. If that fails, the route is broken.
 - States of the management connection map to those of the route. A wrong password makes it broken, without a loop of logins.
   To stop: `signal SIGTERM`, 5 s, then a kill of this process only.
 
@@ -255,6 +287,9 @@ fetched and break it off, and some are hijacked machines.*
 - At most 4 are tested at a time and 40 per hour, against `routes.check.address` with TLS verification. The best 5 by success, then speed,
   are kept in memory. Two failures drop one for a day. An answer with a certificate error drops it at once.
 - No cookies, logins, passwords or keys: the table above, in `route.Allowed`.
+- ffmpeg never gets a request of its own on this route: [see above](#ffmpeg-and-certificate-checks). A stranger's
+  proxy sees at most an `http://` CONNECT to a verified host and port, never the decrypted content of a segment
+  fetched without a check.
 
 ### Settings
 
@@ -352,7 +387,9 @@ Everything runs on this computer against fakes; no test needs a VPN, a video sit
 | WireGuard | two netstacks in one process over loopback UDP, with a DNS and a TLS server inside; lost peer; every key of `wg-quick` |
 | OpenVPN profile | allow list with good and bad profiles, fuzz test: what is written never holds a directive outside the list |
 | OpenVPN process | a fake `openvpn` (the test binary) that speaks the management protocol: states, passwords, wrong password, silence, crash |
-| OpenVPN for real | client and server in a user and network namespace (`unshare -Urn`) when `openvpn` is there; otherwise skipped **with a line that says so**. Compares routes and `resolv.conf` before and after |
+| OpenVPN for real | client and server in a user and network namespace (`unshare -Urn`) when `openvpn` is there; otherwise skipped **with a line that says so**. Compares routes and `resolv.conf` before and after, and injects a router advertisement to check the device's MTU still stops it |
+| ffmpeg and certificates | a fake site with a certificate that changes after the first request; ffmpeg 7 and 9 with and without `-tls_verify 1`, a `public` pass refused by the format selector |
+| Formats without proxy support | rtmp, rtsp, mms and ws refused by the selector for every kind but `direct` |
 | Public | hostile lists: huge, endless, private and mapped addresses, names, redirects; a proxy that shows its own certificate |
 | No leak | `test/journeys` with a fake site that only the route can reach: yt-dlp, HLS by ffmpeg, live, chat, avatars, feeds, `urlcheck`. The tools run with a DNS that records questions; none about the site may arrive |
 | Failing closed | the route is cut in each stage; the fake site counts direct visits: 0 |
@@ -371,7 +408,8 @@ Each one passes `make lint` and the tests, and brings its texts in both language
 3. `feat(routefront)`: loopback proxy
 4. `feat(routeproxy)`: the four schemes
 5. `refactor(wire)`: one function builds `FetchOptions` and the HTTP transports; no change in behaviour
-6. `feat(ytdlp)`: passes in `runSession`, live processes and live feed; feeds, chat, avatars and `urlcheck`
+6. `feat(ytdlp)`: passes in `runSession`, live processes and live feed; feeds, chat, avatars and `urlcheck`; formats
+   without proxy support (`rtmp`, `rtsp`, `mms`, `ws`) dropped from the selector for every route but `direct`
 7. `feat(sqlstore)`: migration; rests per route, one pause per site over all routes
 8. `feat(app)`: `route_down` hold, `route_not_allowed`, keeper; `serve`, `archive`, `jobs run`; refusal on Colab
 9. `feat(cli)`: `routes`, `routes test`, `--route`, `check`. **From here proxies are usable**
@@ -379,14 +417,16 @@ Each one passes `make lint` and the tests, and brings its texts in both language
 11. `feat(routeshare)`: one tunnel for several processes
 12. `feat(routeovpn)`: profile parser; then process, device and rights; then the systemd drop-in and its guide
 13. `feat(web)` and `feat(bot)`: routes page and `/routes`
-14. `feat(routepublic)`: free proxies, last, because everything that restrains them has to exist first
+14. `feat(routepublic)`: free proxies, last, because everything that restrains them has to exist first, including the
+    `m3u8:native`-only rule and the refusal of live HLS that needs it ([ffmpeg and certificate checks](#ffmpeg-and-certificate-checks))
 15. `test(journeys)`: no leak, failing closed, moderate use, secrets; status of this record and of ADR-0009
 
 The refusal on Colab is in commit 8, before any command can use a route.
 
 ## What was tried
 
-On 2026-12-25, Linux 6.18, OpenVPN 2.7.10, in an unprivileged user and network namespace, without contact to any server:
+Two sessions, on 2026-12-25. The first, by the author of this record: Linux 6.18, OpenVPN 2.7.10, in an unprivileged
+user and network namespace, without contact to any server.
 
 - An address set with `SIOCSIFADDR` on a tun device became a `/32` and added no route. A socket bound to the device reached a foreign
   IPv4 address although the default route pointed elsewhere, and got its answer with `rp_filter` 0 and 2, not with 1. IPv6: "network is
@@ -397,8 +437,36 @@ On 2026-12-25, Linux 6.18, OpenVPN 2.7.10, in an unprivileged user and network n
   packet left by the default route.
 - A program with wireguard-go and netstack built without cgo for Linux, Windows, macOS and FreeBSD. No tunnel was opened with it.
 
-Not proven: OpenVPN under the systemd service with the drop-in, older OpenVPN versions, any real VPN provider, the speed of netstack on the server,
-and above all whether YouTube accepts the address of a given route. An address of a data centre may meet the same bot check.
+The second, a challenge of the points above and of the ones this record had only asserted, with a fake site, a
+recording DNS server and a fake proxy in an isolated network namespace on the same machine, and a WireGuard pair of
+netstacks in one process over loopback UDP:
+
+- **WireGuard end to end.** The client got a name resolved by a DNS server that only exists inside the tunnel, a
+  page and a 300 MiB file through a loopback proxy, with no packet of either on the machine's own interface. When the
+  peer went away, an already open connection simply hung — nothing in netstack notices — so the front must close it
+  itself on `down`, as it already does.
+- **OpenVPN with only `CAP_NET_ADMIN`.** Client and server as uid 1000 with every other capability dropped and
+  `NoNewPrivs` set, not just an unprivileged namespace: the same result as before, so the drop-in's single
+  capability is enough.
+- **A socket bind needs no right at all.** `SO_BINDTODEVICE` on an already created, not yet bound socket worked with
+  a capability set fully empty; the record's claim about Linux 5.7 holds without any privilege, not just for a
+  process that has the one the device itself needed.
+- **The IPv6 gap.** A tun device brought up with the kernel's defaults accepted a router advertisement forged inside
+  the tunnel and gave the whole machine a default IPv6 route through it — ProtectKernelTunables, NoNewPrivs and the
+  route options above do not touch this, it is ordinary kernel autoconfiguration. An MTU of 1279 set before the
+  device came up stopped it completely: no IPv6 address, no accepted advertisement, no route. This is new in this
+  record; the mitigation is in the OpenVPN section.
+- **yt-dlp and ffmpeg, request by request**, through a recording HTTP and SOCKS5 proxy: yt-dlp's own requests,
+  impersonated or not, always went through it, by name, for `http`, `https`, `socks5` and `socks5h`. ffmpeg asked for
+  anything but `http://` in `http_proxy` and connected directly, with its own DNS lookup on the machine, for HLS, and
+  for `rtmp`, `rtmpe` (through `rtmpdump`), `rtsp` and `mms` regardless of any proxy setting. A build of ffmpeg 7 with a
+  certificate swapped in after the playlist fetched every HLS segment successfully, even with `-tls_verify 1` given:
+  the check covers the first request only. yt-dlp's own native HLS downloader refused the same swap immediately.
+
+Not proven: OpenVPN under the real systemd service with the drop-in (only its device-access lines were checked in a
+transient user unit), older OpenVPN versions, any real VPN provider, the speed of netstack on the server, and above
+all whether YouTube accepts the address of a given route. An address of a data centre may meet the same bot check.
+`phantomjs`, used by a few extractors, was not tried; nothing found shows it asks for a proxy.
 
 ## For the owner to confirm
 
@@ -406,9 +474,16 @@ and above all whether YouTube accepts the address of a given route. An address o
 2. All free proxies rest together after a bot check. They carry no login, so videos that need one wait.
 3. `--proxy` and `proxy` are refused on Google Colab too.
 4. There is no setting that sends uploads through a route.
-5. `proxy` alone stays as it is, with two known weaknesses, which the guide will name: `socks5://` resolves names on the machine, and an ffmpeg
-   download ignores every proxy that is not `http://` and goes direct. The same proxy as a route has neither.
-6. OpenVPN needs `CAP_NET_ADMIN` for the service. OpenVPN 2.7 could instead hand its packets to our program (`--dev-node unix:`), without rights,
+5. `proxy` alone stays as it is, with a known weakness, which the guide will name: an ffmpeg download (HLS without
+   `m3u8:native`, live HLS, `rtmp`, `rtsp`, `mms`) ignores every proxy that is not `http://`, including any `socks5`
+   or `socks5h`, and goes direct, with its own DNS lookup on the machine. yt-dlp's own requests do not have this
+   weakness for `socks5` or `socks5h`. The same proxy as a route has neither, because the front is always `http://`.
+   Separately, every ffmpeg older than 9.0 skips checking the site's certificate by default for anything it does
+   fetch; that is unrelated to the route and already true today.
+6. New in this record: a tun device can pick up an IPv6 default route from inside the tunnel by plain kernel
+   autoconfiguration, without OpenVPN's `redirect-gateway` or `route` being involved. Setting its MTU below 1280 before
+   bringing it up closes this and is in the design now. Please check whether a different fix is wanted instead.
+7. OpenVPN needs `CAP_NET_ADMIN` for the service. OpenVPN 2.7 could instead hand its packets to our program (`--dev-node unix:`), without rights,
    device or `rp_filter` trouble. That was made for tests and few distributions ship 2.7, so it is not chosen now. The runtime port allows it later.
 
 ## Alternatives
