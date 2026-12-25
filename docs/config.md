@@ -299,6 +299,9 @@ they work, how fast they are and which address sites see; it asks the two servic
 5 MB. No video site is asked, unless you add `--site LINK`. `yt2aorg routes off NAME` and `on NAME` switch a route without
 a restart. The web interface has the same under **Settings**, and the bot under `/routes`.
 
+A site that is paused already stays so when you switch on another route: end the pause on the overview of the web interface.
+A restart after a change of `config.yaml` ends the pauses and rests that are older than the change.
+
 A new password in a `login_file` counts after a restart. Whether YouTube accepts the address of a proxy cannot be known
 before you try it: addresses of data centres often get the same bot check.
 

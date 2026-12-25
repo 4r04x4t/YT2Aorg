@@ -326,3 +326,26 @@ func TestRouteRestIsThePauseOfTheSite(t *testing.T) {
 		}
 	}
 }
+
+// TestObserverWaitsForARoute: a check without a route asks once, blames no channel and
+// loses no video.
+func TestObserverWaitsForARoute(t *testing.T) {
+	h := newObserverHarness(t, nil)
+	h.scan(time.Hour)
+	for _, id := range []string{"aaaaaaaaaaa", "bbbbbbbbbbb"} {
+		h.site.videos = append(h.site.videos, observedUpload(id, h.now))
+		h.site.failing[id] = &domain.RouteDownError{}
+	}
+	h.now, h.site.probed = h.now.Add(24*time.Hour), nil
+	if _, err := h.observer.Scan(t.Context()); !errors.Is(err, domain.ErrRouteDown) || len(h.site.probed) != 1 {
+		t.Errorf("error %v after the videos %v", err, h.site.probed)
+	}
+	if next := h.stored().NextCheck.Sub(h.now); next > defaultChannelInterval {
+		t.Errorf("the next check comes after %s", next)
+	}
+	clear(h.site.failing)
+	h.scan(defaultChannelInterval)
+	if h.jobsFor("aaaaaaaaaaa") != 1 || h.jobsFor("bbbbbbbbbbb") != 1 {
+		t.Errorf("jobs: %s", h.summary())
+	}
+}

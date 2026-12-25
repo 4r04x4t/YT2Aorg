@@ -207,9 +207,10 @@ func (s *channelScan) ready(ctx context.Context, url string) (bool, error) {
 	return !paused, nil
 }
 
-// failed handles the error of a request: a bot check pauses the whole site.
+// failed handles the error of a request: a bot check pauses the whole site, and without a
+// route every other request would fail, too. That says nothing about the channel.
 func (s *channelScan) failed(ctx context.Context, url string, err error) error {
-	s.stop = s.stop || ctx.Err() != nil
+	s.stop = s.stop || ctx.Err() != nil || errors.Is(err, domain.ErrRouteDown)
 	if errors.Is(err, domain.ErrBotCheck) {
 		s.stop = true
 		return errors.Join(err, s.observer.pauseSite(ctx, url))

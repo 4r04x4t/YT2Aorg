@@ -384,7 +384,7 @@ func (m *ChannelManager) identify(
 
 // stopsResolving reports an error that more requests can only make worse.
 func stopsResolving(ctx context.Context, err error) bool {
-	return err != nil && (ctx.Err() != nil || errors.Is(err, domain.ErrBotCheck))
+	return err != nil && (ctx.Err() != nil || errors.Is(err, domain.ErrBotCheck) || errors.Is(err, domain.ErrRouteDown))
 }
 
 // sameHandle reports whether a video's uploader page belongs to the requested
