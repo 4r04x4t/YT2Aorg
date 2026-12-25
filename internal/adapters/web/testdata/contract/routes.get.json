@@ -1,0 +1,45 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/routes",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "routes": [
+        {
+          "name": "home",
+          "kind": "proxy",
+          "via": "proxy.example:1080",
+          "state": "up",
+          "problem": null,
+          "rests": [
+            {
+              "site": "youtube.com",
+              "until": "2026-12-23T13:07:00Z"
+            }
+          ]
+        },
+        {
+          "name": "office",
+          "kind": "proxy",
+          "via": "office.example:3128",
+          "state": "down",
+          "problem": "login_refused",
+          "rests": []
+        },
+        {
+          "name": "direct",
+          "kind": "direct",
+          "via": null,
+          "state": "up",
+          "problem": null,
+          "rests": []
+        }
+      ]
+    }
+  }
+}

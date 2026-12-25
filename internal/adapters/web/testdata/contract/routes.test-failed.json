@@ -1,0 +1,20 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/routes/office/test",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "ok": false,
+      "problem": "login_refused",
+      "address": null,
+      "direct_address": null,
+      "answer_ms": 0,
+      "bytes_per_second": null
+    }
+  }
+}

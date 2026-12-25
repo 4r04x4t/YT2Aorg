@@ -65,6 +65,7 @@ type Deps struct {
 	Settings        *app.SettingsDesk
 	Jobs            *app.JobDesk
 	Sites           *app.SiteDesk
+	Routes          *app.RouteDesk
 	Previews        *app.PreviewBoard
 	Channels        *app.ChannelDesk
 	ChannelRequests *app.ChannelBoard
@@ -121,7 +122,7 @@ type Server struct {
 func New(deps Deps) (*Server, error) {
 	switch {
 	case deps.Access == nil, deps.View == nil, deps.Setup == nil, deps.Keys == nil, deps.Settings == nil,
-		deps.Jobs == nil, deps.Sites == nil, deps.Previews == nil, deps.Channels == nil, deps.ChannelRequests == nil, deps.Hub == nil:
+		deps.Jobs == nil, deps.Sites == nil, deps.Routes == nil, deps.Previews == nil, deps.Channels == nil, deps.ChannelRequests == nil, deps.Hub == nil:
 		return nil, errors.New("web interface: a use case is missing")
 	case !deps.Local && deps.Origin == "":
 		return nil, errors.New("web interface: an address that other computers can reach needs an https origin")

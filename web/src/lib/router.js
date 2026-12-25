@@ -12,7 +12,8 @@ const routes = [
   ['channel_new', /^\/channels\/new$/],
   ['channel', /^\/channels\/(?<id>[^/]+)$/],
   ['settings', /^\/settings$/],
-  ['keys', /^\/settings\/archive-keys$/]
+  ['keys', /^\/settings\/archive-keys$/],
+  ['routes', /^\/settings\/routes$/]
 ];
 
 /**

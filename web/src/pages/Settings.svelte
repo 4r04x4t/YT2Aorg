@@ -57,6 +57,10 @@
     <h2>{t('web.settings.setup.title')}</h2>
     <LinkButton href="/setup">{t('web.settings.setup.open')}</LinkButton>
   </section>
+  <section class="panel padded split">
+    <h2>{t('web.settings.routes.title')}</h2>
+    <LinkButton href="/settings/routes">{t('web.settings.routes.open')}</LinkButton>
+  </section>
 {/if}
 
 {#if info}

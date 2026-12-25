@@ -103,6 +103,7 @@ const arrange = {
     // Somebody else records a stream: the place is taken, but the job is not shown.
     api.jobs.push(exampleBody('jobs.get-recording.json'));
   },
+  'routes.none.json': (api) => (api.siteRoutes = []),
   'setup.missing.json': (api) => (api.items = setupMissing()),
   'keys.missing.json': (api) => (api.keys = exampleBody('keys.missing.json')),
   'keys.environment.json': (api) => (api.keys = exampleBody('keys.environment.json')),

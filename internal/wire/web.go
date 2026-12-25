@@ -49,6 +49,7 @@ type interfaces struct {
 	gate   *app.Readiness
 	access *app.WebAccess
 	sites  *app.SiteDesk
+	routes *app.RouteDesk
 	// hold is the queue hold that the dispatchers share.
 	hold *app.QueueHold
 	// serving reports that the web interface answers, so that login links work.
@@ -71,7 +72,7 @@ func (w *wiring) newInterfaces(
 ) *interfaces {
 	fetch := siteFetch(cfg)
 	logger := parts.logger
-	i := &interfaces{w: w, cfg: cfg, paths: paths, logger: logger, hub: &app.ProgressHub{}}
+	i := &interfaces{w: w, cfg: cfg, paths: paths, logger: logger, hub: &app.ProgressHub{}, routes: parts.ways.desk}
 	i.store = &observedStore{Store: parts.store, hub: i.hub}
 	i.lookup = w.newLookupResolver(cfg, paths, parts.access.files)
 	i.manager = &app.ChannelManager{Channels: parts.store, Resolver: i.lookup, Fetch: fetch, Routes: parts.ways.routes, Now: w.sys.Now}
@@ -238,6 +239,7 @@ func (i *interfaces) deps(keys *app.KeysDesk, running *app.RunningJobs, telegram
 		Settings:        &app.SettingsDesk{Read: i.settings},
 		Jobs:            jobs,
 		Sites:           i.sites,
+		Routes:          i.routes,
 		Previews:        &app.PreviewBoard{Intake: i.intake, OnChange: i.hub.PreviewChanged},
 		Channels:        channels,
 		ChannelRequests: &app.ChannelBoard{Desk: channels, OnChange: i.hub.ChannelRequestChanged},

@@ -63,6 +63,11 @@ func (s *Server) routeTable() map[string]route {
 		"PATCH /api/v1/channels/{id}":   {role: roleUser, body: bodyLimit, handle: s.patchChannel},
 		"DELETE /api/v1/channels/{id}":  {role: roleUser, handle: s.deleteChannel},
 
+		"GET " + siteRoutesPath:                   {role: roleAdmin, handle: s.getSiteRoutes},
+		"POST " + siteRoutesPath + "/{name}/test": {role: roleAdmin, slow: true, handle: s.testSiteRoute},
+		"POST " + siteRoutesPath + "/{name}/on":   {role: roleAdmin, handle: s.switchSiteRoute(true)},
+		"POST " + siteRoutesPath + "/{name}/off":  {role: roleAdmin, handle: s.switchSiteRoute(false)},
+
 		"POST /api/v1/previews/{id}/archive": {role: roleUser, body: bodyLimit, slow: true, handle: s.archivePreview},
 		"GET /api/v1/channels/{id}/videos":   {role: roleUser, handle: s.listVideos},
 		"POST /api/v1/channels/{id}/pause":   {role: roleUser, handle: s.pauseChannel},

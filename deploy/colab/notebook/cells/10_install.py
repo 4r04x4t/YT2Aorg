@@ -80,7 +80,7 @@ def run(command, on_line, status, environment=None):
         process = subprocess.Popen(
             [str(part) for part in command], cwd=CONTENT, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
-            env={**os.environ, "YT2AORG_HOME": str(HOME), **(environment or {})},
+            env={**os.environ, "YT2AORG_HOME": str(HOME), "YT2AORG_PLATFORM": "colab", **(environment or {})},
         )
     finally:
         signal.signal(signal.SIGINT, button)

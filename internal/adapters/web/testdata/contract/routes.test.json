@@ -1,0 +1,20 @@
+{
+  "role": "admin",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/routes/home/test",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "ok": true,
+      "problem": null,
+      "address": "8.8.4.4",
+      "direct_address": "8.8.8.8",
+      "answer_ms": 184,
+      "bytes_per_second": 6400000
+    }
+  }
+}

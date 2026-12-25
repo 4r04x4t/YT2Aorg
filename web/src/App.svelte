@@ -16,6 +16,7 @@
   import Login from './pages/Login.svelte';
   import Missing from './pages/Missing.svelte';
   import Overview from './pages/Overview.svelte';
+  import Routes from './pages/Routes.svelte';
   import Settings from './pages/Settings.svelte';
   import Setup from './pages/Setup.svelte';
 
@@ -30,7 +31,8 @@
     channel: Channel,
     channel_new: ChannelNew,
     settings: Settings,
-    keys: Keys
+    keys: Keys,
+    routes: Routes
   };
   const route = $derived(here.route);
   /** @type {import('svelte').Component<any, any, any>} */

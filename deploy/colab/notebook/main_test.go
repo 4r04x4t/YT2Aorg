@@ -64,6 +64,9 @@ func TestNotebooksKeepNothingPrivate(t *testing.T) {
 		if book.Metadata.Colab["private_outputs"] != true {
 			t.Errorf("%s: outputs would be saved with the notebook", name)
 		}
+		if whole := string(content); !strings.Contains(whole, `YT2AORG_PLATFORM`) {
+			t.Errorf("%s: the program is not told that it runs on Colab, where it must refuse every proxy", name)
+		}
 		for i, cell := range book.Cells {
 			source := strings.Join(cell.Source, "")
 			if len(cell.Outputs) > 0 || strings.Contains(source, "[[") {
