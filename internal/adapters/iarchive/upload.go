@@ -114,10 +114,7 @@ func (c *Client) upload(ctx context.Context, item domain.Item, hooks uploadHooks
 		return err
 	}
 	if err := c.refusedBefore(ctx, item.Identifier); err != nil {
-		if !hooks.existing {
-			err = fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
-		}
-		return err
+		return nothingSent(err, hooks.existing)
 	}
 	var total int64
 	for _, lf := range files {

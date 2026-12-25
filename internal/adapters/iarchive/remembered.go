@@ -41,3 +41,12 @@ func (c *Client) remember(ctx context.Context, identifier string, err error) err
 	})
 	return errors.Join(err, noteErr)
 }
+
+// nothingSent marks err of an upload that sent no file. An item that existed
+// already may hold some from before.
+func nothingSent(err error, existing bool) error {
+	if existing {
+		return err
+	}
+	return fmt.Errorf("%w: %w", domain.ErrNothingUploaded, err)
+}
