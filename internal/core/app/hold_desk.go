@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -70,7 +73,7 @@ func (d *HoldDesk) State(ctx context.Context) (UploadHoldState, error) {
 			perSecond += float64(stream.Bytes) / stream.Length.Seconds()
 		}
 	}
-	free, err := d.Disk.Free(d.WorkDir)
+	free, err := d.free()
 	if err != nil {
 		return state, nil //nolint:nilerr // the hold itself matters more than the room
 	}
@@ -85,6 +88,16 @@ func (d *HoldDesk) State(ctx context.Context) (UploadHoldState, error) {
 	state.Full = state.Room == 0
 	state.Low = state.Room < lowHoldRoom || state.Lasts > 0 && state.Lasts < lowHoldTime
 	return state, nil
+}
+
+// free returns the free space for the work directory, also before the first job has made it.
+func (d *HoldDesk) free() (uint64, error) {
+	for dir := d.WorkDir; ; dir = filepath.Dir(dir) {
+		free, err := d.Disk.Free(dir)
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(dir) == dir {
+			return free, err
+		}
+	}
 }
 
 // HoldNews is a change that the owner is told.

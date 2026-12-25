@@ -283,7 +283,10 @@ func (w *wiring) assembleServer(
 	for _, dispatcher := range dispatchers {
 		components = append(components, whenReady(web.gate, dispatcher.Run))
 	}
-	components = append(components, kept.Run, web.holdWatch(telegramBot, logger).Run)
+	watch := web.holdWatch(telegramBot, logger)
+	components = append(components, func(ctx context.Context) error { // what looks after the disk
+		return runServerComponents(ctx, []ServerComponent{kept.Run, watch.Run})
+	})
 	observer := &app.Observer{
 		Channels: store,
 		Jobs:     web.store,

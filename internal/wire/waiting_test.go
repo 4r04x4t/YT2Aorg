@@ -320,3 +320,20 @@ func TestReviewOfWaitingJobsNeverStopsTheServer(t *testing.T) {
 		t.Errorf("%d warnings, want 2:\n%s", n, &logs)
 	}
 }
+
+// While uploads are held, the administrator learns from the bot that streams are not
+// recorded any more, because the disk is full.
+func TestAFullDiskDuringAHoldIsToldToTheChat(t *testing.T) {
+	s := newBlockedServer(t)
+	s.cfg.Reserve = 1 << 60
+	s.build()
+	if err := s.store.RememberRefusal(t.Context(), domain.Refusal{Identifier: "youtube-refused", Spam: true}); err != nil {
+		t.Fatal(err)
+	}
+	upkeep := s.components[max(s.cfg.Threads.Downloads, 1)+max(s.cfg.Threads.Live, 1)]
+	s.run(upkeep, func(context.Context) bool { return len(s.chat.snapshot()) > 0 })
+	if told := s.chat.snapshot(); len(told) != 1 || !strings.Contains(told[0], "youtube-refused") ||
+		!strings.Contains(told[0], "room for recordings is used up") {
+		t.Errorf("the chat was told %q", told)
+	}
+}
