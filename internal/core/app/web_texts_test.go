@@ -291,6 +291,7 @@ func TestEveryDomainErrorHasAKind(t *testing.T) {
 		"ErrChannelNotFound", "ErrObservationNotFound", "ErrLiveSegmentNotFound", "ErrSessionNotFound", "ErrSessionChanged",
 		"ErrConfirmationNotFound", "ErrKeptItemDamaged", "ErrKeptItemNotFound", "ErrNoQueueCopy", "ErrQueueCopyDamaged",
 		"ErrQueueCopyInUse", "ErrQueueCopyTakenOver", "ErrQueueCopyUnreachable", "ErrWebLoginInvalid",
+		"ErrLookupBusy", // wraps ErrArchiveBusy and has its kind
 	}
 	code := readSources(t, "../domain")
 	handled := map[string]bool{}

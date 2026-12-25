@@ -95,6 +95,9 @@ var (
 	// long as the upload was prepared to wait. Nothing is wrong with the video or the
 	// account: the same upload works once the archive has room again.
 	ErrArchiveBusy = errors.New("the internet archive is too busy to accept uploads")
+	// ErrLookupBusy is ErrArchiveBusy for a look-up, which gives up after a few
+	// tries: trying again soon is worth it, unlike after an upload's long wait.
+	ErrLookupBusy = fmt.Errorf("look-up turned down: %w", ErrArchiveBusy)
 	// ErrArchiveRefused reports an upload that the Internet Archive kept turning
 	// down although it has room for others. Sending the video again, and
 	// downloading it again for that, has not helped, so a person has to look.

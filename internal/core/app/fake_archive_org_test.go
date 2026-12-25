@@ -28,6 +28,14 @@ type probeIA struct {
 	// refuse, when set, may answer a PUT instead of storing the file.
 	refuse func(w http.ResponseWriter, name string) bool
 	puts   []string
+	// busy answers every look-up with "503 SlowDown".
+	busy bool
+}
+
+func (f *probeIA) setBusy(busy bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busy = busy
 }
 
 func (f *probeIA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +52,10 @@ func (f *probeIA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *probeIA) lookup(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.busy {
+		probeSlowDown(w, "")
+		return
+	}
 	if r.URL.Path == "/advancedsearch.php" {
 		fmt.Fprint(w, `{"response":{"numFound":0,"start":0,"docs":[]}}`)
 		return

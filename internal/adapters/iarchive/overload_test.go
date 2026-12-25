@@ -357,3 +357,29 @@ func TestAnOverloadEndsAnOutage(t *testing.T) {
 		t.Errorf("err = %v, want domain.ErrArchiveRefused: two errors, an overload, three refusals", err)
 	}
 }
+
+// A look-up that gives up in front of a busy archive says so, so that the job
+// waits without using up an attempt. A verify timeout must not: it would send
+// the upload again each time.
+func TestBusyLookUps(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		fake := newFakeIA(t)
+		fake.metadataHook = func(w http.ResponseWriter, _ string, _ int) bool {
+			if status == http.StatusServiceUnavailable {
+				slowDown(w)
+			} else {
+				w.WriteHeader(status)
+			}
+			return true
+		}
+		c, _ := newTestClient(t, fake, WithIdentifier(func(domain.Info) string { return "item" }),
+			WithVerifyPolling(time.Second, 3*time.Second))
+		if _, _, err := c.Find(t.Context(), domain.Info{ID: "x", Extractor: "youtube"}); !errors.Is(err, domain.ErrArchiveBusy) {
+			t.Errorf("Find at HTTP %d: %v; want domain.ErrArchiveBusy", status, err)
+		}
+		err := c.Verify(t.Context(), testItem(t, map[string]string{"a.webm": "video"}, "a.webm"))
+		if !errors.Is(err, ErrNotVerified) || errors.Is(err, domain.ErrArchiveBusy) {
+			t.Errorf("Verify at HTTP %d: %v; want only ErrNotVerified", status, err)
+		}
+	}
+}

@@ -417,7 +417,7 @@ func (r *liveRun) retry(ctx context.Context, step string, op func() error) error
 // or must not be asked for.
 func lasting(err error) bool {
 	return errors.Is(err, domain.ErrArchiveAccess) || errors.Is(err, domain.ErrArchiveRefused) ||
-		errors.Is(err, domain.ErrArchiveBusy)
+		errors.Is(err, domain.ErrArchiveBusy) && !errors.Is(err, domain.ErrLookupBusy)
 }
 
 // late reports that something that takes next would hold up the recording.

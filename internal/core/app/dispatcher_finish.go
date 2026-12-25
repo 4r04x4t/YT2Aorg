@@ -190,7 +190,12 @@ func (d *Dispatcher) waitForArchive(ctx context.Context, job, leased domain.Job,
 	}
 	cause := job.ErrorKind
 	job.ErrorKind = requeuedKind(leased, job.ErrorKind)
-	retryAt := d.now().Add(archiveBusyRecheck + d.jitter(d.backoffBase()))
+	wait := archiveBusyRecheck
+	// A stream is over before the hour is, and a look-up has waited for nothing yet.
+	if leased.Kind == domain.JobLive && errors.Is(failure, domain.ErrLookupBusy) {
+		wait = d.backoffBase()
+	}
+	retryAt := d.now().Add(wait + d.jitter(d.backoffBase()))
 	if err := d.deferJob(ctx, job, retryAt); err != nil {
 		return err
 	}

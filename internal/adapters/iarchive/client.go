@@ -42,7 +42,8 @@ var errTooManyRedirects = errors.New("stopped after 10 redirects")
 // when the server sends Retry-After.
 //
 // An upload has more patience with an overloaded archive: see BusyPatience.
-// Lookups never have it, so that they cannot hang for hours.
+// Lookups never have it, so that they cannot hang for hours; they give up with
+// domain.ErrArchiveBusy.
 type RetryPolicy struct {
 	// MaxAttempts is the total number of tries, at least 1. For an upload
 	// with BusyPatience it is the number of tries in a row that fail for
@@ -685,6 +686,12 @@ func (c *Client) waitAfter(ctx context.Context, req *http.Request, x exchange, s
 		// large file. One refusal in an outage does not mean anything.
 		if 2*state.refusals > state.failures {
 			failed.err = fmt.Errorf("%w: %w", domain.ErrArchiveRefused, failed.err)
+		}
+		// A look-up has no patience, but when the archive asked for fewer
+		// requests, giving up is not the video's fault. A bare 503 can be an
+		// outage and counts like any other failure.
+		if !upload && (failed.status == http.StatusTooManyRequests || failed.code == "SlowDown") {
+			failed.err = fmt.Errorf("%w: %w", domain.ErrLookupBusy, failed.err)
 		}
 		return 0, state.mark(fmt.Errorf("%s %s: giving up after %d attempts: %w",
 			req.Method, req.URL.Redacted(), state.tries, failed.err))

@@ -507,7 +507,7 @@ func TestBusyNoticeTellsEveryWaitWithoutKeys(t *testing.T) {
 
 // TestLookupsNeverWaitOutBusyArchive checks that only uploads are patient: a
 // lookup under a storm of 503 ends after MaxAttempts, however much patience
-// the policy has.
+// the policy has. It still says that the archive was busy.
 func TestLookupsNeverWaitOutBusyArchive(t *testing.T) {
 	policy := RetryPolicy{
 		MaxAttempts: 4, BaseDelay: time.Second, MaxDelay: 4 * time.Second,
@@ -543,8 +543,8 @@ func TestLookupsNeverWaitOutBusyArchive(t *testing.T) {
 			c, rec := newTestClient(t, h, WithRetry(policy), WithIdentifier(tt.identifier),
 				WithBusyNotice(func(BusyNotice) { noticed++ }))
 			err := tt.run(t.Context(), c)
-			if err == nil || errors.Is(err, domain.ErrArchiveBusy) || !strings.Contains(err.Error(), "503") {
-				t.Fatalf("err = %v, want the 503 without ErrArchiveBusy", err)
+			if !errors.Is(err, domain.ErrArchiveBusy) || !strings.Contains(err.Error(), "503") {
+				t.Fatalf("err = %v, want the 503 with ErrArchiveBusy", err)
 			}
 			if tt.wantHits > 1 && !strings.Contains(err.Error(), "giving up after 4 attempts") {
 				t.Errorf("error %q does not tell that the attempts ran out", err)

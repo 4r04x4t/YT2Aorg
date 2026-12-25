@@ -162,11 +162,13 @@ func expectedItem(ctx context.Context, item domain.Item) ([]expectedFile, error)
 }
 
 // notVerified describes why polling ended. answer is the last failed answer,
-// or nil when the last one could be read.
+// or nil when the last one could be read. Its text is quoted and not wrapped: a
+// busy answer to the last look does not make this domain.ErrArchiveBusy, after
+// which the job would send the upload again.
 func notVerified(id string, missing []string, cause, answer error) error {
 	err := fmt.Errorf("verify %s: %w: %s: %w", id, ErrNotVerified, strings.Join(missing, ", "), cause)
 	if answer != nil {
-		err = fmt.Errorf("%w (last answer: %w)", err, answer)
+		err = fmt.Errorf("%w (last answer: %v)", err, answer)
 	}
 	return err
 }

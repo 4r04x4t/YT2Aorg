@@ -21,6 +21,8 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   Spam verdicts that are already stored as blocked jobs hold the queue from the first start.
 - A file that archive.org has accepted is never sent again by itself. When it is still not listed after a day (a segment
   of a recording: after 12 hours), the job stops until you retry it.
+- When archive.org asks for fewer requests while a job only looks something up, the job waits for it without using
+  up an attempt. A recording goes on.
 - **Breaking:** `include_members_only` and `--include-members-only` no longer decide anything. Videos for members are
   skipped until an administrator chooses otherwise with `yt2aorg channels set <channel ID> --members-only …`.
 - **Breaking:** `yt2aorg channels add` for a channel that is already watched changes nothing. Scripts that used it to change
