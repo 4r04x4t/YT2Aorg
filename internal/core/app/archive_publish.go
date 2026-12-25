@@ -55,6 +55,11 @@ func (a *Archiver) publish(
 	if err != nil {
 		return res.fail(err)
 	}
+	if cause := opts.refusedInRun(); cause != nil {
+		release()
+		res.Status, res.Err = StatusBlocked, notAttempted(res.URL, cause).Err
+		return *res
+	}
 	plan, done := a.planUpload(ctx, res, opts, item.Files, existing, info)
 	if done {
 		release()
@@ -75,6 +80,7 @@ func (a *Archiver) publish(
 	if len(plan.files) > 0 {
 		a.noteSending(opts)
 		err = a.upload(ctx, item, plan)
+		opts.noteRefusal(err) // before release, so that a waiting upload sees it
 	}
 	release()
 	video := originOf(a.Items, info, opts)

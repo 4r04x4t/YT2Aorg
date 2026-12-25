@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/4r04x4t/YT2Aorg/internal/core/access"
@@ -170,6 +171,9 @@ type Options struct {
 	// approach, when set, is called before the site of the video is contacted. Its
 	// error ends the video.
 	approach func(ctx context.Context) error
+	// refusal, when set, holds the refusal of an upload that a video of the same
+	// run met. No other video of the run sends anything after it.
+	refusal *atomic.Pointer[error]
 	// probed is the metadata of the video when it was read a moment ago.
 	probed *probedInfo
 	// again looks at the video's own item without searching for others.

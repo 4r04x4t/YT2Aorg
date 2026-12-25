@@ -51,7 +51,7 @@ func (a *Archiver) runAll(
 
 // runJobs processes jobs with a.Workers workers (at least one) and returns
 // the results in job order. A bot check stops new work, and so does a refusal
-// by the Internet Archive that every later video would meet: videos not yet
+// by the Internet Archive that every later video would meet, or a refused upload: videos not yet
 // started are reported as blocked, unless they are archived already. blocked is
 // such a reason when the run begins with it. A failing Pause (cancelled context)
 // stops new work and is returned.
@@ -148,6 +148,33 @@ func (a *Archiver) planFromListing(jobs []job, opts Options) (planned int) {
 	return planned
 }
 
+// refusalOf returns the refusal of an upload that err reports, or nil.
+func refusalOf(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrArchiveSpam): // it wraps ErrArchiveRefused
+		return domain.ErrArchiveSpam
+	case errors.Is(err, domain.ErrArchiveRefused):
+		return domain.ErrArchiveRefused
+	}
+	return nil
+}
+
+func (o Options) noteRefusal(err error) {
+	if cause := refusalOf(err); cause != nil && o.refusal != nil {
+		o.refusal.CompareAndSwap(nil, &cause)
+	}
+}
+
+func (o Options) refusedInRun() error {
+	if o.refusal == nil {
+		return nil
+	}
+	if cause := o.refusal.Load(); cause != nil {
+		return *cause
+	}
+	return nil
+}
+
 // run is the shared state of one runJobs call.
 type run struct {
 	a        *Archiver
@@ -155,6 +182,7 @@ type run struct {
 	opts     Options
 	results  []*Result
 	blocked  atomic.Pointer[error] // why videos not yet started are left out
+	refusal  atomic.Pointer[error] // see Options.refusal
 	stopErr  error
 	stopOnce sync.Once
 	stopped  chan struct{}
@@ -189,7 +217,7 @@ func (r *run) work(ctx context.Context, queue <-chan int) {
 			continue // the user stopped the run before this video began
 		}
 		v := &visit{run: r, first: !contacted}
-		opts.approach = v.approach
+		opts.approach, opts.refusal = v.approach, &r.refusal
 		res := r.a.archiveOne(ctx, r.jobs[i].entry, opts)
 		contacted = contacted || v.contacted
 		switch {
@@ -277,6 +305,9 @@ func (r *run) end(res Result, begun bool) error {
 		return domain.ErrArchiveKeys
 	case errors.Is(res.Err, domain.ErrDiskFull):
 		return domain.ErrDiskFull
+	case refusalOf(res.Err) != nil:
+		// Sending more after a refusal can make it worse.
+		return refusalOf(res.Err)
 	case errors.Is(res.Err, errCreateRefused):
 		r.refusals++
 		if !r.uploaded && (r.active == 0 || r.refusals > 1) {
