@@ -468,6 +468,9 @@ func useRealTunnel(t *testing.T, peer *ovpntest.Peer) {
 		t.Errorf("%d packets went beside the tunnel", packets)
 	}
 	checkNothingIsLeft(t, *noted)
+	if len(*noted) < 2 {
+		t.Errorf("%d starts of openvpn", len(*noted))
+	}
 }
 
 // checkNothingIsLeft looks for devices and processes.
@@ -481,9 +484,6 @@ func checkNothingIsLeft(t *testing.T, noted []*exec.Cmd) {
 		if cmd.ProcessState == nil {
 			t.Errorf("openvpn still runs: %d", cmd.Process.Pid)
 		}
-	}
-	if len(noted) < 2 {
-		t.Errorf("%d starts of openvpn", len(noted))
 	}
 }
 
@@ -511,6 +511,35 @@ func losesItsServer(t *testing.T, v *VPN, peer *ovpntest.Peer) {
 			t.Fatalf("after its return: %q, %v", text, err)
 		}
 	}
+}
+
+// TestOpenVPNEndsWithTheProgram: when this program is killed, the kernel closes its end of
+// the management connection, and the real openvpn ends by itself.
+func TestOpenVPNEndsWithTheProgram(t *testing.T) {
+	isolated(t, asRoot, func(t *testing.T) {
+		if reason := ovpntest.Available(); reason != "" {
+			t.Skip(reason)
+		}
+		setting(t, "ipv4/conf/all/rp_filter", "0")
+		opts, noted := realOptions((&ovpntest.Peer{Sites: map[string]string{"media.test:80": newSite(t)}}).Start(t)), &[]*exec.Cmd{}
+		opts.system = noting{noted: noted}
+		v, err := New(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened, problem := v.open(t.Context(), 0)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		child := opened.(*link).child
+		_ = child.talk.conn.Close()
+		select {
+		case <-child.ended:
+		case <-time.After(5 * time.Second):
+			t.Error("openvpn lives on")
+		}
+		checkNothingIsLeft(t, *noted)
+	})
 }
 
 // TestRealMistakes shows what an owner sees of the usual ones.

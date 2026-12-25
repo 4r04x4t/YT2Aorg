@@ -108,6 +108,18 @@ remote "vpn.example" "443" "tcp"
 	}
 }
 
+// TestCiphers: some files name a level of security, or a cipher that may be missing.
+func TestCiphers(t *testing.T) {
+	t.Parallel()
+	p, err := parse(smallest+"tls-cipher \"DEFAULT:@SECLEVEL=0\"\ndata-ciphers ?CHACHA20-POLY1305:AES-256-GCM\n", noFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.settings(0); !strings.Contains(got, "tls-cipher \"DEFAULT:@SECLEVEL=0\"\ndata-ciphers \"?CHACHA20-POLY1305:AES-256-GCM\"\n") {
+		t.Errorf("openvpn gets\n%s", got)
+	}
+}
+
 func TestServersInBlocks(t *testing.T) {
 	t.Parallel()
 	p, err := parse(smallest+"<connection>\nremote a.example 1\nproto udp\nconnect-timeout 3\nexplicit-exit-notify 2\n</connection>\n"+

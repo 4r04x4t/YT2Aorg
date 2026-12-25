@@ -56,7 +56,7 @@ type rule struct {
 var (
 	portText = regexp.MustCompile(`^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$`)
 	number   = regexp.MustCompile(`^[0-9]{1,10}$`)
-	word     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:_+?-]*$`)
+	word     = regexp.MustCompile(`^[A-Za-z0-9?][A-Za-z0-9.:_+?@=!-]*$`)
 	anything = regexp.MustCompile(`^[\x20-\x7e]+$`)
 	hostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 	protocol = regexp.MustCompile(`^(udp|tcp|tcp-client)$|^(udp|tcp)[46]$|^tcp[46]-client$`)
