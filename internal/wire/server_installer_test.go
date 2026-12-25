@@ -374,6 +374,27 @@ func TestRollbackReturnsToTheVersionBefore(t *testing.T) {
 	assertInOrder(t, box.calls(), "systemctl stop", "systemctl daemon-reload", "systemctl start")
 }
 
+// The first versions had none of the commands that the installer uses.
+func TestAVersionWithoutTheseCommandsCanBeUpdatedAndComeBack(t *testing.T) {
+	t.Parallel()
+
+	box := newCareSandbox(t)
+	box.makeBundleOf("0.1.0", strings.Replace(box.program("0.1.0"), "\n[", "\n[ \"$1\" != server ] || exit 1\n[", 1))
+	box.mustInstall("--no-setup")
+	box.queue(oneJob, runsUpload)
+	box.makeBundle("2.0.0")
+	if out, code := box.install(); code != 1 || !strings.Contains(out, "uploads: 1") {
+		t.Errorf("the new program does not look into the queue: code=%d\n%s", code, out)
+	}
+	box.mustInstall("--interrupt")
+	for _, version := range []string{"0.1.0", "2.0.0"} {
+		out, code := box.helper("--rollback", "--interrupt")
+		if code != 0 || !strings.Contains(box.read("usr/local/bin/yt2aorg"), asProgram+"="+version) {
+			t.Fatalf("back to %s: code=%d\n%s", version, code, out)
+		}
+	}
+}
+
 // An older program cannot read the new job list. What it would forget has to be said.
 func TestRollbackToAnOlderJobListAsksFirst(t *testing.T) {
 	t.Parallel()
@@ -398,10 +419,16 @@ func TestRollbackToAnOlderJobListAsksFirst(t *testing.T) {
 		!strings.Contains(box.read("usr/local/bin/yt2aorg"), asProgram+"=2.0.0") || strings.Contains(box.calls(), "systemctl stop") {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
-	out, code = box.sh(box.path("usr/local/sbin/yt2aorg-server"), "--rollback", "--forget-newer-jobs")
-	// The refused attempt has made a backup of its own, which is the newest now.
-	if code != 0 {
+	out, code = box.helper("--rollback", "--forget-newer-jobs")
+	if code != 0 || !strings.Contains(box.read("usr/local/bin/yt2aorg"), asProgram+"=1.0.0") {
 		t.Fatalf("code=%d\n%s", code, out)
+	}
+	if now := box.overview(careHome + "/jobs.sqlite"); now.Format != 4 || now.Jobs[domain.JobFailed] != 2 {
+		t.Errorf("the old job list is not back: %+v", now)
+	}
+	// And back to where it began, although the old program knows no format 15.
+	if out, code := box.helper("--rollback", "--forget-newer-jobs"); code != 0 || box.overview(careHome+"/jobs.sqlite").Format == 4 {
+		t.Errorf("forth again: code=%d\n%s", code, out)
 	}
 }
 

@@ -1096,32 +1096,42 @@ collect_parts() {
 
 # rollback goes back to the state before the last update.
 rollback() {
-	target=$(list_backups | head -n 1)
-	[ -n "$target" ] || die "there is no backup in $backup_root. The installer makes one before each update of the service"
-	target="$backup_root/$target"
-	[ -f "$target/$NAME" ] || die "$target holds no program, so there is nothing to go back to"
-	care_available || die "$bin_dir/$NAME does not start or is too old for this. By hand: stop the service, copy $target/$NAME to $bin_dir, and start the service"
+	target=""
+	for saved in $(list_backups); do
+		[ -f "$backup_root/$saved/$NAME" ] || continue
+		cmp -s "$backup_root/$saved/$NAME" "$bin_dir/$NAME" || { target="$backup_root/$saved" && break; }
+	done
+	[ -n "$target" ] || die "there is no backup of another version in $backup_root. The installer makes one before each update of the service"
+	new_binary="$bin_dir/.$NAME.new"
+	cp "$target/$NAME" "$new_binary"
+	chmod 0755 "$new_binary"
+	# One of the two can do this work. Very old versions cannot.
+	care_available || program="$new_binary"
+	care_available || die "neither the installed program nor the saved one can do this. By hand: stop the service, copy $target/$NAME to $bin_dir, and start the service"
 	say "going back to $(cat "$target/version" 2>/dev/null || echo "an earlier version"), saved in ${target##*/}"
 	if [ "$dry_run" -eq 1 ]; then
 		say "dry run: nothing was changed"
 		return
 	fi
 	settle "Nothing was changed. Run the same command again"
+	save_queue "$tmp_dir" || die "the job list cannot be read (see above); nothing was changed"
+	forgets=0
+	if [ -f "$target/jobs.sqlite" ] && ! grep -qx "$(sed -n '/^format /p' "$tmp_dir/format")" "$target/format"; then
+		confirm_forgetting
+		forgets=1
+	fi
 	save_state "nothing was changed"
-	new_format=$(sed -n 's/^format //p' "$state_saved/format")
-	if [ ! -f "$target/jobs.sqlite" ] || [ "$new_format" = "$(sed -n 's/^format //p' "$target/format")" ]; then
+	if [ "$forgets" -eq 0 ]; then
 		say "both versions read the same job list, so it stays as it is"
 		service_stopped=1
 		control_service stop
 	else
-		confirm_forgetting
 		service_stopped=1
 		control_service stop
 		run_program server restore - <"$target/jobs.sqlite" || die "the old job list was not put back (see above), so the newer version goes on"
 	fi
-	cp "$target/$NAME" "$bin_dir/.$NAME.new"
-	chmod 0755 "$bin_dir/.$NAME.new"
-	mv -f "$bin_dir/.$NAME.new" "$bin_dir/$NAME"
+	mv -f "$new_binary" "$bin_dir/$NAME"
+	program=""
 	[ ! -f "$target/definition" ] || cp "$target/definition" "$definition"
 	! has_systemd || systemctl daemon-reload
 	service_stopped=0
