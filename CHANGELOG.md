@@ -7,8 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No version has been released yet. Do you run an older build of `main`? Then the first entries under *Changed* matter
-to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
+## [0.1.1] - 2026-12-25
 
 ### Changed
 
@@ -484,4 +483,5 @@ Bot, tools and installers:
   source sends only the public part of an address to archive.org.
 - The job database, the keys, the RAM disk directory and the state of the web interface are readable only by their owner.
 
-[Unreleased]: https://github.com/4r04x4t/YT2Aorg/commits/main
+[Unreleased]: https://github.com/4r04x4t/YT2Aorg/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/4r04x4t/YT2Aorg/releases/tag/v0.1.1
