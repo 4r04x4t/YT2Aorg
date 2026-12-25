@@ -40,6 +40,9 @@ begins anew. Nothing is archived twice.
   needs a confirmation.
 - **`yt2aorg channels add` no longer changes a channel that is already watched.** Use `yt2aorg channels set` in your
   scripts.
+- **An upload that archive.org refused as spam stops all uploads** until you decide about it, also one that is stored
+  from before. Live streams are still recorded and wait on the disk. `yt2aorg jobs list` names the upload; see [what to
+  do](server.md#archiveorg-takes-an-upload-for-spam).
 - Comments and the chat of streams stay off until you [turn them on](../user/comments-and-chat.md).
 
 Your `config.yaml` works as it is. The [changelog](../../CHANGELOG.md) has the whole list.

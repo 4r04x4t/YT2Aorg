@@ -229,6 +229,11 @@ are put **on hold** instead of failing one after the other. The message of the j
 administrator has to do, and `/queue` shows it to everybody. Afterwards all jobs continue by themselves; nobody
 has to retry.
 
+When archive.org's spam check refuses an upload, nothing is sent there until an administrator decides. Live streams are
+still recorded and wait on the server's disk. The administrators get a message with the refused upload, what waits, how
+much room is left and the commands, another one before the room runs out, and one when uploads go on; `/queue` shows the
+same. See [archive.org takes an upload for spam](../deploy/server.md#archiveorg-takes-an-upload-for-spam).
+
 A server that is updated or restarted during a pause tells the chats that do not know about it yet.
 
 ## Commands

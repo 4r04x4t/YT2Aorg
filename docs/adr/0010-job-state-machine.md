@@ -53,6 +53,11 @@ lease.
   and only the user of that job gets a message. The hold is not stored: a restart ends it. Live jobs are leased during a
   hold, because a stream that is not recorded now is lost. So are, while the disk is full, the jobs whose video is
   on it already (ADR-0019): nothing else would make room again.
+- A spam verdict of archive.org holds all uploads, because every further one can make it worse. Unlike the hold above it
+  is stored (`refused_uploads.holds`, or the blocked job), so a restart keeps it, and commands on the same data respect
+  it. No video job starts, and one that was already running waits as `uploads_held` without using up an attempt. Streams
+  are recorded, and their segments wait on the disk ([ADR-0013](0013-live-recording-pipeline.md)). Only the owner lifts
+  it, with a retry or cancel of the job or the item.
 - A refused collection concerns the videos for this collection only. The job that meets the refusal is blocked, and the
   others wait before anything is downloaded (`QueueHold.enterCollection`): a mistyped name must not cost the download of
   a whole channel. One of them tries again after 6 hours. They also go on when the server starts, when the keys are new,

@@ -212,6 +212,11 @@ problems of the server, so they stop all video workers instead of failing one jo
 command line and the bot explain it in the user's language (`locales/<lang>.problems.json`). A job
 that goes back to the queue for a minute or more updates its message in the chat.
 
+A spam verdict of archive.org is another hold, and the job store keeps it (`ports.UploadHolds`). `iarchive.Client` sends
+nothing meanwhile, whoever asks, while streams are still recorded ([ADR-0013](adr/0013-live-recording-pipeline.md)).
+`app.HoldDesk` describes it for every interface, and `app.HoldWatch` tells the administrators and warns before the disk
+is full.
+
 What yt-dlp leaves out of a successful call, such as a subtitle that cannot be fetched, is an
 `EventWarning` of `archive` and a warning in the log of `serve`, `jobs add` and `channels add`.
 Requests to video sites that YT2Aorg makes itself, the channel feeds and the chat images, use the

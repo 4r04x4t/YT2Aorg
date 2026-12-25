@@ -144,8 +144,44 @@ retries such a job once when the stream is over; the recorder then takes the res
 `jobs add` and the bot name the job ([ADR-0014](0014-interrupted-upload-recovery.md)). The queue never deletes a
 job whose footage is not uploaded.
 
+**A hold of the uploads.** When the spam check of archive.org refuses an upload, every further one of the account can
+make it worse, so nothing is sent until the owner decides ([ADR-0010](0010-job-state-machine.md)). A stream does not
+wait for that decision: what is not recorded now is lost for good.
+
+- The job store hands out streams during a hold, and only streams. A recording asks before every upload whether one is
+  held (`ports.UploadHolds`). If so, or if nobody can tell, the segment goes to the `held` directory like one whose
+  upload has failed, and archive.org is not asked anything about it. The archive's client asks as well, before every try
+  and before the last bytes of a file, so an upload that is under way when the hold begins does not complete either.
+  archive.org stores nothing without the last byte, and the file is sent from its beginning later.
+- A kept segment counts as progress, like an uploaded one otherwise. A long hold with some interruptions would use up
+  the attempts.
+- After the hold a running recording uploads what waits together with its next segment, in stream order. The ledger and
+  the look before each upload, which exist for every recording, make sure that nothing is sent twice.
+- A stream that ends during the hold gets its description, its thumbnail and its chat pages at once, because the site
+  may have deleted the video when the hold is over. Then its job is put back as `uploads_held` without using up an
+  attempt and frees its worker. The job store hands it out only after the hold, and then to a worker for videos:
+  uploading many recordings can take days, and the workers for streams must be free for the next stream.
+- The refused upload can be a segment of the stream itself. The recording goes on, and its job ends as blocked with the
+  verdict. Only the owner's retry sends the rest, also while the stream still runs (`jobs retry <item>`). When the owner
+  goes on without this item (`jobs cancel <item>`), the job ends as `archive_refused`, because a second spam verdict
+  would hold the uploads again.
+- The limits of the disk hold as before, and no upload makes room now. So recordings that are over count for `max_work`
+  although no job claims their room any more, and a stream without room does not wait in silence for others: its job is
+  `held_no_room`, says so, and looks again every minute. When the disk is full, that look asks nobody. It also does not
+  go on with a cut-off segment as it does otherwise, because each try would take a little more of `reserve`. Nothing
+  that waits is ever deleted.
+- `app.HoldWatch` looks every minute. It tells the administrators that a hold has begun, that the room is enough for
+  less than 12 hours or is below 10 GB, that it is used up, and that uploads go on. The estimate uses the rate of the
+  streams that are recorded now.
+
+A past broadcast that Twitch keeps is a video, not a recording. It is not handed over to a video job during a hold when
+there is a recording already, and jobs for past broadcasts wait like all videos.
+
 ## Rejected alternatives
 
+- *Holding streams as well, as the first version of the spam hold did*: the footage is lost, and a decision of
+  archive.org's staff takes days.
+- *Letting recordings upload during a hold*: each upload can make the verdict on the account worse.
 - *One combined format (`-f b`)*: YouTube has none from the beginning, and it lowers the quality.
 - *Letting yt-dlp write both formats to files*: needs room for the whole stream, twice while merging.
 - *Named pipes or FIFOs*: not portable; the loopback input runs in the tests on every system.

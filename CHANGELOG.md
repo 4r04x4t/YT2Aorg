@@ -16,9 +16,14 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
   that is only `yt2aorg jobs list`, and saves a checked copy next to it, for example `jobs.sqlite.v4.bak`. An older program
   cannot open the new format. Never use both on the same data, and upgrade only while no upload runs.
 - An upload that archive.org has refused is not sent again by anything but `yt2aorg jobs retry` or a retry button: not by
-  adding the link again, a watched channel or `yt2aorg archive`. While its spam check has refused one, no job starts and a
-  batch run sends nothing more; `yt2aorg jobs retry` or `jobs cancel` with the job ID or the item identifier lifts that.
-  Spam verdicts that are already stored as blocked jobs hold the queue from the first start.
+  adding the link again, a watched channel or `yt2aorg archive`. While its spam check has refused one, nothing at all is
+  sent to archive.org, by the server or by a command, and no video job starts; `yt2aorg jobs retry` or `jobs cancel`
+  with the job ID or the item identifier lifts that. An upload that is under way at that moment is stopped before its
+  last bytes and repeated afterwards. Spam verdicts that are already stored as blocked jobs hold the uploads from the
+  first start.
+- Live streams are recorded also while a spam verdict holds the uploads, and new ones start. Their segments wait on the
+  disk, over restarts too, and are uploaded in order, once, when you have decided. `reserve` and `max_work` still hold;
+  nothing unsent is deleted.
 - A file that archive.org has accepted is never sent again by itself. When it is still not listed after a day (a segment
   of a recording: after 12 hours), the job stops until you retry it.
 - The same holds for a file that archive.org got whole while its answer was lost, because the server was killed or the
@@ -129,6 +134,10 @@ to you, and [Upgrading a server](docs/deploy/upgrade.md) shows the way.
 
 ### Added
 
+- `yt2aorg jobs list`, the web interface and the bot say in English and Hungarian that uploads are held after a spam
+  verdict: which upload was refused, what archive.org answered, what waits on the disk, how much room is left and for
+  how many hours, and how to decide. The bot tells the administrators when that begins and ends, and warns when the room
+  gets less than 12 hours or 10 GB and when it is used up.
 Archiving:
 
 - `yt2aorg archive <url>...` archives videos, playlists and channels from any site yt-dlp supports to the Internet Archive in

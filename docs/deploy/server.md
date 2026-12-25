@@ -68,7 +68,8 @@ instead.
 
 A full disk is no missing part. With less free space than `reserve` the server starts, and the queue is on
 hold until there is room; videos that are downloaded already are still uploaded. The queue is also on hold
-while archive.org rejects the keys or the cookies file cannot be used. The web interface and the bot say so.
+while archive.org rejects the keys or the cookies file cannot be used, and [after a spam
+verdict](#archiveorg-takes-an-upload-for-spam). The web interface and the bot say so.
 
 The first lines say whether Telegram is on, where the web interface is, how to log in and which commands add
 work.
@@ -358,6 +359,33 @@ the file in the item yet, it first waits for archive.org to list it, up to 24 ho
 These waits do not count as attempts. `yt2aorg jobs show <id>` shows the reason and the next run, and
 the message of a job in Telegram says until when it is paused and why. Rejected keys do not stop live
 recordings, because a recording can be uploaded later; without the cookies file no new one can start.
+
+### archive.org takes an upload for spam
+
+When the spam check of archive.org refuses an upload, every further one of your account can make that worse. The server
+then sends nothing at all until you decide, and starts no video job. **Live streams are still recorded**, also those
+that begin now, because nobody could fetch them later. Their files wait in the work directory, also over a restart, and
+are never deleted unsent.
+
+`yt2aorg jobs list`, the overview of the web interface and `/queue` name the refused upload, what waits, how much room
+is left and for about how many hours. The administrators also get a Telegram message when it begins, when the room gets
+less than 12 hours or 10 GB, when it is used up, and when uploads go on. The log has the same (`uploads to archive.org
+are held`).
+
+1. Send archive.org's answer to info@archive.org and ask them to allow the upload. `yt2aorg jobs show <id>` prints it.
+2. When they have allowed it:
+
+   ```bash
+   yt2aorg jobs retry <id>     # the job ID, or the item identifier that the list names
+   ```
+
+   To go on without this upload: `yt2aorg jobs cancel <id>`.
+
+Everything that waits is then uploaded by itself: a stream that is over at once, one that is still recorded together
+with its next segment, at most 45 minutes later.
+
+When the room is used up first, streams stop being recorded, and their jobs say `held_no_room`. Free disk space;
+recording goes on within a minute.
 
 ## M1 release verification (owner)
 

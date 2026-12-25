@@ -174,6 +174,7 @@ fájl elérési útját. Bejelentkezés helyett egy másik címet adó `proxy` i
 | „A kiszolgáló nem tudta bejelentkeztetni” | Gyakran megtelt a lemez | Szabadítson fel helyet; az okot a kiszolgáló naplója nevezi meg |
 | A `web login` szerint nem fut kiszolgáló | A kiszolgáló leállt, vagy másik felhasználó alatt fut | Indítsa el, vagy futtassa az üzenetben látható parancsot |
 | A kiszolgáló újraindult, és az oldal eltűnt | A `yt2aorg serve` véget ér, ha bezárják az ablakát | Telepítse szolgáltatásként (1. lépés); ekkor magától elindul |
+| „Az archive.org elutasított egy feltöltést: semmi sem megy oda, amíg Ön nem dönt” | A spamszűrő döntése mindent visszatart. Az élő adások felvétele folytatódik, és a felvételek a lemezen várakoznak | Kövesse [ezeket a lépéseket](../deploy/server.md#archiveorg-takes-an-upload-for-spam) (angolul). Az oldal megnevezi a feltöltést, a várakozó fájlokat és a parancsokat, és figyelmeztet, mielőtt betelne a lemez |
 | „Megtelt a kiszolgáló lemeze” | A várólista vár, de a már letöltött videók feltöltése folytatódik | Szabadítson fel helyet, vagy [használjon másik lemezt a letöltésekhez](../deploy/server.md#downloads-on-another-disk) (angolul) |
 | Eltűntek a kulcsok, a várólista és a csatornák | A szolgáltatásnak saját mappája van | Lásd [a következő részt](#kezi-inditas-utan) |
 

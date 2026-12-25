@@ -214,6 +214,11 @@ of the waiting segments are checked every ten seconds. When a limit is reached, 
 the recorded segments stay on disk, and the next attempt uploads them before it continues. Without
 `max_work`, a long archive.org outage can fill the disk up to `reserve`.
 
+While uploads are held after a [spam verdict](deploy/server.md#archiveorg-takes-an-upload-for-spam), streams are still
+recorded and nothing makes room. Then the recordings of streams that are over count for `max_work` as well. When a limit
+is reached, streams are not recorded until there is room, and nothing that waits is deleted. The server warns before
+that.
+
 The data-cap usage file persists across restarts. Missing fields, invalid or future periods, and
 negative byte counts are reported as errors rather than treated as available budget. Correct clock
 problems and reconcile the usage file rather than deleting it to clear an error. Transfer estimates

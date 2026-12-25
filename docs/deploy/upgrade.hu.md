@@ -42,6 +42,10 @@ letöltés elölről kezdődik. Semmi sem kerül fel kétszer.
   megerősítés kell.
 - **A `yt2aorg channels add` már nem módosítja azt a csatornát, amelyet a kiszolgáló figyel.** A parancsfájljaiban a
   `yt2aorg channels set` parancsot használja.
+- **Ha az archive.org spamnek minősít egy feltöltést, minden feltöltés áll**, amíg Ön nem dönt róla; ez a frissítés
+  előtt eltárolt elutasításra is igaz. Az élő adások felvétele folytatódik, és a felvételek a lemezen várakoznak. A
+  `yt2aorg jobs list` megnevezi a feltöltést; a [teendők](server.md#archiveorg-takes-an-upload-for-spam) angolul
+  olvashatók.
 - A hozzászólások és az adások csevegése továbbra is csak akkor kerül az elembe, ha
   [bekapcsolja](../user/comments-and-chat.md) (angolul).
 

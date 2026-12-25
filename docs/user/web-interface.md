@@ -167,6 +167,7 @@ where `config.yaml` says, the server starts all the same, and the setup page nam
 | "The server could not log you in" | Often the disk is full | Free up space; the log of the server names the reason |
 | `web login` says that no server is running | The server has stopped, or it runs for another user | Start it, or use the command that the message shows |
 | The server was restarted and the page is gone | `yt2aorg serve` ends when its window is closed | Install it as a service (step 1); then it starts by itself |
+| "archive.org refused an upload: nothing is sent until you decide" | Its spam check holds everything back. Live streams are still recorded and wait on the disk | Follow [these steps](../deploy/server.md#archiveorg-takes-an-upload-for-spam). The page names the upload, what waits and the commands, and warns before the disk is full |
 | "The disk of the server is full" | The queue waits, and videos that are downloaded already are still uploaded | Free up space, or [download to another disk](../deploy/server.md#downloads-on-another-disk) |
 | Keys, queue and channels are gone | The service has its own folder | See [the next section](#from-a-server-started-by-hand-to-a-service) |
 
