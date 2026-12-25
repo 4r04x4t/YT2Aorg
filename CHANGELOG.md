@@ -258,6 +258,18 @@ Installation:
   ([guide](docs/deploy/colab.md)).
 - A [guide for upgrading a server](docs/deploy/upgrade.md) from an older version, also [in Hungarian](docs/deploy/upgrade.hu.md).
 
+Routes to video sites:
+
+- `routes` in `config.yaml` names several proxies (`http`, `https`, `socks5`, `socks5h`) and an order. Everything that goes to a
+  video site takes the first one that works, for `serve`, live recordings, `archive`, `jobs run` and all look-ups. When none
+  works, downloads wait with the reason; they connect directly only if `direct` is in the list. The proxy looks up the names.
+  Uploads, archive.org, Telegram and updates never use a route. The setting `proxy` works as before.
+- After a bot check only that route rests for the site, and the videos go on through the next one after the ordinary pause.
+- `yt2aorg routes` shows the routes, `routes test` tells whether they work, how fast they are and which address sites see, and
+  `routes on` and `routes off` switch them. `--route` limits a command to one. The web interface has a page for them under
+  *Settings*, the bot has `/routes`, and `yt2aorg check` looks at them.
+- On Google Colab every proxy and route is refused, because Google's rules forbid them there.
+
 ### Fixed
 
 Uploads and the queue:

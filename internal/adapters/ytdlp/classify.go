@@ -232,6 +232,10 @@ func message(stderr string, red redactor) string {
 
 var cookieHeader = regexp.MustCompile(`(?i)((?:set-)?cookie:\s*)[^\r\n]*`)
 
+// routeLogin is the login of a loopback proxy in front of a route. It ends with the run, but
+// nobody has to see it before.
+var routeLogin = regexp.MustCompile(`(http://)[0-9a-f]{32}:[0-9a-f]{32}@`)
+
 // redactor removes proxy credentials and cookie values from text.
 type redactor struct {
 	secrets []string
@@ -259,5 +263,6 @@ func (r redactor) redact(s string) string {
 	for _, secret := range r.secrets {
 		s = strings.ReplaceAll(s, secret, "****")
 	}
+	s = routeLogin.ReplaceAllString(s, "${1}****@")
 	return cookieHeader.ReplaceAllString(s, "${1}****")
 }

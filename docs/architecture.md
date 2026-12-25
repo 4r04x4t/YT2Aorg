@@ -193,8 +193,15 @@ dispatcher per video worker (`threads.downloads`) and one per live worker (`thre
 stream can run for days. Failed jobs receive exponential backoff and a jittered retry time. A bot check is
 answered once per job with a fitting stored login (`access.Guard`,
 [ADR-0018](adr/0018-login-sessions-and-access.md)). When that does not help, the site is paused and the next
-attempt gets a longer delay between its requests. `ports.BotCheckRecovery` is the place for a proxy pool;
-nothing implements it yet.
+attempt gets a longer delay between its requests. With routes, only the route rests while another one is left.
+`ports.BotCheckRecovery` is unused.
+
+`route.Gate` (`internal/core/route`, [ADR-0023](adr/0023-network-routes.md)) is the only place that permits the use of a
+route, and `route.Allowed` is its whole policy. `ytdlp.Runner` asks it before every run and gives yt-dlp the address of
+a loopback proxy (`routefront`) that ends with the run; the program's own requests to video sites use `Gate.Transport`.
+`routeproxy` connects through the owner's proxies. `domain.RouteTicket` keeps a video on one route. Uploads and the other
+services have HTTP clients of their own, which do not know the gate. `wire/routes.go` builds the one gate of the process
+and refuses every proxy on Google Colab.
 
 `app.PauseNotices` is shared by the dispatchers and the observer. It tells every chat with waiting jobs
 once that a site is paused, through `ports.PauseNotifier`, and that the queue goes on when the first
@@ -215,7 +222,7 @@ that goes back to the queue for a minute or more updates its message in the chat
 What yt-dlp leaves out of a successful call, such as a subtitle that cannot be fetched, is an
 `EventWarning` of `archive` and a warning in the log of `serve`, `jobs add` and `channels add`.
 Requests to video sites that YT2Aorg makes itself, the channel feeds and the chat images, use the
-configured proxy like yt-dlp does.
+configured proxy or the routes like yt-dlp does.
 
 `app.Observer` reads the persistent channel registry, conditional `ports.ChannelFeed` results and
 yt-dlp section backfills. It records public video observations before queuing, applies interval or

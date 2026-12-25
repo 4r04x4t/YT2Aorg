@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -69,7 +70,9 @@ type site struct {
 	pages map[string]http.HandlerFunc
 	// onMedia is called for each request of a media file.
 	onMedia func(id string)
-	log     []string
+	// suspects are the addresses that YouTube takes for a robot.
+	suspects map[string]bool
+	log      []string
 }
 
 // channel is a YouTube channel.
@@ -166,7 +169,12 @@ func (s *site) servePage(w http.ResponseWriter, r *http.Request) {
 func (s *site) serveYouTube(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/journeys/video/"):
-		s.servePlayer(w, strings.TrimPrefix(r.URL.Path, "/journeys/video/"))
+		if id := strings.TrimPrefix(r.URL.Path, "/journeys/video/"); s.suspicious(r) {
+			s.note("GET metadata of %s by a suspect", id)
+			_ = json.NewEncoder(w).Encode(map[string]any{"problem": robot})
+		} else {
+			s.servePlayer(w, id)
+		}
 	case r.URL.Path == "/journeys/tab":
 		s.serveTab(w, r.URL.Query().Get("channel"), r.URL.Query().Get("tab"))
 	case strings.HasPrefix(r.URL.Path, "/journeys/subtitle/"):
@@ -180,6 +188,13 @@ func (s *site) serveYouTube(w http.ResponseWriter, r *http.Request) {
 		s.note("%s %s%s -> 404", r.Method, r.Host, r.URL.Path)
 		http.NotFound(w, r)
 	}
+}
+
+func (s *site) suspicious(r *http.Request) bool {
+	from, _, _ := net.SplitHostPort(r.RemoteAddr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.suspects[from]
 }
 
 // servePlayer answers the plugin with a yt-dlp info document.

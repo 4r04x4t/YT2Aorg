@@ -28,6 +28,9 @@ type Proxy struct {
 	// Sites maps a host and port, as a program asks for it, to an address on this
 	// computer. Everything else is refused.
 	Sites map[string]string
+	// From, when set, is the address of this computer from which it asks the sites, so
+	// that a site can tell its visitors apart.
+	From string
 	// TLS is the certificate of an https proxy.
 	TLS *tls.Config
 
@@ -129,7 +132,7 @@ func (p *Proxy) serve(conn net.Conn) {
 			continue
 		}
 		p.note(request.Host)
-		site, err := net.Dial("tcp", p.Sites[request.Host]) //nolint:noctx // a test
+		site, err := p.dial(request.Host)
 		if err != nil {
 			_, _ = io.WriteString(conn, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 			continue
@@ -138,6 +141,15 @@ func (p *Proxy) serve(conn net.Conn) {
 		p.join(conn, reader, site)
 		return
 	}
+}
+
+// dial connects to the site behind a target; an unknown one is refused.
+func (p *Proxy) dial(target string) (net.Conn, error) {
+	dialer := &net.Dialer{}
+	if p.From != "" {
+		dialer.LocalAddr = &net.TCPAddr{IP: net.ParseIP(p.From)}
+	}
+	return dialer.Dial("tcp", p.Sites[target]) //nolint:noctx // a test
 }
 
 func (p *Proxy) forward(conn net.Conn, request *http.Request) (goOn bool) {
@@ -196,7 +208,7 @@ func (p *Proxy) socks(conn net.Conn) {
 		return
 	}
 	p.note(target)
-	site, err := net.Dial("tcp", p.Sites[target]) //nolint:noctx // a test
+	site, err := p.dial(target)
 	if err != nil {
 		_, _ = conn.Write([]byte{5, 4, 0, 1, 0, 0, 0, 0, 0, 0})
 		return

@@ -37,18 +37,26 @@ func (b *Bot) handleCommand(
 		return b.commandRetry(ctx, user, update, lang, parts)
 	case "/cancel":
 		return b.commandCancel(ctx, user, update, lang, parts)
-	case "/stats":
-		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandStats)
 	case "/lang":
 		return b.commandLanguage(ctx, user, update.ChatID, lang, parts)
 	case "/web":
 		return b.commandWeb(ctx, user, update, lang)
+	case "/sessions":
+		return b.commandSessions(ctx, user, update, lang, parts)
+	default:
+		return b.handleAdminCommand(ctx, user, update, lang, command)
+	}
+}
+
+// handleAdminCommand runs the commands that only administrators may use.
+func (b *Bot) handleAdminCommand(ctx context.Context, user User, update ports.TelegramUpdate, lang, command string) error {
+	switch command {
+	case "/stats":
+		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandStats)
 	case "/check":
 		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandCheck)
 	case "/routes":
 		return b.commandRoutes(ctx, user, update, lang)
-	case "/sessions":
-		return b.commandSessions(ctx, user, update, lang, parts)
 	case "/users":
 		return b.forAdmin(ctx, user, update.ChatID, lang, b.commandUsers)
 	default:

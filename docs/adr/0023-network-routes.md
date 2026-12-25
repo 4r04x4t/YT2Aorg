@@ -1,7 +1,7 @@
 # ADR-0023: Network routes for downloads
 
-- Status: Proposed. Nothing of it is built yet; the owner has to confirm
-  [some points](#for-the-owner-to-confirm)
+- Status: Proposed; the core with proxies is built (commits 1 to 9 and 13 of [the order](#order-of-commits)). WireGuard,
+  OpenVPN and free public proxies are not. The owner has to confirm [some points](#for-the-owner-to-confirm)
 - Date: 2026-12-25
 - Plan decisions: D24, D25, D32, D33
 - Replaces the proxy pool of [ADR-0009](0009-proxies-and-cookie-sessions.md). Its cookie sessions are
@@ -15,7 +15,7 @@ YouTube's bot check stops the owner's server, because it judges the address of t
 He reaches the server by SSH, and uploads run beside the downloads. So nothing may change the routes, the DNS or the
 firewall of the machine, and a route that is down must not turn into a direct connection unnoticed.
 
-What the code does today:
+What the code did before:
 
 - `cfg.Proxy` is copied into `domain.FetchOptions` in seven places of `internal/wire`. `ytdlp/session.go` writes it to a
   private file for yt-dlp; `ytdlp/live_feed.go` and `wire/proxy.go` (feeds, chat, avatars) build HTTP clients of their own.
@@ -53,11 +53,11 @@ Facts that shape the design. *Tried* means tried for this record, see [What was 
 
 ### Domain and ports
 
-The new package `internal/core/route` knows no network, files or processes:
+The package `internal/core/route` decides and connects nothing by itself, except directly:
 
 ```go
 type Kind string      // direct, proxy, wireguard, openvpn, public
-type Purpose string   // PurposeSite (a video site), PurposeCheck (the test of a route)
+type Purpose string   // ForSite (a video site), ForCheck (the test of a route)
 
 type Use struct {
     Purpose Purpose
@@ -68,27 +68,31 @@ type Use struct {
 
 func Allowed(kind Kind, use Use) error // the whole policy, a pure function
 
-type Gate struct{ /* order, runtimes, rests, switches, clock */ }
+func (g *Gate) Enter(ctx context.Context, ticket *domain.RouteTicket, use Use) (*Pass, error) // one run of a program
+func (g *Gate) Transport(opts TransportOptions) http.RoundTripper                          // the program's own requests
+func (g *Gate) AfterBotCheck(ctx context.Context, ticket *domain.RouteTicket, site string) (until time.Time, free bool)
 
-func (g *Gate) Choose(ctx context.Context, use Use) (Choice, error)           // which route, for a whole video
-func (g *Gate) Enter(ctx context.Context, choice Choice, use Use) (*Pass, error) // one request or process
-func (g *Gate) Free(ctx context.Context, use Use) (until time.Time, free bool)
-
-func (p *Pass) Proxy() string // http://<random>:<random>@127.0.0.1:<port>, or "" for direct
-func (p *Pass) Done(err error) // takes the pass back; a bot check in err makes the route rest for the site
+func (p *Pass) Proxy() string        // http://<random>:<random>@127.0.0.1:<port>, or "" for direct
+func (p *Pass) End(outcome error) error // gives the pass back; see below
 ```
 
-`Pass` and `Choice` have only unexported fields, so no other package can make one.
+`Pass` has only unexported fields, so no other package can make one. `domain.RouteTicket` only remembers the name of a
+route, for a whole video, and permits nothing: `Enter` asks the policy every time. (The first version of this record had
+an unforgeable `Choice` for that; it protected nothing more and could not change when a login became necessary.)
 
-Ports in `internal/core/ports/routes.go`: `RouteRuntime` (`Start`, `Stop`, `State`, `Dial`, `Resolve`), implemented once per
-kind; `RouteRests` and `RouteSwitches` for the job store; `RouteProbe` for tests of a route.
+`End` says what an outcome means: a bot check makes the route rest for the site; a failure while the route broke becomes
+`ErrRouteDown` and blames no site; a run that got no connection to its site through a route that works puts this route
+behind the others for that site for ten minutes.
 
-Adapters, each in a package of its own: `routefront` (the loopback proxy), `routeproxy` (http, https, socks5, socks5h),
-`routewg`, `routeovpn`, `routepublic` (lists and ranking), `routeshare` (one tunnel for several processes).
+Ports in `internal/core/ports/routes.go`: `RouteRuntime` (`Ready`, `Dial`, `Plain`, `State`, `Close`), implemented once per
+kind; `RouteFront`, the loopback proxy; `RouteStore` for rests and switches in the job database.
+
+Adapters, each in a package of its own: `routefront` (the loopback proxy), `routeproxy` (http, https, socks5, socks5h);
+planned `routewg`, `routeovpn`, `routepublic` (lists and ranking), `routeshare` (one tunnel for several processes).
 
 ### One enforcement point
 
-`route.Allowed` decides, and only `Gate.Enter` calls it and gives out passes:
+`route.Allowed` decides, and only the `Gate` calls it and gives out passes:
 
 | Purpose and content | direct | proxy, wireguard, openvpn | public |
 |---|---|---|---|
@@ -103,22 +107,24 @@ Adapters, each in a package of its own: `routefront` (the loopback proxy), `rout
   There is no setting that sends them through a route. If one is ever wanted, it is a new purpose, a line in this table and
   a setting of its own; `public` stays forbidden for it.
 - **Callers do not say whether a login goes along.** `ytdlp.Runner` works it out where it writes the cookies file, from
-  the same condition, and from a user name in the address. HTTP clients get `routes.Transport`; it looks at each request
-  for `Cookie`, `Authorization`, a user name in the address, and Twitch's token.
+  the same condition, and from a user name in the address. HTTP clients get `Gate.Transport`; it looks at each request
+  for `Cookie`, `Authorization` and a user name in the address.
 - Every pass has its own random user name and password at the loopback proxy, which knows the use behind it. A pass that was
   given back opens nothing. For `public` the loopback proxy also refuses everything but `CONNECT` to port 443.
 - `yt-dlp` never gets `--no-check-certificates`, and no `tls.Config` in the route packages sets `InsecureSkipVerify`. TLS
   goes from yt-dlp, ffmpeg or Go to the site itself; the loopback proxy only passes bytes on.
-- An architecture test reads the source. It fails when a package outside a short list creates an `http.Transport`,
-  `net.Dialer` or `http.Client` or uses the default ones, when something outside `internal/core/route` calls `Allowed`, and
-  when `InsecureSkipVerify` or `--no-check-certificates` appears anywhere.
+- An architecture test (`internal/core/route/architecture_test.go`) reads the source. It fails when a package outside a short
+  list creates an `http.Transport`, `net.Dialer` or `http.Client`, uses the default ones or looks up a name, when something
+  outside `internal/core/route` calls `Allowed`, and when `InsecureSkipVerify` or `--no-check-certificates` appears anywhere.
+- The programs that the server starts inherit no proxy variable: `internal/childenv` passes on an allow list. That matters,
+  because ffmpeg and curl would obey `no_proxy` and leave the route.
 
 ### How a request gets its route
 
 All kinds except `direct` end in one loopback HTTP proxy on `127.0.0.1` with a random port. That is the one form that
 yt-dlp, ffmpeg and Go all understand, and it closes two of the leaks of the table above: ffmpeg always sees `http://`,
 and names always reach the loopback proxy unresolved. A proxy gets the name and resolves it itself; for the tunnels
-the program resolves it through the tunnel. It does not help formats that ffmpeg and rtmpdump cannot send through any
+the program resolves it through the tunnel. The program's own Go clients dial the route directly and need no front. It does not help formats that ffmpeg and rtmpdump cannot send through any
 proxy at all, or a certificate check that ffmpeg itself skips: those are closed in
 [ffmpeg and certificate checks](#ffmpeg-and-certificate-checks) below. The front refuses names and addresses of this
 machine and of private networks, also after resolving, so that a site cannot send yt-dlp to the server's own services.
@@ -129,8 +135,8 @@ machine and of private networks, also after resolving, so that a site cannot sen
 | ffmpeg started by yt-dlp | yt-dlp puts the same address into `http_proxy`, so it always sees `http://` and the leak above does not apply. With a login HLS stays in yt-dlp, as now. See [ffmpeg and certificate checks](#ffmpeg-and-certificate-checks) for `public` |
 | ffmpeg of the live recorder | works on local input only and gets nothing |
 | live media through yt-dlp | one pass for the life of the process |
-| live feed of Twitch (`live_feed.go`) | `routes.Transport`, one pass per round |
-| chat of Twitch, avatars, channel feeds | `routes.Transport`, one pass per request; no proxy from the environment |
+| live feed of Twitch (`live_feed.go`) | `Gate.Transport` with the ticket of the recording |
+| chat of Twitch, avatars, channel feeds | `Gate.Transport`, chosen per request; no proxy from the environment |
 | `urlcheck` | with a tunnel it resolves and asks through the tunnel. With a proxy it checks written addresses and asks through the proxy, which cannot reach the private network of the server |
 
 The names of the proxy and of the VPN server themselves are resolved by the machine, because nothing else exists before
@@ -143,8 +149,10 @@ connection. When that is ffmpeg, the check can be missing: `tls_verify` is off b
 even forced on it does not cover HLS segments, only the first request ([tried](#what-was-tried)). A route other than
 direct is therefore never strictly safer than going direct unless ffmpeg stays out of the network path for it:
 
-- Every route except `direct` drops formats whose protocol is `rtmp`, `rtmpe`, `rtsp`, `mms` or `ws` from the
-  selector: neither rtmpdump nor ffmpeg can be pointed at a proxy for them, so they would leave the route unnoticed.
+- Every route except `direct` takes only formats with a protocol from an allow list (`http`, `https`, HLS, DASH and a few that
+  yt-dlp fetches itself): neither rtmpdump nor ffmpeg can be pointed at a proxy for `rtmp`, `rtsp`, `mms` or websockets,
+  so they would leave the route unnoticed, and nobody knows what a protocol of tomorrow does. The filter stands behind
+  the whole selector, `(bv*+ba/b)[protocol~="…"]`. When nothing is left, the job says `route_not_allowed`.
 - `public` additionally forces `m3u8:native`, so HLS always stays in yt-dlp's own, always-verified client. A format
   that yt-dlp itself forces onto ffmpeg regardless of that setting — live HLS of a running broadcast — is not offered
   on `public`; it fails with `route_not_allowed`, the same as a login. This is the only way to keep requirement 5
@@ -153,22 +161,28 @@ direct is therefore never strictly safer than going direct unless ffmpeg stays o
   provider or peer is trusted enough that this was not judged worth removing HLS and live support for. The guide
   names it next to the two existing weaknesses of plain `proxy`, and recommends ffmpeg 9.0 or newer.
 
-**One video, one route.** Media addresses are often bound to the address that asked for them. `Choose` therefore runs
-once per video, before the first request; the choice travels in `FetchOptions.Route` (`json:"-"`) until the last byte. When
-a login becomes necessary and the route may not carry one, the visit chooses again and begins with a new probe. A recording
-keeps its route until a round fails. If the route goes down in the middle, the call fails and the next attempt chooses
+**One video, one route.** Media addresses are often bound to the address that asked for them. The first request of a video
+therefore chooses, and the ticket travels in `FetchOptions.Route` (`json:"-"`) until the last byte. When a login becomes
+necessary and the route may not carry one, the gate chooses again; the visit begins with a new probe in any case. A
+recording may change its route whenever it asks for new media addresses, and rather stays on a route that rests than to
+lose what is broadcast now. If the route goes down in the middle, the call fails and the next attempt chooses
 again; a finished file on the disk is kept, as today.
 
 ### Order, rest and moderate use
 
-- `Choose` takes the first route of the order that is allowed for the use, not off, not broken, not down and not resting for
+- The gate takes the first route of the order that is allowed for the use, not off, not broken, not down and not resting for
   the site. `direct` takes part only when it is in the order.
 - A bot check rests the pair of route and site. The length follows the present rule (`siteRest`, doubled for every bot check
   in a row). The present answer with a stored login comes first and does not change.
-- If another route is free, the job goes back to the queue without a pause of the site, and is taken up again after the
-  ordinary pause between two videos. Each route is asked at most once per rest, so this ends by itself.
+- If another route is free, the job goes back to the queue without a pause of the site, uses up no attempt, and is taken up
+  again after the ordinary pause between two videos. Each route is asked at most once per rest, so this ends by itself.
+  `archive`, and the listing of a channel, do the same within their run. A look-up of an interface only reports the bot
+  check; the next one takes the next route.
+- A free route may still not carry the video, for example a stranger's proxy a login. Then the job alone waits until the
+  first rest of a route that may carry it ends.
 - If no route is free, the site pauses as today, until the first rest ends. Interfaces, notices and `jobs run` keep working
-  with `site_cooldowns`; `PauseSite` goes through a small wrapper that asks `Gate.Free`.
+  with `site_cooldowns`; whoever is about to pause a site asks `Gate.AfterBotCheck` first. If one route rests and the others
+  are down, that counts as a rest: a route that recovers earlier is used only after it.
 - `SitePacer`, `ytdlp.Pace`, `sleep_requests`, `sleep_min`, `sleep_max` and the thread limits stay keyed by site alone. Two
   routes together send no more requests than one. A test fails if a route name gets into these keys.
 - `public` rests as a whole. After a bot check on one free proxy the program does not try the next hundred.
@@ -177,22 +191,22 @@ again; a finished file on the disk is kept, as today.
 
 | What happens | What the program does |
 |---|---|
-| No allowed route is up | `domain.ErrRouteDown`, kind `route_down`. The queue is held like for a missing cookies file: no attempt used up, one try a minute, the reason names every route and its trouble. Uploads go on, and so do jobs that archive.org alone can settle |
-| A route goes down in the middle | the loopback proxy closes its connections and refuses new ones. Nothing looks for another way |
+| No allowed route is up | `domain.ErrRouteDown`, kind `route_down`. The queue is held like for a missing cookies file: no attempt used up, one try a minute, the reason names every route and its trouble. Uploads go on, and so do videos that are on the disk already |
+| A route goes down in the middle | its connections fail, and the loopback proxy answers new ones with 502. Nothing looks for another way |
 | Only routes are left that may not carry a login | kind `route_not_allowed`; the job waits for its owner |
 | The route recovers | the hold ends with the first video that starts, as with other holds |
-| `archive` and `jobs run` | wait up to the present limits, then end with the reason; `jobs run` with `route_down` as stop reason |
+| `archive` and `jobs run` | end with the reason, as for a missing cookies file; `jobs run` with `route_down` as stop reason |
 | Settings are wrong: unknown name, unusable value | config error, nothing starts |
-| A file is missing, or others can read it, or rights are missing | the route is broken with the exact reason; the next one in the order is used. The server shows it under readiness |
+| A file is missing, or others can read it, or rights are missing | the route is broken with the exact reason; the next one in the order is used. `check` and the routes pages show it; the setup page does not, because a route is no part of the setup |
 | All routes are switched off | downloads wait. It never means direct |
 
 ### Life of a route
 
-`route.Keeper` owns the runtimes. `serve` starts the routes of the order when it starts; short commands start one with the
-first pass and stop it at the end. States: `stopped`, `starting`, `up`, `down`, `broken`. A route that is down is started
-again after 5 s, doubled up to 5 min, with jitter. A proxy is up while connections to it succeed; three failures in a row
-to *different* targets make it down, so that one dead site does not. Tunnels report their own state. Idle routes send no
-test requests.
+One gate per process owns the runtimes. There is no keeper beside it: `Ready` starts a route when somebody wants to use it,
+and answers at once while its state is known. States: `unused`, `up`, `down`, `broken`, `off`. A route that is down is left
+alone for 5 s, doubled up to 5 min, with jitter. A proxy that does not answer, or refuses the login, is down at once; three
+failures in a row to *different* targets also make it down, so that one dead site does not. A connection to the proxy
+within the last minute proves that it is up. Tunnels report their own state. Idle routes send no test requests.
 
 **One tunnel, several processes.** `jobs add` runs beside `serve`, and two programs with the same WireGuard key push each
 other off the server. The first process takes a lock per route (`filelock`) and offers passes on a unix socket in a `0700`
@@ -318,12 +332,14 @@ routes:
     sources: []
 ```
 
+- Built so far: `type: proxy`, `address`, `login_file`, `order` and `check`. `type: wireguard` and `openvpn`, `file`, `dns` and
+  `public` come with their commits and are refused until then.
 - Names: `[a-z0-9-]{1,32}`, not `direct`, `proxy` or `public`. Secret files must be regular, belong to the user or root and be closed to others;
   on Windows only the first is checked.
 - **`proxy` and `--proxy` do not change.** Without `routes.order` nothing here takes part: the address goes to yt-dlp and the HTTP clients
   exactly as now. With `routes.order`, `proxy` must be named in it, as `proxy`, and is then a route like the others; otherwise the
   configuration is refused, because nobody could tell what counts. `--proxy` still replaces everything for its command.
-- `--route NAME` for `archive`, `jobs run` and the look-ups of `jobs add` and `channels add` limits a command to one route of the order.
+- `--route NAME` for `archive`, `jobs run` and the look-ups of `jobs add` limits a command to one route of the order.
 - A route is defined in `config.yaml` only. Interfaces never take a key, a password or a source.
 
 ### Interfaces
@@ -333,12 +349,12 @@ routes:
 | CLI | `yt2aorg routes` (state, reason, rests), `routes test [NAME] [--site ADDRESS]`, `routes on\|off NAME`; `--json` |
 | Web | a page under *Settings*: the same; `GET /api/v1/routes`, `POST /api/v1/routes/{name}/test`, `/on`, `/off`; administrators only |
 | Bot | `/routes` for administrators, with buttons to test and to switch on or off |
-| `check`, readiness, `/check` | one line per route, with what is missing |
+| `check`, `/check` | one line per route: a warning while another one works, an error when none does |
 | Jobs | the reason `route_down` or `route_not_allowed` in both languages. No exit address and no route name goes into item metadata |
 
 `routes test` shows whether the route works, the visible address with and without it, the time to connect and the speed over at most 5 MB.
 It asks only the two addresses under `routes.check`; both are configurable, and an answer counts only if it is an IP address. `--site` asks the
-named video site once, keeps its pauses, and says before that it will.
+named video site once, keeps its pauses, and says before that it will. While the route rests there, it does not ask.
 
 ### Secrets
 
@@ -351,12 +367,12 @@ adds the loopback address.
 
 The gate is built in one function in `internal/wire`. On Colab it refuses every configured route, `proxy` and `--proxy` with one message
 that names Colab's rule and leads to a server of one's own. It must not go on directly, because the user believes in a route. The notebook
-sets `YT2AORG_PLATFORM=colab` for the program; the program also looks for signs of Colab itself. Which signs are reliable is to be checked
-with that commit: no official description was found.
+sets `YT2AORG_PLATFORM=colab` for the program. The program also looks for `COLAB_RELEASE_TAG`: no official description of it was found,
+but Google's own open source `colabtools` reads it (`google/colab/_serverextension/_handlers.py`, looked at on 2026-12-25).
 
 ### Schema
 
-One migration, planned as `015_routes.sql`:
+One migration, `015_routes.sql`:
 
 ```sql
 CREATE TABLE route_rests (
@@ -364,7 +380,7 @@ CREATE TABLE route_rests (
     not_before TEXT NOT NULL, strikes INTEGER NOT NULL, updated_at TEXT NOT NULL,
     PRIMARY KEY (route, site)
 );
-CREATE TABLE route_switches (route TEXT PRIMARY KEY, off INTEGER NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE route_switches (route TEXT PRIMARY KEY, updated_at TEXT NOT NULL); -- a row means off
 ```
 
 Another branch may add a migration as well. The number stands in four places only: the file name, its `go:embed` line, `schemaVersion`,
@@ -372,7 +388,8 @@ and the changelog. The variable is `routeSchema`, the last entry of `allMigratio
 changes no existing table, so it can go behind any other migration. Whoever merges second renumbers, before a release. Both tables are entered
 as private in `snapshot_test.go`.
 
-`ResumeSite` and `ResumeAfterChange` also end the rests of the site.
+`ResumeSite` also ends the rests of the site. A restart after a change of `config.yaml` or the cookies file ends all rests that are
+older than the change, like the pauses.
 
 ## Test plan
 
@@ -425,7 +442,15 @@ The refusal on Colab is in commit 8, before any command can use a route.
 
 ## What was tried
 
-Two sessions, on 2026-12-25. The first, by the author of this record: Linux 6.18, OpenVPN 2.7.10, in an unprivileged
+With the core, on 2026-12-25: the finished program with the real yt-dlp 2026.12.12 and ffmpeg n9.1 in the sandbox of
+`test/journeys`, against copies of the sites. A computer that did not know the names of the video sites archived a video and
+recorded a stream through a proxy; archive.org was reached only directly. The only proxy was cut in the middle of a
+download while the site could be reached directly: no request came that way, from `serve`, `archive` or `jobs run`. YouTube's
+copy suspected the address of one proxy: it was asked once, and the videos went on through the other one with the ordinary
+pause. HLS by ffmpeg went through a `socks5` route, which ffmpeg alone would have ignored. No real proxy, provider or
+video site was used, and nothing was tried on the server.
+
+Before that, two sessions, on 2026-12-25. The first, by the author of this record: Linux 6.18, OpenVPN 2.7.10, in an unprivileged
 user and network namespace, without contact to any server.
 
 - An address set with `SIOCSIFADDR` on a tun device became a `/32` and added no route. A socket bound to the device reached a foreign

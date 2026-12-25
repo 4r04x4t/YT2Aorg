@@ -142,7 +142,8 @@ Telegram ID to the command. [Videos that need a login](login-sessions.md) has th
 
 There is also the setting `cookies` in `config.yaml`, which uses one file for every request. If that file is not
 where `config.yaml` says, the server starts all the same, and the setup page names the path. Instead of a login, a
-`proxy` with another address can help; see [Configuration](../config.md).
+proxy with another address can help. **Settings**, **Routes to the video sites** shows the ones that are set up, tests
+them and switches them; [Routes](../config.md#routes) says how to set them up.
 
 ## Videos that are not for everybody
 

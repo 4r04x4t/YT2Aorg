@@ -301,3 +301,15 @@ func TestSelectorOfTheRealYtDlp(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginOfTheLoopbackProxyIsHidden(t *testing.T) {
+	routes := routetest.New(t, proxies(t, "home")...)
+	pass, err := routes.Enter(t.Context(), nil, route.Use{Purpose: route.ForSite, Site: "youtube.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := (redactor{}).redact("Unable to connect to proxy " + pass.Proxy())
+	if !strings.HasPrefix(shown, "Unable to connect to proxy http://****@127.0.0.1:") || strings.Count(shown, "****") != 1 {
+		t.Errorf("shown: %q", shown)
+	}
+}

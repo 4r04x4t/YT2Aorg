@@ -54,6 +54,18 @@ rate_limit:
     twitch.tv: {sleep_min: 5s, sleep_max: 15s}
 proxy: socks5://127.0.0.1:9050   # http, https, socks5 or socks5h; for requests to video sites
                                  # (default: none)
+routes:                          # several ways to video sites, see "Routes" below (default: none)
+  order: [proxy, office]         # the first one that works is used; names from below, proxy for the
+                                 # setting above, and direct if downloads may go without a route
+  named:
+    office:                      # up to 32 small letters, digits and hyphens
+      type: proxy
+      address: socks5h://proxy.example:1080 # http, https, socks5 or socks5h, never with a password
+      login_file: office.login   # user name and password on two lines, chmod 600; a relative path is
+                                 # in the folder of config.yaml (default: no login)
+  check:                         # what `yt2aorg routes test` asks
+    address: https://checkip.amazonaws.com/
+    speed: https://speed.cloudflare.com/__down?bytes=5000000 # "" does not measure the speed
 cookies: /path/to/cookies.txt    # Netscape cookies.txt of your own logged-in session (default: none);
                                  # a saved login is better, see docs/user/login-sessions.md
 streams: mux                     # mux (join best video+audio losslessly, needs ffmpeg) or separate
@@ -252,6 +264,51 @@ then run `yt2aorg jobs retry <id>`.
 Estimates and unmeasured traffic still mean the cap is not a hard network limit. Live recording does
 not yet enforce this data cap.
 
+## Routes
+
+A route is a way to the video sites: one of your proxies, or the direct connection. Set up routes when a site does
+not serve the address of your server, for example because YouTube asks it for a bot check. With `routes.order`,
+everything that goes to a video site takes the first route in the list that works: yt-dlp, ffmpeg, live recordings,
+comments and chats, the channel feeds, chat images and the safety check of links to unknown sites.
+
+```yaml
+routes:
+  order: [home, office]
+  named:
+    home: {type: proxy, address: "http://home.example:3128", login_file: home.login}
+    office: {type: proxy, address: "socks5h://office.example:1080"}
+```
+
+- **Nothing goes another way.** When no route in the list works, downloads wait and say why; the server tries again
+  every minute, and uploads go on. Downloads connect directly only if you write `direct` into the list.
+- **Uploads never use a route**, and neither do questions to archive.org, Telegram, the web interface and updates of
+  the tools. There is no setting for it.
+- **The proxy looks up the names of the sites**, your server does not, so `socks5` means the same as `socks5h` here.
+- **After a bot check only that route rests** for that site, for as long as the site would be paused without routes. The
+  next video takes the next route. The site is paused when every route rests. Routes do not allow more requests: the
+  pauses under `rate_limit` count for a site over all routes together.
+- **A video stays on its route.** If that breaks in the middle, the attempt fails and the next one chooses again. A
+  recording may change at the end of a part.
+- Formats that no proxy can carry (`rtmp`, `rtsp`, `mms` and websockets) are left out on a route. If a site offers nothing
+  else, the job says so.
+- The setting `proxy` can be one of the routes, under the name `proxy`. With `routes.order` it has to be in the list.
+- `--proxy` replaces all routes for one command, and `--route NAME` uses only one of them (`archive`, `jobs run`, `jobs add`).
+
+`yt2aorg routes` shows the routes, what is wrong with them and where they rest. `yt2aorg routes test` finds out whether
+they work, how fast they are and which address sites see; it asks the two services under `check` and downloads at most
+5 MB. No video site is asked, unless you add `--site LINK`. `yt2aorg routes off NAME` and `on NAME` switch a route without
+a restart. The web interface has the same under **Settings**, and the bot under `/routes`.
+
+A new password in a `login_file` counts after a restart. Whether YouTube accepts the address of a proxy cannot be known
+before you try it: addresses of data centres often get the same bot check.
+
+Two weaknesses remain with the setting `proxy` alone and are gone when the same proxy is a route: ffmpeg, which downloads
+some streams, ignores every proxy that is not `http://` and connects directly, and so do the formats named above. One
+remains with routes too: ffmpeg before version 9 does not check the certificates of the sites that it downloads from.
+
+On Google Colab, YT2Aorg refuses `proxy`, `--proxy` and every route, because
+[Google's rules](https://research.google.com/colaboratory/faq.html) forbid connecting to remote proxies there.
+
 ## Proxy, cookies and keys
 
 If the file contains a proxy password and other users can read it, YT2Aorg warns you to run
@@ -259,7 +316,7 @@ If the file contains a proxy password and other users can read it, YT2Aorg warns
 
 `proxy` is used for everything that goes to a video site: yt-dlp, the channel feeds of YouTube and
 the profile images of a live chat. Uploads to archive.org, the Telegram bot and the safety check of
-links to unknown sites do not use it.
+links to unknown sites do not use it. With several proxies, use [routes](#routes).
 
 The configured `proxy` and `cookies` paths are machine-local runtime settings. They are deliberately
 omitted from SQLite job options and are injected into each archive run from the active server
@@ -353,6 +410,6 @@ bot receives no messages until `public_url` is corrected and the server restarte
 
 ## What overrides the file
 
-Options of the command line, such as `--collection`, `--streams` or `--comments`, override the file for one
+`--proxy` and `--route` replace [the routes](#routes) for one command. Options of the command line, such as `--collection`, `--streams` or `--comments`, override the file for one
 command, and the options of a [watched channel](user/channels.md) for that channel.
 `rate_limit.sites` sets pauses for single sites.
