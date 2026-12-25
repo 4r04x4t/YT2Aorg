@@ -125,6 +125,10 @@ func (q *QueueRun) next(ctx context.Context) error {
 	q.seen = nil
 	outlook, err := q.Store.Outlook(ctx)
 	handled := false
+	if err == nil && outlook.SpamHold != "" && ctx.Err() == nil {
+		q.report.End, q.report.Problem = QueueHeld, ArchiveSpamKind
+		return nil
+	}
 	if err == nil {
 		q.left = outlook.Videos
 		handled, err = q.Dispatcher.DispatchNext(ctx)

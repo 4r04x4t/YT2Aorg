@@ -21,6 +21,11 @@ func (s *Store) Outlook(ctx context.Context) (domain.QueueOutlook, error) {
 	if err != nil {
 		return domain.QueueOutlook{}, fmt.Errorf("count unfinished jobs: %w", err)
 	}
+	err = s.db.QueryRowContext(ctx, `SELECT id FROM jobs WHERE `+spamHeld+`
+		ORDER BY updated_at, id LIMIT 1`).Scan(&outlook.SpamHold)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.QueueOutlook{}, fmt.Errorf("look for a hold of the queue: %w", err)
+	}
 	// The same rule as in Lease: a queued job runs at its time, and a job of a
 	// worker that is gone runs when its lease has expired. A job that waits for the
 	// end of a stream comes last, because nobody knows whether its time is right.

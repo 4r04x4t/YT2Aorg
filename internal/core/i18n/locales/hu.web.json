@@ -458,7 +458,7 @@
   "web.problem.archive_busy_partial.reason": "Az archive.org a videó feltöltése közben túl leterheltté vált, ezért az elem hiányos maradhatott.",
   "web.problem.archive_busy_partial.step": "A feladat magától újra ellenőrzi. Már létező elembe csak akkor tölt fel, ha igazolni tudja, hogy azt a saját feltöltése kezdte el; egyébként elakad, és arra kéri, hogy nézze meg az elemet.",
   "web.problem.archive_spam.reason": "Az archive.org spamszűrője elutasította ezt a feltöltést.",
-  "web.problem.archive_spam.step": "Egyelőre ne próbálja újra: nem segít, és ronthat a helyzeten. Küldje el az archive.org válaszát, amely lent a technikai részletek között olvasható, az info@archive.org címre, és kérje a feltöltés engedélyezését. Ha engedélyezték, nyomja meg az „Újrapróbálás” gombot.",
+  "web.problem.archive_spam.step": "Egyelőre ne próbálja újra: nem segít, és ronthat a helyzeten. Küldje el az archive.org válaszát, amely lent a technikai részletek között olvasható, az info@archive.org címre, és kérje a feltöltés engedélyezését. Ha engedélyezték, nyomja meg az „Újrapróbálás” gombot. Amíg ezt a feladatot újra nem próbálják vagy meg nem szakítják, más feladat nem indul el.",
   "web.problem.archive_refused.reason": "Az archive.org ismételten elutasítja ezt a feltöltést, pedig más feltöltéseket fogad.",
   "web.problem.archive_refused.step": "A feladat magától nem próbálja újra, mert minden próbálkozás újra letölti a videót. Az archive.org válasza lent a technikai részletek között olvasható. Egy újabb próbához nyomja meg az „Újrapróbálás” gombot.",
   "web.problem.cookies_file.reason": "A kiszolgáló sütifájlja hiányzik vagy nem használható, ezért egyetlen videó sem nyitható meg.",

@@ -458,7 +458,7 @@
   "web.problem.archive_busy_partial.reason": "archive.org became too busy while the video was being uploaded, so its item may be unfinished.",
   "web.problem.archive_busy_partial.step": "The job checks again by itself. It adds to an item that exists only if it can prove that its own upload began it; otherwise it stops and asks you to look at the item.",
   "web.problem.archive_spam.reason": "archive.org's spam check refused this upload.",
-  "web.problem.archive_spam.step": "Do not try again yet: that does not help and can make it worse. Send archive.org's answer, shown in the technical details below, to info@archive.org and ask them to allow the upload. When they have, press \"Try again\".",
+  "web.problem.archive_spam.step": "Do not try again yet: that does not help and can make it worse. Send archive.org's answer, shown in the technical details below, to info@archive.org and ask them to allow the upload. When they have, press \"Try again\". Until this job is tried again or cancelled, no other job starts.",
   "web.problem.archive_refused.reason": "archive.org keeps refusing this upload although it has room for others.",
   "web.problem.archive_refused.step": "The job does not try again by itself, because every try downloads the video again. The technical details below show what archive.org answered. Press \"Try again\" to try once more.",
   "web.problem.cookies_file.reason": "The server's cookies file is missing or cannot be used, so no video can be opened.",
