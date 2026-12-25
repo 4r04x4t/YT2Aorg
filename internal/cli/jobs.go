@@ -74,6 +74,7 @@ func newJobsAddCmd(deps Deps, u *ui, parent *jobsFlags) *cobra.Command {
 	fl.StringVar(&flags.collection, "collection", "", "Internet Archive collection, required for more than one video: your own, opensource_movies or test_collection")
 	fl.StringVar(&flags.cookies, "cookies", "", "Netscape cookies.txt used only to look up the links; the server downloads with the cookies of its own config.yaml")
 	fl.StringVar(&flags.proxy, "proxy", "", "proxy URL used only to look up the links; the server downloads with the proxy of its own config.yaml")
+	addRouteFlag(cmd, &flags.route)
 	fl.StringVar(&flags.streams, "streams", "", "mux or separate")
 	fl.StringVar(&flags.batchFile, "batch-file", "", "file with one URL per line")
 	fl.StringArrayVar(&flags.meta, "meta", nil, "custom metadata key=value (repeatable)")
@@ -104,7 +105,7 @@ func (u *ui) addJobs(cmd *cobra.Command, deps Deps, service JobService, list lin
 	case len(jobs) == 0 && len(refused) == 0:
 		return u.nothingAdded(list.urls)
 	}
-	if cmd.Flags().Changed("cookies") || cmd.Flags().Changed("proxy") {
+	if slices.ContainsFunc([]string{"cookies", "proxy", "route"}, cmd.Flags().Changed) {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), u.t("cli.jobs.local_access"))
 	}
 	u.noteOwnQueue(cmd, deps, "jobs", "add")

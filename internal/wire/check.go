@@ -45,7 +45,7 @@ func (w *wiring) Check(ctx context.Context, paths config.Paths) ([]cli.CheckItem
 	if cfg.RAMDisk != "off" {
 		items = append(items, w.ramItem(cfg))
 	}
-	return items, nil
+	return append(items, w.routeItems(ctx, cfg, paths)...), nil
 }
 
 // storageCapItem shows the largest download that max_work allows.

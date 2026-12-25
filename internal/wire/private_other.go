@@ -23,3 +23,6 @@ func privateDir(dir string) error {
 	}
 	return nil
 }
+
+// ownerOnly cannot tell who may read a file here.
+func ownerOnly(os.FileInfo) bool { return true }

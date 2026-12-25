@@ -51,7 +51,7 @@ func TestRequestsBesideYtDlpUseTheProxy(t *testing.T) {
 	address, asked := fakeProxy(t)
 	cfg := config.Default()
 	cfg.Proxy = strings.Replace(address, "http://", "http://user:s3cret@", 1)
-	feed, err := channelFeed(cfg)
+	feed, err := (&wiring{}).channelFeed(cfg, config.Paths{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestRequestsBesideYtDlpUseTheProxy(t *testing.T) {
 		t.Errorf("feed: err = %v, want a refusal without the password", err)
 	}
 	sys, _ := testSystem(t)
-	extras, err := (&wiring{sys: sys}).extras(cfg, nil)
+	extras, err := (&wiring{sys: sys}).extras(cfg, config.Paths{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

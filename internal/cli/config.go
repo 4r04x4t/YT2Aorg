@@ -34,6 +34,9 @@ func commandConfig(cmd *cobra.Command, deps Deps, explicit string) (config.Confi
 	if err != nil {
 		return config.Config{}, config.Paths{}, &configError{err}
 	}
+	if err := useRouteFlag(cmd, &cfg); err != nil {
+		return config.Config{}, config.Paths{}, err
+	}
 	if warning != "" {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 	}

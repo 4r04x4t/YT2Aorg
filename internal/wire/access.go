@@ -149,9 +149,9 @@ func (w *wiring) newAccess(ctx context.Context, cfg config.Config, paths config.
 		Choices:  parts.choices,
 		Kept:     parts.kept(shared, w),
 		Look: func(ctx context.Context, ref domain.SessionRef, link string) (domain.Info, error) {
-			return shared.Probe(ctx, link, domain.FetchOptions{
-				Session: ref, Proxy: cfg.Proxy, SleepRequests: cfg.RateLimit.SleepRequests.Std(),
-			})
+			fetch := siteFetch(cfg)
+			fetch.Session, fetch.CookiesFile, fetch.Streams = ref, "", ""
+			return shared.Probe(ctx, link, fetch)
 		},
 		Close: store.Close,
 	}, nil

@@ -41,6 +41,8 @@ type Deps struct {
 	// NewAccess opens login sessions, the choices for members-only videos and the
 	// private folder.
 	NewAccess AccessFactory
+	// NewRoutes opens the routes to video sites.
+	NewRoutes func(ctx context.Context, cfg config.Config, paths config.Paths) (*Routes, error)
 	// Serve runs the self-hosted dispatcher and attached interfaces until ctx
 	// is cancelled or a fatal service error occurs.
 	Serve func(ctx context.Context, cfg config.Config, paths config.Paths) error

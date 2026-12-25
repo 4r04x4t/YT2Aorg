@@ -26,6 +26,7 @@ type archiveFlags struct {
 	collection     string
 	cookies        string
 	proxy          string
+	route          string
 	streams        string
 	batchFile      string
 	meta           []string
@@ -64,7 +65,8 @@ func newArchiveCmd(deps Deps, u *ui) *cobra.Command {
 	fl.StringVar(&f.configPath, "config", "", "configuration file (default: <config dir>/config.yaml)")
 	fl.StringVar(&f.collection, "collection", "", "Internet Archive collection, required for more than one video: your own, opensource_movies or test_collection")
 	fl.StringVar(&f.cookies, "cookies", "", "Netscape cookies.txt of your own logged-in session")
-	fl.StringVar(&f.proxy, "proxy", "", "proxy URL (http, https, socks5, socks5h)")
+	fl.StringVar(&f.proxy, "proxy", "", "proxy URL (http, https, socks5, socks5h); takes the place of the proxy and the routes in config.yaml")
+	addRouteFlag(cmd, &f.route)
 	fl.StringVar(&f.streams, "streams", "", "mux (join best video and audio losslessly) or separate")
 	fl.StringVar(&f.batchFile, "batch-file", "", "file with one URL per line (# starts a comment)")
 	fl.StringArrayVar(&f.meta, "meta", nil, "custom metadata key=value (repeatable)")
@@ -160,8 +162,8 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 		}
 		cfg.Cookies = abs
 	}
-	if changed("proxy") {
-		cfg.Proxy = f.proxy
+	if err := useWayFlags(cmd, &cfg); err != nil {
+		return config.Config{}, app.Options{}, err
 	}
 	if changed("streams") {
 		cfg.Streams = f.streams
@@ -187,7 +189,7 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 		Chat:           cfg.ChatMode(),
 		Fetch: domain.FetchOptions{
 			CookiesFile: cfg.Cookies,
-			Proxy:       cfg.Proxy,
+			Proxy:       lookupProxy(cfg),
 			Streams:     domain.StreamMode(cfg.Streams),
 		},
 	}
@@ -195,6 +197,37 @@ func resolveSettings(cmd *cobra.Command, deps Deps, f archiveFlags) (config.Conf
 		return config.Config{}, app.Options{}, err
 	}
 	return cfg, opts, nil
+}
+
+// addRouteFlag defines --route for a command that asks video sites.
+func addRouteFlag(cmd *cobra.Command, name *string) {
+	cmd.Flags().StringVar(name, "route", "", "use only this route of routes.order in config.yaml")
+	cmd.MarkFlagsMutuallyExclusive("proxy", "route")
+}
+
+// useWayFlags applies --proxy and --route.
+func useWayFlags(cmd *cobra.Command, cfg *config.Config) error {
+	if flag := cmd.Flags().Lookup("proxy"); flag != nil && flag.Changed {
+		cfg.UseProxy(flag.Value.String())
+	}
+	return useRouteFlag(cmd, cfg)
+}
+
+// lookupProxy is the proxy of a command that no routes take the place of.
+func lookupProxy(cfg config.Config) string {
+	if cfg.UsesRoutes() {
+		return ""
+	}
+	return cfg.Proxy
+}
+
+// useRouteFlag applies --route where a command has it.
+func useRouteFlag(cmd *cobra.Command, cfg *config.Config) error {
+	flag := cmd.Flags().Lookup("route")
+	if flag == nil || !flag.Changed {
+		return nil
+	}
+	return cfg.UseRoute(flag.Value.String())
 }
 
 // cookiesPath makes the cookies file absolute (yt-dlp runs in other

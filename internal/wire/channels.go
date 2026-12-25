@@ -2,6 +2,7 @@ package wire
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -33,6 +34,10 @@ func (w *wiring) newChannelService(
 	if err != nil {
 		return nil, err
 	}
+	routes, err := w.siteRoutes(cfg, paths)
+	if err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
 	resolver := &lazyResolver{new: func(ctx context.Context) (ports.Resolver, error) {
 		return w.newLookup(ctx, cfg, paths, nil)
 	}}
@@ -40,13 +45,9 @@ func (w *wiring) newChannelService(
 		ChannelManager: &app.ChannelManager{
 			Channels: store,
 			Resolver: resolver,
-			Fetch: domain.FetchOptions{
-				CookiesFile:   cfg.Cookies,
-				Proxy:         cfg.Proxy,
-				Streams:       domain.StreamMode(cfg.Streams),
-				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
-			},
-			Now: w.sys.Now,
+			Fetch:    siteFetch(cfg),
+			Routes:   routes,
+			Now:      w.sys.Now,
 		},
 		store: store,
 	}, nil

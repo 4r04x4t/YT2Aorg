@@ -49,8 +49,12 @@ func (w *wiring) newJobService(ctx context.Context, cfg config.Config, paths con
 	if err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
+	routes, err := w.siteRoutes(cfg, paths)
+	if err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
 	return &queueService{
-		Store: store, access: parts.guard, kept: kept,
+		Store: store, access: parts.guard, kept: kept, routes: routes,
 		newResolver: func(ctx context.Context) (ports.Resolver, error) { return w.newLookup(ctx, cfg, paths, parts.files) },
 		archived:    archived,
 		logger:      logger,
@@ -84,6 +88,7 @@ type queueService struct {
 	archived    app.ArchivedVideos
 	logger      *slog.Logger
 	access      *access.Guard
+	routes      app.SiteRoutes
 	newResolver func(context.Context) (ports.Resolver, error)
 	once        sync.Once
 	resolver    ports.Resolver
@@ -100,7 +105,7 @@ func (s *queueService) Add(
 		return nil, fmt.Errorf("open job resolver: %w", s.resolverErr)
 	}
 	return (app.JobSubmitter{
-		Store: s.Store, Resolver: s.resolver, Access: s.access, Archived: s.archived,
+		Store: s.Store, Resolver: s.resolver, Access: s.access, Archived: s.archived, Routes: s.routes,
 		OnWarning: func(err error) { s.logger.Warn("jobs add", "error", withoutAddresses(err.Error())) },
 	}).Submit(ctx, urls, options, 0, 0)
 }
@@ -142,6 +147,7 @@ func (w *wiring) serve(ctx context.Context, cfg config.Config, paths config.Path
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, w.closeRoutes()) }()
 	// The live recorder and Go's HTTP server write to the default logger.
 	slog.SetDefault(logger)
 	status, err := w.serverStatus(ctx, cfg, paths)
@@ -222,7 +228,7 @@ func (w *wiring) assembleServer(
 			closer = nil
 		}
 	}()
-	feed, err := channelFeed(cfg)
+	ways, err := w.newSiteWays(cfg, paths)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -236,7 +242,9 @@ func (w *wiring) assembleServer(
 	if err != nil {
 		return nil, nil, err
 	}
-	web := w.newInterfaces(ctx, cfg, paths, interfaceParts{store: store, access: parts, archived: archived, logger: logger}, withWeb)
+	web := w.newInterfaces(ctx, cfg, paths, interfaceParts{
+		store: store, access: parts, archived: archived, logger: logger, ways: ways,
+	}, withWeb)
 	parts.sessions.Waiters = web.store // the page shows the jobs that start with a new login
 	shared := &sharedArchiver{w: w, cfg: cfg, paths: paths, segments: web.store, jobs: web.store, logger: logger, access: parts}
 	w.reviewWaitingJobs(ctx, cfg, paths, store, logger)
@@ -263,6 +271,7 @@ func (w *wiring) assembleServer(
 		pauses:   pauses,
 		archived: archived,
 		pacer:    pacer,
+		routes:   ways.routes,
 		running:  running,
 		access:   parts.guard,
 		logger:   logger,
@@ -281,24 +290,20 @@ func (w *wiring) assembleServer(
 	observer := &app.Observer{
 		Channels: store,
 		Jobs:     web.store,
-		Feed:     feed,
+		Feed:     ways.feed,
 		Resolver: web.lookup,
 		Archive:  shared,
 		Archived: archived,
 		Cooldown: cooldown,
+		Routes:   ways.routes,
 		Pacer:    pacer,
 		Pause:    app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
 		Pauses:   pauses,
 		Access:   parts.guard,
 		// Sources of bot users were checked when they were added. The address
 		// behind a name can change, so every request checks again.
-		URLPolicy: urlcheck.New(),
-		Fetch: domain.FetchOptions{
-			CookiesFile:   cfg.Cookies,
-			Proxy:         cfg.Proxy,
-			Streams:       domain.StreamMode(cfg.Streams),
-			SleepRequests: cfg.RateLimit.SleepRequests.Std(),
-		},
+		URLPolicy: ways.sources,
+		Fetch:     siteFetch(cfg),
 		Comments:  cfg.CommentOptions(),
 		Chat:      cfg.ChatMode(),
 		Now:       w.sys.Now,
@@ -479,6 +484,18 @@ func (w *wiring) telegram(
 	if err != nil {
 		return nil, nil, err
 	}
+	routes, err := w.siteRoutes(cfg, paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	links, err := w.linkCheck(cfg, paths, urlcheck.WithAllowGeneric(cfg.Telegram.AllowGenericURLs))
+	if err != nil {
+		return nil, nil, err
+	}
+	desk, err := w.routeDesk(cfg, paths, nil)
+	if err != nil {
+		return nil, nil, err
+	}
 	pauses, _ := channels.(corebot.PauseLister) // jobs and channels are one database
 	users := make([]corebot.User, len(cfg.Telegram.Users))
 	for i, user := range cfg.Telegram.Users {
@@ -492,6 +509,7 @@ func (w *wiring) telegram(
 		Access:   parts.guard,
 		Store:    jobs,
 		Pauses:   pauses,
+		Routes:   desk,
 		Resolver: resolver,
 		Archived: archived,
 		Client:   transport.Client(),
@@ -501,24 +519,15 @@ func (w *wiring) telegram(
 		Channels: &app.ChannelManager{
 			Channels: channels,
 			Resolver: resolver,
-			Fetch: domain.FetchOptions{
-				CookiesFile:   cfg.Cookies,
-				Proxy:         cfg.Proxy,
-				Streams:       domain.StreamMode(cfg.Streams),
-				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
-			},
-			Now: w.sys.Now,
+			Fetch:    siteFetch(cfg),
+			Routes:   routes,
+			Now:      w.sys.Now,
 		},
 		DefaultOptions: domain.JobOptions{
 			Collection: cfg.Collection,
-			Fetch: domain.FetchOptions{
-				CookiesFile:   cfg.Cookies,
-				Proxy:         cfg.Proxy,
-				Streams:       domain.StreamMode(cfg.Streams),
-				SleepRequests: cfg.RateLimit.SleepRequests.Std(),
-			},
-			Comments: cfg.CommentOptions(),
-			Chat:     cfg.ChatMode(),
+			Fetch:      siteFetch(cfg),
+			Comments:   cfg.CommentOptions(),
+			Chat:       cfg.ChatMode(),
 		},
 		MaxPendingPreviews:    cfg.Telegram.MaxPendingPreviews,
 		MaxQueuedJobs:         cfg.Telegram.MaxQueuedJobs,
@@ -526,7 +535,7 @@ func (w *wiring) telegram(
 		MaxConcurrentResolves: cfg.Telegram.MaxConcurrentResolves,
 		ResolveTimeout:        cfg.Telegram.ResolveTimeout.Std(),
 		PreviewTTL:            cfg.Telegram.PreviewTTL.Std(),
-		URLPolicy:             urlcheck.New(urlcheck.WithAllowGeneric(cfg.Telegram.AllowGenericURLs)),
+		URLPolicy:             links,
 		Check: func(ctx context.Context, lang string) (string, error) {
 			return w.telegramCheck(ctx, lang, paths)
 		},

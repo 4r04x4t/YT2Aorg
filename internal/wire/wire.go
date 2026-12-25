@@ -67,7 +67,7 @@ func OS() System {
 
 // Deps returns the command-line dependencies wired to the real adapters.
 func Deps(sys System, info buildinfo.Info) cli.Deps {
-	w := &wiring{sys: sys, info: info, pace: &ytdlp.Pace{}}
+	w := &wiring{sys: sys, info: info, pace: &ytdlp.Pace{}, shared: &sharedRoutes{}}
 	return cli.Deps{
 		Paths:        w.paths,
 		NewRunner:    w.newLocalRunner,
@@ -79,6 +79,7 @@ func Deps(sys System, info buildinfo.Info) cli.Deps {
 		RestoreQueue: w.restoreQueue,
 		NewChannels:  w.newChannelService,
 		NewAccess:    w.newAccess,
+		NewRoutes:    w.newRoutes,
 		Serve:        w.serve,
 		ServerStatus: w.serverStatus,
 		WebLogin:     w.webLogin,
@@ -96,6 +97,8 @@ type wiring struct {
 	// pace is shared by every yt-dlp runner of the process: those of the jobs, the bot,
 	// the web interface and the observer.
 	pace *ytdlp.Pace
+	// shared holds the routes to the video sites, for the same reason.
+	shared *sharedRoutes
 }
 
 // paths returns the platform directories.
@@ -198,7 +201,11 @@ func (w *wiring) newArchiver(
 	if err := ensureDirs(workDir, paths.Data); err != nil {
 		return nil, err
 	}
-	extras, err := w.extras(cfg, yt)
+	extras, err := w.extras(cfg, paths, yt)
+	if err != nil {
+		return nil, err
+	}
+	routes, err := w.siteRoutes(cfg, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +228,7 @@ func (w *wiring) newArchiver(
 		Uploads:      cfg.Threads.Uploads,
 		Pause:        app.RandomPause(cfg.RateLimit.SleepMin.Std(), cfg.RateLimit.SleepMax.Std()),
 		Extras:       extras,
+		Routes:       routes,
 	}
 	a.Budget = dataBudget(cfg, paths)
 	return a, nil
@@ -246,10 +254,16 @@ func (w *wiring) newYtDlp(
 	if err := ensureDirs(workDir); err != nil {
 		return nil, err
 	}
+	routes, err := w.routes(cfg, paths)
+	if err != nil {
+		return nil, err
+	}
 	return ytdlp.New(ytdlp.Options{
-		Binary:    ytdlpTool.Path,
-		ExtraArgs: ytdlpArgs(cfg),
-		Env:       toolEnv(w.tools(paths).BinDir()),
+		Routes:        routes,
+		RefuseProxies: w.refuseProxies(),
+		Binary:        ytdlpTool.Path,
+		ExtraArgs:     ytdlpArgs(cfg),
+		Env:           toolEnv(w.tools(paths).BinDir()),
 		// The private yt-dlp config that carries a proxy password lives in
 		// the owner-only work directory.
 		TempDir:       workDir,
