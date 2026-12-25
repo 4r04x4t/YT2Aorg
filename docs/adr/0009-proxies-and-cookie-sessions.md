@@ -1,7 +1,8 @@
 # ADR-0009: Proxy pool and cookie sessions
 
 - Status: Accepted; the sessions are built as [ADR-0018](0018-login-sessions-and-access.md) describes, the proxy
-  pool and `--cookies-from-browser` are not built yet
+  pool and `--cookies-from-browser` are not built yet. [ADR-0023](0023-network-routes.md) (proposed) is to
+  replace the pool
 - Date: 2026-12-10
 - Plan decisions: D24, D25, D33
 

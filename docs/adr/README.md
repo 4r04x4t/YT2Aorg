@@ -17,7 +17,7 @@ the open points under "For the owner to confirm".
 | [0006](0006-workers-and-hosting.md) | Pluggable workers, job store and hosting providers | Accepted, one point to be replaced by 0020 |
 | [0007](0007-observer-live-policy.md) | Channel observer, live recording, chat and restricted content | Accepted, changed by 0018 |
 | [0008](0008-security-license-release.md) | Secrets, license, changelog and releases | Accepted |
-| [0009](0009-proxies-and-cookie-sessions.md) | Proxy pool and cookie sessions | Accepted, partly built (0018) |
+| [0009](0009-proxies-and-cookie-sessions.md) | Proxy pool and cookie sessions | Accepted, partly built (0018); 0023 is to replace the proxy pool |
 | [0010](0010-job-state-machine.md) | Durable job states and renewable leases | Accepted |
 | [0011](0011-sqlite-job-store.md) | Private SQLite job-store schema and migrations | Accepted, changed by 0018 |
 | [0012](0012-telegram-authorization.md) | Telegram allowlist, roles and private-chat boundary | Accepted, changed by 0015 |
@@ -31,6 +31,7 @@ the open points under "For the owner to confirm".
 | [0020](0020-google-colab.md) | Google Colab as a notebook for small lists; `jobs run` with a copy of the queue | **Proposed**, the owner has to confirm points |
 | [0021](0021-work-directory-leftovers.md) | Files of a killed run are recognized by a free lock | Accepted |
 | [0022](0022-archive-first.md) | Archive.org is asked before the video's site; one look at a page per run | Accepted |
+| [0023](0023-network-routes.md) | Network routes for downloads: proxies, WireGuard, OpenVPN, free proxies | **Proposed**, not built; the owner has to confirm points |
 
 ## Template
 

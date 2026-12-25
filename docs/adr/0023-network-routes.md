@@ -1,0 +1,428 @@
+# ADR-0023: Network routes for downloads
+
+- Status: Proposed. Nothing of it is built yet; the owner has to confirm
+  [some points](#for-the-owner-to-confirm)
+- Date: 2026-12-25
+- Plan decisions: D24, D25, D32, D33
+- Replaces the proxy pool of [ADR-0009](0009-proxies-and-cookie-sessions.md). Its cookie sessions are
+  [ADR-0018](0018-login-sessions-and-access.md) and do not change.
+
+## Context
+
+YouTube's bot check stops the owner's server, because it judges the address of the server. The program knows one
+`proxy`. The owner wants proxies, WireGuard, OpenVPN and, if he asks for it, free public proxies.
+
+He reaches the server by SSH, and uploads run beside the downloads. So nothing may change the routes, the DNS or the
+firewall of the machine, and a route that is down must not turn into a direct connection unnoticed.
+
+What the code does today:
+
+- `cfg.Proxy` is copied into `domain.FetchOptions` in seven places of `internal/wire`. `ytdlp/session.go` writes it to a
+  private file for yt-dlp; `ytdlp/live_feed.go` and `wire/proxy.go` (feeds, chat, avatars) build HTTP clients of their own.
+- `urlcheck` resolves the names of unknown sites on the machine and asks them directly, whatever `proxy` says.
+- A pause after a bot check belongs to a site (`site_cooldowns`), not to a site and an address.
+- `ports.BotCheckRecovery` and the table `proxies` of migration 5 are unused.
+
+Facts that shape the design. *Tried* means tried for this record, see [What was tried](#what-was-tried).
+
+| Fact | Source |
+|---|---|
+| ffmpeg uses `http_proxy` only when it begins with `http://`. With another kind it connects **directly**. yt-dlp only warns about SOCKS | `libavformat/http.c`, `tls.c`; yt-dlp 2026.12.12 `downloader/external.py` |
+| yt-dlp resolves names on the machine for `socks5://`, and through the proxy for `socks5h://` | yt-dlp `networking/_helper.py` |
+| `route-nopull` still lets the server set the address of the tunnel device | `openvpn(8)` |
+| An address with a short prefix brings a route for half of the Internet with it (`198.18.0.2/1` adds `128.0.0.0/1`) | tried |
+| OpenVPN 2.7 runs a `--dns-updown` script of its own by default, which changes the DNS of the machine | `openvpn(8)`, its changes file |
+| With `--management-client`, OpenVPN ends when the management connection is lost | `openvpn(8)`, tried |
+| A socket can be bound to a device without rights since Linux 5.7, unless it is bound already | `net/core/sock.c` of v5.7, tried |
+| Reverse path filtering in strict mode (`rp_filter` 1) drops the answers from such a tunnel. The higher value of `all` and the device counts | kernel `ip-sysctl`, tried |
+| Google Colab forbids "connecting to remote proxies" on all managed runtimes | [FAQ](https://research.google.com/colaboratory/faq.html), read 2026-12-25 |
+
+## Decision
+
+### Words
+
+- A **route** is a named way to a video site: `direct`, or one of the kinds `proxy`, `wireguard`, `openvpn`, or the one
+  route `public`, which stands for all free proxies together.
+- The **order** is the owner's list of routes that downloads may use. The first one that is usable counts. There is no
+  rotation: routes are for reaching a site, not for asking it more often.
+- A **pass** is the permission for one use of one route. Without a pass there is no address to connect to.
+- A route **rests** for a site after a bot check. It is **down** when it carries nothing. It is **off** when an
+  administrator switched it off. It is **broken** when its settings, files or rights do not suffice.
+
+### Domain and ports
+
+The new package `internal/core/route` knows no network, files or processes:
+
+```go
+type Kind string      // direct, proxy, wireguard, openvpn, public
+type Purpose string   // PurposeSite (a video site), PurposeCheck (the test of a route)
+
+type Use struct {
+    Purpose Purpose
+    Site    string // links.Site of the address
+    Login   bool   // cookies, a login, a password or a key goes along
+    Plain   bool   // http without TLS
+}
+
+func Allowed(kind Kind, use Use) error // the whole policy, a pure function
+
+type Gate struct{ /* order, runtimes, rests, switches, clock */ }
+
+func (g *Gate) Choose(ctx context.Context, use Use) (Choice, error)           // which route, for a whole video
+func (g *Gate) Enter(ctx context.Context, choice Choice, use Use) (*Pass, error) // one request or process
+func (g *Gate) Free(ctx context.Context, use Use) (until time.Time, free bool)
+
+func (p *Pass) Proxy() string // http://<random>:<random>@127.0.0.1:<port>, or "" for direct
+func (p *Pass) Done(err error) // takes the pass back; a bot check in err makes the route rest for the site
+```
+
+`Pass` and `Choice` have only unexported fields, so no other package can make one.
+
+Ports in `internal/core/ports/routes.go`: `RouteRuntime` (`Start`, `Stop`, `State`, `Dial`, `Resolve`), implemented once per
+kind; `RouteRests` and `RouteSwitches` for the job store; `RouteProbe` for tests of a route.
+
+Adapters, each in a package of its own: `routefront` (the loopback proxy), `routeproxy` (http, https, socks5, socks5h),
+`routewg`, `routeovpn`, `routepublic` (lists and ranking), `routeshare` (one tunnel for several processes).
+
+### One enforcement point
+
+`route.Allowed` decides, and only `Gate.Enter` calls it and gives out passes:
+
+| Purpose and content | direct | proxy, wireguard, openvpn | public |
+|---|---|---|---|
+| site, without a login, https | yes | yes | yes |
+| site, without a login, http | yes | yes | **no** |
+| site, with a login | yes | yes | **no** |
+| test of a route | yes | yes | yes, never with a login |
+| anything else: archive.org, Telegram, web interface, updates | not asked | **no** | **no** |
+
+- `Purpose` has no value for uploads and the other services. They keep their own HTTP clients, which do not know the gate.
+  They also keep following `HTTPS_PROXY` of the environment, as now; that is no route.
+  There is no setting that sends them through a route. If one is ever wanted, it is a new purpose, a line in this table and
+  a setting of its own; `public` stays forbidden for it.
+- **Callers do not say whether a login goes along.** `ytdlp.Runner` works it out where it writes the cookies file, from
+  the same condition, and from a user name in the address. HTTP clients get `routes.Transport`; it looks at each request
+  for `Cookie`, `Authorization`, a user name in the address, and Twitch's token.
+- Every pass has its own random user name and password at the loopback proxy, which knows the use behind it. A pass that was
+  given back opens nothing. For `public` the loopback proxy also refuses everything but `CONNECT` to port 443.
+- `yt-dlp` never gets `--no-check-certificates`, and no `tls.Config` in the route packages sets `InsecureSkipVerify`. TLS
+  goes from yt-dlp, ffmpeg or Go to the site itself; the loopback proxy only passes bytes on.
+- An architecture test reads the source. It fails when a package outside a short list creates an `http.Transport`,
+  `net.Dialer` or `http.Client` or uses the default ones, when something outside `internal/core/route` calls `Allowed`, and
+  when `InsecureSkipVerify` or `--no-check-certificates` appears anywhere.
+
+### How a request gets its route
+
+All kinds except `direct` end in one loopback HTTP proxy on `127.0.0.1` with a random port. That is the one form that
+yt-dlp, ffmpeg and Go all understand, and it closes both leaks of the table above: ffmpeg always sees `http://`, and
+names always reach the loopback proxy unresolved. A proxy gets the name and resolves it itself; for the tunnels the
+program resolves it through the tunnel. The front refuses names and addresses of this machine and of private networks,
+also after resolving, so that a site cannot send yt-dlp to the server's own services.
+
+| Who asks | How it gets the route |
+|---|---|
+| yt-dlp: links, probe, download, comments, chat replay | `runSession` enters the gate and writes the pass address to the private config file, as it does with `proxy` now |
+| ffmpeg started by yt-dlp | yt-dlp puts the same address into `http_proxy`. With a login HLS stays in yt-dlp, as now |
+| ffmpeg of the live recorder | works on local input only and gets nothing |
+| live media through yt-dlp | one pass for the life of the process |
+| live feed of Twitch (`live_feed.go`) | `routes.Transport`, one pass per round |
+| chat of Twitch, avatars, channel feeds | `routes.Transport`, one pass per request; no proxy from the environment |
+| `urlcheck` | with a tunnel it resolves and asks through the tunnel. With a proxy it checks written addresses and asks through the proxy, which cannot reach the private network of the server |
+
+The names of the proxy and of the VPN server themselves are resolved by the machine, because nothing else exists before
+the route. That tells its DNS server which VPN is used, and nothing about videos.
+
+**One video, one route.** Media addresses are often bound to the address that asked for them. `Choose` therefore runs
+once per video, before the first request; the choice travels in `FetchOptions.Route` (`json:"-"`) until the last byte. When
+a login becomes necessary and the route may not carry one, the visit chooses again and begins with a new probe. A recording
+keeps its route until a round fails. If the route goes down in the middle, the call fails and the next attempt chooses
+again; a finished file on the disk is kept, as today.
+
+### Order, rest and moderate use
+
+- `Choose` takes the first route of the order that is allowed for the use, not off, not broken, not down and not resting for
+  the site. `direct` takes part only when it is in the order.
+- A bot check rests the pair of route and site. The length follows the present rule (`siteRest`, doubled for every bot check
+  in a row). The present answer with a stored login comes first and does not change.
+- If another route is free, the job goes back to the queue without a pause of the site, and is taken up again after the
+  ordinary pause between two videos. Each route is asked at most once per rest, so this ends by itself.
+- If no route is free, the site pauses as today, until the first rest ends. Interfaces, notices and `jobs run` keep working
+  with `site_cooldowns`; `PauseSite` goes through a small wrapper that asks `Gate.Free`.
+- `SitePacer`, `ytdlp.Pace`, `sleep_requests`, `sleep_min`, `sleep_max` and the thread limits stay keyed by site alone. Two
+  routes together send no more requests than one. A test fails if a route name gets into these keys.
+- `public` rests as a whole. After a bot check on one free proxy the program does not try the next hundred.
+
+### Failing closed
+
+| What happens | What the program does |
+|---|---|
+| No allowed route is up | `domain.ErrRouteDown`, kind `route_down`. The queue is held like for a missing cookies file: no attempt used up, one try a minute, the reason names every route and its trouble. Uploads go on, and so do jobs that archive.org alone can settle |
+| A route goes down in the middle | the loopback proxy closes its connections and refuses new ones. Nothing looks for another way |
+| Only routes are left that may not carry a login | kind `route_not_allowed`; the job waits for its owner |
+| The route recovers | the hold ends with the first video that starts, as with other holds |
+| `archive` and `jobs run` | wait up to the present limits, then end with the reason; `jobs run` with `route_down` as stop reason |
+| Settings are wrong: unknown name, unusable value | config error, nothing starts |
+| A file is missing, or others can read it, or rights are missing | the route is broken with the exact reason; the next one in the order is used. The server shows it under readiness |
+| All routes are switched off | downloads wait. It never means direct |
+
+### Life of a route
+
+`route.Keeper` owns the runtimes. `serve` starts the routes of the order when it starts; short commands start one with the
+first pass and stop it at the end. States: `stopped`, `starting`, `up`, `down`, `broken`. A route that is down is started
+again after 5 s, doubled up to 5 min, with jitter. A proxy is up while connections to it succeed; three failures in a row
+to *different* targets make it down, so that one dead site does not. Tunnels report their own state. Idle routes send no
+test requests.
+
+**One tunnel, several processes.** `jobs add` runs beside `serve`, and two programs with the same WireGuard key push each
+other off the server. The first process takes a lock per route (`filelock`) and offers passes on a unix socket in a `0700`
+directory below the data directory. Others ask there; the gate of the owner decides, so the policy holds for them too. The
+pass ends with the connection. When the owner is gone, the lock is free and the next one takes over.
+
+### Proxies
+
+Schemes `http`, `https`, `socks5`, `socks5h`. In a route `socks5` means the same as `socks5h`: the proxy resolves the names.
+The certificate of an `https` proxy is checked. User name and password come from `login_file`; an address with a password is
+refused, with the hint where to put it. SOCKS comes from `golang.org/x/net/proxy`; `CONNECT` is written here.
+
+### WireGuard
+
+`golang.zx2c4.com/wireguard` with `tun/netstack` (version of 2026-10-24) runs in the program, without a device, rights or a
+change to the machine. It is the implementation of the WireGuard project, MIT licensed, and builds without cgo for every
+target of `.goreleaser.yaml`. The fork of Tailscale is newer but follows the needs of that product. gVisor stays at the version
+that wireguard-go names, because its interfaces change.
+
+- It reads a normal `wg-quick` file. Used: `PrivateKey`, `Address`, `DNS`, `MTU`, `ListenPort`, `PublicKey`, `PresharedKey`,
+  `AllowedIPs`, `Endpoint`, `PersistentKeepalive`.
+- `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, `FwMark` and `SaveConfig` have no effect. The program says once per start,
+  in `check` and in `routes` which ones it found, by name and never with their content. Any other key is an error.
+- Without a DNS address in the file or in `dns` the route is broken. The program never falls back to the DNS of the machine.
+- It is up after a handshake and down when a handshake is due and does not come for 15 s, or the last one is older than
+  180 s while data waits. The library's log goes through a filter; its configuration errors are replaced, as they could
+  quote the file.
+
+### OpenVPN
+
+Linux only for now; elsewhere the route is broken and says so. Needed: `openvpn` 2.5 or newer, `/dev/net/tun`,
+`CAP_NET_ADMIN`, Linux 5.7. Each is checked by itself, and the message names what is missing and the lines that help.
+
+**The profile is never given to openvpn.** A parser reads it against an allow list and writes a new file (`0600`) from what it
+understood. An unknown directive refuses the profile by name. The first list: `client`, `tls-client`, `pull`, `dev`, `dev-type`
+(`tun` only), `proto`, `remote`, `<connection>`, `port`, `rport`, `nobind`, `remote-random`, `resolv-retry`, `connect-retry`,
+`connect-retry-max`, `connect-timeout`, `server-poll-timeout`, `persist-key`, `persist-tun`, `ca`, `cert`, `key`, `pkcs12`,
+`tls-auth`, `tls-crypt`, `tls-crypt-v2`, `key-direction`, `extra-certs`, `cipher`, `data-ciphers`, `data-ciphers-fallback`, `auth`,
+`tls-version-min`, `tls-cipher`, `tls-ciphersuites`, `remote-cert-tls`, `remote-cert-eku`, `verify-x509-name`, `peer-fingerprint`,
+`auth-user-pass`, `reneg-sec`, `ping`, `ping-restart`, `keepalive`, `tun-mtu`, `mssfix`, `fragment`, `explicit-exit-notify`, `verb`,
+`mute`. Files are read by the program, inside the directory of the profile only, and written inline.
+
+- Read and left out, with a note: `route`, `route-ipv6`, `redirect-gateway`, `dhcp-option`, `dns`, `block-outside-dns`, `block-ipv6`,
+  `setenv`, `user`, `group`, `route-metric`, `route-delay`, `auth-nocache`. `dhcp-option DNS` and `dns server` are used as addresses for the
+  resolver of the route.
+- Refused, with the name: `up`, `down`, `route-up`, `ipchange`, `tls-verify` and all other scripts, `plugin`, `script-security`,
+  `dns-updown`, `management*`, `config`, `iproute`, `pkcs11-*`, `engine`, `providers`, `chroot`, `cd`, `log*`, `writepid`, `status`, `daemon`,
+  `dev-node`, `compress`, `comp-lzo`, and whatever is not in a list.
+
+The program adds: `--script-security 1 --route-noexec --route-nopull --ifconfig-noexec --dns-updown disable --disable-dco
+--auth-nocache --management <socket> unix --management-client --management-hold --management-query-passwords`, and
+`--ignore-unknown-option` for those that older versions lack. No secret is in the arguments: user name and password go over the
+management connection. The program listens there itself, in a `0700` directory. If it dies, even by `SIGKILL`, OpenVPN ends too.
+
+**`--ifconfig-noexec` is not optional.** `route-nopull` lets the server choose address *and* prefix, and the kernel adds a route for the
+prefix. A bad server could so take over half of the Internet of the machine. The program takes only the IPv4 address from the
+`CONNECTED` state and sets it as `/32`. It refuses loopback, multicast and addresses that the machine has.
+
+- The sockets of the loopback proxy are bound to the device (`SO_BINDTODEVICE`), which needs no route. IPv4 only: for IPv6 the kernel
+  wants a route. When the device goes away, bound sockets fail and do not use another one.
+- DNS: `dns` of the route, then the profile, then what the server pushed (it stands in the log line `PUSH_REPLY`, although it is not
+  applied). Only addresses are taken. None: the route is broken.
+- `rp_filter`: when the higher value of `all` and the device is 1, the route is broken and the message names the setting. The program
+  never writes it.
+- Rights: `docs/deploy` gets a drop-in for the systemd service that adds `CAP_NET_ADMIN`, `/dev/net/tun` and `AF_NETLINK`. The shipped
+  unit stays as strict as it is. At start the program empties its ambient capabilities in all threads and gives the right only to openvpn,
+  so that yt-dlp, ffmpeg and Deno never have it. If that fails, the route is broken.
+- States of the management connection map to those of the route. A wrong password makes it broken, without a loop of logins.
+  To stop: `signal SIGTERM`, 5 s, then a kill of this process only.
+
+### Free public proxies
+
+Off by default. It takes `routes.public.enabled: true`, at least one source, **and** `public` in the order. The warning appears in the
+configuration guide, in `check`, `routes`, the web interface and at every start: *strangers run these proxies; they can record what is
+fetched and break it off, and some are hijacked machines.*
+
+- No source is built in. A source is an `https` address of a text list (`host:port` or `scheme://host:port` per line): 1 MiB, 5,000 lines,
+  20 s, no redirect to another host, at most once an hour. It is fetched directly, because it is not a video site.
+- Only numeric addresses count. Private, shared (`100.64.0.0/10`), loopback, link-local, multicast, reserved and unspecified ones are
+  refused, also written as IPv4 in IPv6, and those of the machine.
+- At most 4 are tested at a time and 40 per hour, against `routes.check.address` with TLS verification. The best 5 by success, then speed,
+  are kept in memory. Two failures drop one for a day. An answer with a certificate error drops it at once.
+- No cookies, logins, passwords or keys: the table above, in `route.Allowed`.
+
+### Settings
+
+```yaml
+proxy: ""                         # as before
+routes:
+  order: [home, office]           # empty: as before. Add direct only if downloads may go without a route
+  named:
+    home:
+      type: wireguard
+      file: routes/home.conf      # below the config directory, chmod 600
+    office:
+      type: proxy
+      address: socks5h://proxy.example:1080   # never with a password
+      login_file: routes/office.login         # user name and password on two lines
+    abroad:
+      type: openvpn
+      file: routes/abroad.ovpn
+      login_file: routes/abroad.login
+      dns: [10.8.0.1]             # only when the profile and the server name none
+  check:
+    address: https://checkip.amazonaws.com/
+    speed: https://speed.cloudflare.com/__down?bytes=5000000
+  public:
+    enabled: false
+    sources: []
+```
+
+- Names: `[a-z0-9-]{1,32}`, not `direct`, `proxy` or `public`. Secret files must be regular, belong to the user or root and be closed to others;
+  on Windows only the first is checked.
+- **`proxy` and `--proxy` do not change.** Without `routes.order` nothing here takes part: the address goes to yt-dlp and the HTTP clients
+  exactly as now. With `routes.order`, `proxy` must be named in it, as `proxy`, and is then a route like the others; otherwise the
+  configuration is refused, because nobody could tell what counts. `--proxy` still replaces everything for its command.
+- `--route NAME` for `archive`, `jobs run` and the look-ups of `jobs add` and `channels add` limits a command to one route of the order.
+- A route is defined in `config.yaml` only. Interfaces never take a key, a password or a source.
+
+### Interfaces
+
+| Where | What |
+|---|---|
+| CLI | `yt2aorg routes` (state, reason, rests), `routes test [NAME] [--site ADDRESS]`, `routes on\|off NAME`; `--json` |
+| Web | a page under *Settings*: the same; `GET /api/v1/routes`, `POST /api/v1/routes/{name}/test`, `/on`, `/off`; administrators only |
+| Bot | `/routes` for administrators, with buttons to test and to switch on or off |
+| `check`, readiness, `/check` | one line per route, with what is missing |
+| Jobs | the reason `route_down` or `route_not_allowed` in both languages. No exit address and no route name goes into item metadata |
+
+`routes test` shows whether the route works, the visible address with and without it, the time to connect and the speed over at most 5 MB.
+It asks only the two addresses under `routes.check`; both are configurable, and an answer counts only if it is an IP address. `--site` asks the
+named video site once, keeps its pauses, and says before that it will.
+
+### Secrets
+
+Files only, as above. The table `proxies` stays unused. The redactors of `ytdlp` and `safeJobError` learn the credentials of each pass and of each
+`login_file`. Errors of routes are typed and are built from the route name and a fixed reason, not from texts of libraries, profiles or
+servers. The backup of the queue holds neither rests nor switches of routes. `metadata` already removes the exit address (`ip=`); a test
+adds the loopback address.
+
+### Google Colab
+
+The gate is built in one function in `internal/wire`. On Colab it refuses every configured route, `proxy` and `--proxy` with one message
+that names Colab's rule and leads to a server of one's own. It must not go on directly, because the user believes in a route. The notebook
+sets `YT2AORG_PLATFORM=colab` for the program; the program also looks for signs of Colab itself. Which signs are reliable is to be checked
+with that commit: no official description was found.
+
+### Schema
+
+One migration, planned as `015_routes.sql`:
+
+```sql
+CREATE TABLE route_rests (
+    route TEXT NOT NULL, site TEXT NOT NULL,
+    not_before TEXT NOT NULL, strikes INTEGER NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (route, site)
+);
+CREATE TABLE route_switches (route TEXT PRIMARY KEY, off INTEGER NOT NULL, updated_at TEXT NOT NULL);
+```
+
+Another branch may add a migration as well. The number stands in four places only: the file name, its `go:embed` line, `schemaVersion`,
+and the changelog. The variable is `routeSchema`, the last entry of `allMigrations`; tests look for the tables and not for the number. It
+changes no existing table, so it can go behind any other migration. Whoever merges second renumbers, before a release. Both tables are entered
+as private in `snapshot_test.go`.
+
+`ResumeSite` and `ResumeAfterChange` also end the rests of the site.
+
+## Test plan
+
+Everything runs on this computer against fakes; no test needs a VPN, a video site or root.
+
+| Part | How |
+|---|---|
+| Policy | table over every kind × purpose × login × plain; a new kind or purpose without a line fails |
+| Gate | fake runtimes and clock: order, stickiness, off, down, rest, `direct` only when listed, race detector |
+| Loopback proxy | no, wrong and returned credentials; private targets; plain http for `public`; broken off when the route goes down |
+| Proxies | fake http, https and SOCKS5 servers that record whether they got a name or an address; password; dead server |
+| WireGuard | two netstacks in one process over loopback UDP, with a DNS and a TLS server inside; lost peer; every key of `wg-quick` |
+| OpenVPN profile | allow list with good and bad profiles, fuzz test: what is written never holds a directive outside the list |
+| OpenVPN process | a fake `openvpn` (the test binary) that speaks the management protocol: states, passwords, wrong password, silence, crash |
+| OpenVPN for real | client and server in a user and network namespace (`unshare -Urn`) when `openvpn` is there; otherwise skipped **with a line that says so**. Compares routes and `resolv.conf` before and after |
+| Public | hostile lists: huge, endless, private and mapped addresses, names, redirects; a proxy that shows its own certificate |
+| No leak | `test/journeys` with a fake site that only the route can reach: yt-dlp, HLS by ffmpeg, live, chat, avatars, feeds, `urlcheck`. The tools run with a DNS that records questions; none about the site may arrive |
+| Failing closed | the route is cut in each stage; the fake site counts direct visits: 0 |
+| Moderate use | the fake site measures the time between requests with one and with three routes |
+| Uploads | the fake archive.org is reached directly with every kind of route; no pass is asked for |
+| Secrets | markers in all files; search logs, errors, `/proc/*/cmdline`, database, items and the queue backup |
+| Unchanged | the present tests of `proxy` pass without an edit |
+| Colab | every kind, `proxy` and `--proxy` refused; no connection attempted |
+
+## Order of commits
+
+Each one passes `make lint` and the tests, and brings its texts in both languages, its documentation and its changelog entry.
+
+1. `feat(route)`: words, policy, gate with fakes; architecture test with today's exceptions listed
+2. `feat(config)`: `routes`, secret files; settings page shows names and kinds only
+3. `feat(routefront)`: loopback proxy
+4. `feat(routeproxy)`: the four schemes
+5. `refactor(wire)`: one function builds `FetchOptions` and the HTTP transports; no change in behaviour
+6. `feat(ytdlp)`: passes in `runSession`, live processes and live feed; feeds, chat, avatars and `urlcheck`
+7. `feat(sqlstore)`: migration; rests per route, one pause per site over all routes
+8. `feat(app)`: `route_down` hold, `route_not_allowed`, keeper; `serve`, `archive`, `jobs run`; refusal on Colab
+9. `feat(cli)`: `routes`, `routes test`, `--route`, `check`. **From here proxies are usable**
+10. `feat(routewg)`: WireGuard
+11. `feat(routeshare)`: one tunnel for several processes
+12. `feat(routeovpn)`: profile parser; then process, device and rights; then the systemd drop-in and its guide
+13. `feat(web)` and `feat(bot)`: routes page and `/routes`
+14. `feat(routepublic)`: free proxies, last, because everything that restrains them has to exist first
+15. `test(journeys)`: no leak, failing closed, moderate use, secrets; status of this record and of ADR-0009
+
+The refusal on Colab is in commit 8, before any command can use a route.
+
+## What was tried
+
+On 2026-12-25, Linux 6.18, OpenVPN 2.7.10, in an unprivileged user and network namespace, without contact to any server:
+
+- An address set with `SIOCSIFADDR` on a tun device became a `/32` and added no route. A socket bound to the device reached a foreign
+  IPv4 address although the default route pointed elsewhere, and got its answer with `rp_filter` 0 and 2, not with 1. IPv6: "network is
+  unreachable".
+- A real server pushed `redirect-gateway`, a route and DNS. With the options above the client connected, the routes stayed the same, the
+  address and the DNS server could be read from the management connection, and the arguments held no secret.
+- When the management connection was closed, OpenVPN ended in 0.03 s. The old socket and a new one then failed with "no such device", and no
+  packet left by the default route.
+- A program with wireguard-go and netstack built without cgo for Linux, Windows, macOS and FreeBSD. No tunnel was opened with it.
+
+Not proven: OpenVPN under the systemd service with the drop-in, older OpenVPN versions, any real VPN provider, the speed of netstack on the server,
+and above all whether YouTube accepts the address of a given route. An address of a data centre may meet the same bot check.
+
+## For the owner to confirm
+
+1. Routes are used in a fixed order. ADR-0009 also planned round-robin; it is dropped, because it only spreads requests.
+2. All free proxies rest together after a bot check. They carry no login, so videos that need one wait.
+3. `--proxy` and `proxy` are refused on Google Colab too.
+4. There is no setting that sends uploads through a route.
+5. `proxy` alone stays as it is, with two known weaknesses, which the guide will name: `socks5://` resolves names on the machine, and an ffmpeg
+   download ignores every proxy that is not `http://` and goes direct. The same proxy as a route has neither.
+6. OpenVPN needs `CAP_NET_ADMIN` for the service. OpenVPN 2.7 could instead hand its packets to our program (`--dev-node unix:`), without rights,
+   device or `rp_filter` trouble. That was made for tests and few distributions ship 2.7, so it is not chosen now. The runtime port allows it later.
+
+## Alternatives
+
+- *Network namespaces or policy routing*: robust, but both need root and change the network of the machine.
+- *The kernel's WireGuard or `wg-quick`*: needs rights and runs the commands in the file.
+- *`pull-filter` against pushed routes*: the manual calls it no security measure, because a server can evade it.
+- *Giving yt-dlp the proxy address itself*: leaks with ffmpeg and `socks5://`, and nothing could check the login rule.
+- *A login flag set by callers*: one forgotten caller would send cookies through a stranger's proxy.
+
+## Consequences
+
+- WireGuard is the recommended kind: no rights and no device. With OpenVPN, the VPN's network can reach services of the server that listen on all
+  addresses, such as SSH; the guide says so.
+- Everything goes through one more hop on the machine. The WireGuard library and gVisor make the program larger.
+- A mistake in the gate affects every download. That is the price of a single place, and why it comes first and with the most tests.
+- Two routes at one provider may share an address. The program cannot know that; `routes test` shows it.
